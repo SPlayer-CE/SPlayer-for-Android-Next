@@ -15,6 +15,10 @@ class UpdateCancelledException : Exception("live update download cancelled")
  * 差量下载器（M1.4）：按本地已应用清单与远端清单的差异，仅下载变更文件到 staging 目录，
  * 逐文件 sha256 + size 校验，任一文件失败即弃整个 staging（半包必弃）。
  * 网络栈沿用项目现有 HttpURLConnection，支持进度回调与取消。
+ *
+ * 注意：staging 中只有「变化的文件」，不是可独立运行的完整 bundle。生效时不能把资源根
+ * 整体切到该目录，必须经 [WebAssetOverlayRouteProcessor] 与 APK 内置 assets 叠加，
+ * 否则未变化的资源会 404。
  */
 class WebUpdateDownloader(
   private val connectTimeoutMs: Int = 15_000,
@@ -39,7 +43,7 @@ class WebUpdateDownloader(
     val totalFiles: Int,
     /** 实际下载字节数 */
     val downloadedBytes: Long,
-    /** 暂存完成后可直接切换的 public 目录 */
+    /** 暂存完成的差量目录（仅含变化文件，须经路由处理器与内置 assets 叠加后生效） */
     val stagingPublicDir: File,
   )
 

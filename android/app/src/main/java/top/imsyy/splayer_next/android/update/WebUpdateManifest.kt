@@ -75,8 +75,9 @@ fun computeDiff(
 ): List<UpdateFileEntry> {
   val diff = ArrayList<UpdateFileEntry>(remote.size)
   for ((path, entry) in remote) {
-    // 本地缺失或哈希不一致才进入差量；哈希比对不区分大小写（hex 一致）
-    if (local[path]?.sha256 != entry.sha256) {
+    // 本地缺失或哈希不一致才进入差量；哈希比对不区分大小写，与下载校验口径一致
+    val localSha = local[path]?.sha256
+    if (localSha == null || !localSha.equals(entry.sha256, ignoreCase = true)) {
       diff.add(entry)
     }
   }

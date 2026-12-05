@@ -16,11 +16,12 @@ import org.json.JSONObject
  *     current.txt                 生效版本记录（与各版本目录同级）
  *     applied-manifest.json       已应用清单（下次差量比对的本地基准）
  *
- * 资源切换原理：加载根由 Capacitor 官方扩展点 Bridge.setServerBasePath(path) 切到 files
- * 目录，同时保持 https://localhost origin，localStorage / IndexedDB 与内置版同源共享；
- * 切换后需写入 CapWebViewSettings/serverBasePath 持久化，冷启动时 Bridge.loadWebView
- * 会自动恢复该路径（首次加载前恢复，无闪屏）；APK 升级时 Capacitor 自动清除该键并回退
- * 内置资源，与「原生变更只走整包更新」的约束天然对齐。
+ * 资源生效原理：差量 bundle 只含变化的文件，不能整体切换资源根。启用时把生效 bundle 的
+ * public 目录持久化到 CapWebViewSettings/serverBasePath，由 [WebAssetOverlayRouteProcessor]
+ * 逐请求路由：命中覆盖层则读覆盖层，未命中回退 APK 内置 assets/public。origin 保持
+ * https://localhost，localStorage / IndexedDB 与内置版同源共享；冷启动由 Capacitor
+ * Bridge.loadWebView 恢复该路径；APK 升级时 Capacitor 判定为新二进制并清除该键，
+ * 覆盖层随之失效回到内置资源，与「原生变更只走整包更新」的约束天然对齐。
  */
 object WebAssetOverlay {
   private const val DIR_NAME = "web-updates"
