@@ -200,6 +200,7 @@ const handleMoreMenu = (key: string): void => {
           :show-size="false"
           :scroll-key="tab"
           source="local"
+          sort-key="liked.local"
           enable-sort
         />
       </div>
@@ -238,6 +239,7 @@ const handleMoreMenu = (key: string): void => {
           :collection-id="user.likedPlaylistId ?? undefined"
           :playback-context="playbackContext"
           collection-type="playlist"
+          sort-key="liked.online"
           enable-sort
         />
       </div>

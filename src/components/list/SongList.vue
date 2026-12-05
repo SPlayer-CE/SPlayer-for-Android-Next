@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Artist, PlaybackContext, Track, TrackSource } from "@shared/types/player";
 import type { CollectionType } from "@/types/collection";
-import type { SortField } from "@/types/list";
+import type { SongListSortKey, SongListSortPreference, SortField, SortOrder } from "@/types/list";
 import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
@@ -48,6 +48,8 @@ const props = withDefaults(
     showSize?: boolean;
     /** 是否启用排序交互 */
     enableSort?: boolean;
+    /** 排序偏好作用域：不同页面互不串用 */
+    sortKey?: SongListSortKey;
     /** 列表来源 */
     source?: TrackSource;
     /** 集合类型 */
@@ -72,6 +74,7 @@ const props = withDefaults(
     showDuration: true,
     showSize: false,
     enableSort: false,
+    sortKey: undefined,
     source: "local",
     collectionType: undefined,
     collectionId: undefined,
@@ -145,8 +148,33 @@ const goAlbum = (item: Track): void => {
   navigateToAlbum(item.album?.name, { source: item.source, albumId: item.album?.id });
 };
 
+/** 未指定作用域时的组件内排序偏好 */
+const localSortPreference = ref<SongListSortPreference>({ field: "none", order: "asc" });
+
+/** 按作用域隔离的排序偏好 */
+const sortPreference = computed<SongListSortPreference>({
+  get: () => (props.sortKey ? status.getSortPreference(props.sortKey) : localSortPreference.value),
+  set: (value) => {
+    if (props.sortKey) status.setSortPreference(props.sortKey, value);
+    else localSortPreference.value = value;
+  },
+});
+
 /** 排序字段 */
-const { sortField, sortOrder } = storeToRefs(status);
+const sortField = computed<SortField>({
+  get: () => sortPreference.value.field,
+  set: (field) => {
+    sortPreference.value = { ...sortPreference.value, field };
+  },
+});
+
+/** 排序方向 */
+const sortOrder = computed<SortOrder>({
+  get: () => sortPreference.value.order,
+  set: (order) => {
+    sortPreference.value = { ...sortPreference.value, order };
+  },
+});
 
 /** 字段文案 key 映射 */
 const sortFieldLabelKeyMap: Record<SortField, string> = {
@@ -546,7 +574,9 @@ defineExpose({
                 </div>
               </div>
               <div v-if="showAlbum" class="flex-1 min-w-0">{{ t("songList.album") }}</div>
-              <div class="w-7 shrink-0 text-center">{{ t("songList.actions") }}</div>
+              <div class="shrink-0 text-center text-xs leading-6" style="min-width: fit-content">
+                {{ t("songList.actions") }}
+              </div>
               <div v-if="showDuration" class="w-16 shrink-0 text-center">
                 {{ t("songList.duration") }}
               </div>

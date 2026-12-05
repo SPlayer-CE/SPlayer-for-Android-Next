@@ -381,6 +381,7 @@ watch(
             :show-size="false"
             :source="user.isLoggedIn ? 'netease' : 'local'"
             :search-query="searchQuery"
+            sort-key="favorites"
             enable-sort
           />
         </div>
