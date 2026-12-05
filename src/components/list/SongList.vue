@@ -324,6 +324,10 @@ const tagEditorTrack = shallowRef<Track | null>(null);
 /** 下载 */
 const { enqueue: enqueueDownload } = useDownload();
 
+/** 云盘纠错弹窗 */
+const cloudMatchOpen = ref(false);
+const cloudMatchTrack = shallowRef<Track | null>(null);
+
 /** 右键菜单 */
 const contextTrack = shallowRef<Track | undefined>();
 const { items: contextMenuItems, handleSelect: onContextMenu } = useTrackMenu(contextTrack, {
@@ -334,6 +338,10 @@ const { items: contextMenuItems, handleSelect: onContextMenu } = useTrackMenu(co
   onRemove: (track) => batch.requestDelete([track], "remove"),
   onDeleteFile: (track) => batch.requestDelete([track], "file"),
   onRemoveFromCloud: (track) => batch.requestDelete([track], "cloud"),
+  onCloudMatch: (track) => {
+    cloudMatchTrack.value = track;
+    cloudMatchOpen.value = true;
+  },
   onEditTags: (track) => {
     tagEditorTrack.value = track;
     tagEditorOpen.value = true;
@@ -950,6 +958,8 @@ defineExpose({
     <PlaylistPickerDialog v-model:open="pickerOpen" :mode="pickerMode" :tracks="pickerTracks" />
     <!-- 编辑元数据 -->
     <TagEditorDialog v-model:open="tagEditorOpen" :track="tagEditorTrack" />
+    <!-- 云盘歌曲信息纠错 -->
+    <CloudMatchDialog v-model:open="cloudMatchOpen" :track="cloudMatchTrack" />
   </div>
 </template>
 
