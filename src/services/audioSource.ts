@@ -28,6 +28,8 @@ export interface ResolveTrackSourceOptions {
   skipOfficialOnline?: boolean;
   /** 是否静默解析 */
   silent?: boolean;
+  /** 解析失败原因交给播放流程，供提示与跳曲决策使用 */
+  onError?: (error: string) => void;
   /** 流媒体 PlaySessionId，用于预载时隔离当前播放会话 */
   streamingPlaySessionId?: string;
 }
@@ -249,7 +251,7 @@ const resolveOnlineUrl = async (
       }
     } catch (err) {
       console.warn("[audio-source] official URL resolve failed:", err);
-      officialErrorCode = ErrorCode.URL_RESOLVE_FAILED;
+      officialErrorCode = ErrorCode.NETWORK_ERROR;
     }
   }
   if (track.source === "qqmusic" && !options.skipOfficialOnline) {
@@ -261,7 +263,7 @@ const resolveOnlineUrl = async (
       officialErrorCode = resolved.errorCode;
     } catch (err) {
       console.warn("[audio-source] official QQMusic URL resolve failed:", err);
-      officialErrorCode = ErrorCode.URL_RESOLVE_FAILED;
+      officialErrorCode = ErrorCode.NETWORK_ERROR;
     }
   }
   if (track.source === "kugou" && !options.skipOfficialOnline) {
@@ -273,7 +275,7 @@ const resolveOnlineUrl = async (
       officialErrorCode = resolved.errorCode;
     } catch (err) {
       console.warn("[audio-source] official Kugou URL resolve failed:", err);
-      officialErrorCode = ErrorCode.URL_RESOLVE_FAILED;
+      officialErrorCode = ErrorCode.NETWORK_ERROR;
     }
   }
   const pluginResolved = await resolveByPlugin(track, songLevel, options.skipPluginIds ?? []);
@@ -304,8 +306,9 @@ export interface ResolvedTrackSource {
  * @param err - 错误信息或错误码
  * @param silent - 是否开启静默模式
  */
-const reportLoadError = (err: ErrorCode | string, silent?: boolean): void => {
-  if (!silent) handleError(err);
+const reportLoadError = (err: ErrorCode | string, options: ResolveTrackSourceOptions): void => {
+  options.onError?.(err);
+  if (!options.silent) handleError(err);
 };
 
 /**
@@ -319,6 +322,7 @@ export const resolveTrackSource = async (
   // 本地文件
   if (track.source === "local") {
     const localPath = track.cueAudioPath ?? track.path;
+    if (!localPath) reportLoadError(ErrorCode.FILE_NOT_FOUND, options);
     return localPath ? { source: localPath, fromCache: false, provider: "local" } : null;
   }
   const settings = useSettingsStore();
@@ -368,7 +372,7 @@ export const resolveTrackSource = async (
       }
       return result;
     } catch (err) {
-      reportLoadError(err instanceof Error ? err.message : String(err), options.silent);
+      reportLoadError(err instanceof Error ? err.message : String(err), options);
       return null;
     }
   }
@@ -377,7 +381,7 @@ export const resolveTrackSource = async (
     try {
       const resolved = await resolveOnlineUrl(track, songLevel, options);
       if (!resolved.ok) {
-        reportLoadError(resolved.errorCode, options.silent);
+        reportLoadError(resolved.errorCode, options);
         return null;
       }
       const url = normalizeNeteaseMediaUrl(resolved.url) ?? resolved.url;
@@ -395,7 +399,7 @@ export const resolveTrackSource = async (
       }
       return result;
     } catch (err) {
-      reportLoadError(err instanceof Error ? err.message : String(err), options.silent);
+      reportLoadError(err instanceof Error ? err.message : String(err), options);
       return null;
     }
   }

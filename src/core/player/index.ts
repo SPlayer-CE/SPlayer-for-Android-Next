@@ -81,7 +81,7 @@ interface SourceRetryState {
  */
 type LoadSourceResult =
   | { status: "loaded"; result: LoadOutcome; resolved: ResolvedTrackSource }
-  | { status: "unresolved" }
+  | { status: "unresolved"; error?: string }
   | { status: "cancelled" };
 
 /** 引擎 load 竞?token */
@@ -237,8 +237,11 @@ const createSourceRetryState = (): SourceRetryState => ({
 const resolveTrackSourceWithRetry = (
   track: Track,
   retry: SourceRetryState,
+  onError: (error: string) => void,
 ): Promise<ResolvedTrackSource | null> =>
   resolveTrackSource(track, {
+    silent: true,
+    onError,
     skipOfficialOnline: retry.skipOfficialOnline,
     skipPluginIds: [...retry.skippedPluginIds],
   });
@@ -261,9 +264,6 @@ const markRetryableSourceFailure = (
   }
   return false;
 };
-
-const shouldSuppressLoadError = (resolved: ResolvedTrackSource): boolean =>
-  resolved.provider === "official" || resolved.provider === "plugin";
 
 /**
  * 将解析到的实际音质回填到 Track（仅网易云），用于 UI 展示与历史记录
@@ -294,20 +294,28 @@ const loadTrackSourceWithFallback = async (
 ): Promise<LoadSourceResult> => {
   const retry = createSourceRetryState();
   let firstTry = initialResolved ?? null;
+  let lastFailure: Extract<LoadSourceResult, { status: "loaded" }> | undefined;
   while (true) {
     const usingInitial = firstTry !== null;
-    const resolved = firstTry ?? (await resolveTrackSourceWithRetry(track, retry));
+    let resolutionError: string | undefined;
+    const resolved =
+      firstTry ??
+      (await resolveTrackSourceWithRetry(track, retry, (error) => {
+        resolutionError = error;
+      }));
     firstTry = null;
     if (!shouldContinue()) return { status: "cancelled" };
-    if (!resolved) return { status: "unresolved" };
+    // 没有可用插件不代表原音源失败原因，优先保留实际加载错误
+    if (!resolved) return lastFailure ?? { status: "unresolved", error: resolutionError };
     // 实际音质与请求档位不同时先回填，保证引擎元数据与 UI 一致
     const playbackTrack = withResolvedQuality(track, resolved);
     if (playbackTrack !== track) useMediaStore().setTrack(playbackTrack);
     const result = await load(resolved.source, autoPlay, playbackTrack, {
-      suppressErrorToast: usingInitial || shouldSuppressLoadError(resolved),
+      suppressErrorToast: true,
       context,
     });
     if (!shouldContinue()) return { status: "cancelled" };
+    if (!result.ok) lastFailure = { status: "loaded", result, resolved };
     // 预载 URL 可能已经过期，非本地来源失败后重新解析一次最新地址
     if (
       usingInitial &&
@@ -319,6 +327,8 @@ const loadTrackSourceWithFallback = async (
     }
     const canRetry =
       !result.ok &&
+      result.error !== ErrorCode.NETWORK_ERROR &&
+      result.error !== ErrorCode.NETWORK_TIMEOUT &&
       (retryOnAnyFailure || Boolean(result.error && isSkippableError(result.error))) &&
       markRetryableSourceFailure(resolved, retry);
     if (canRetry) continue;
@@ -408,7 +418,8 @@ const loadTrack = async (track: Track | null, context?: PlaybackContext): Promis
       status.state = "idle";
       void bridge.player.stop();
       useMediaStore().setLyric(null, null);
-      shouldSkip = true;
+      if (loaded.error) handleError(loaded.error);
+      shouldSkip = Boolean(loaded.error && isSkippableError(loaded.error));
     } else {
       const { result, resolved } = loaded;
       if (!result.ok && result.error && isSkippableError(result.error)) {
@@ -480,10 +491,15 @@ export const reloadCurrentTrack = async (forcePlay?: boolean): Promise<boolean> 
   if (myToken !== trackToken) return true;
   if (loaded.status === "cancelled") return true;
   if (loaded.status === "unresolved") {
+    // 保留实际解析失败原因，避免只剩一句泛化的“无可用音源”
+    if (loaded.error) handleError(loaded.error);
     status.trackLoading = false;
     return false;
   }
-  if (!loaded.result.ok) return false;
+  if (!loaded.result.ok) {
+    if (loaded.result.error) handleError(loaded.result.error);
+    return false;
+  }
   if (resumePosition > 0) await seek(resumePosition);
   if (shouldPlay) await play();
   if (loaded.resolved.cacheRequest) {
