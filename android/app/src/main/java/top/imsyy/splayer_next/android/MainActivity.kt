@@ -27,6 +27,7 @@ import top.imsyy.splayer_next.android.playback.AndroidNativePlaybackPlugin
 import top.imsyy.splayer_next.android.server.AndroidLanSharePlugin
 import top.imsyy.splayer_next.android.server.ApiServerPlugin
 import top.imsyy.splayer_next.android.server.ExternalApiPlugin
+import top.imsyy.splayer_next.android.update.WebAssetOverlayRouteProcessor
 
 class MainActivity : BridgeActivity() {
   companion object {
@@ -66,6 +67,8 @@ class MainActivity : BridgeActivity() {
     registerPlugin(AndroidLibraryPlugin::class.java)
     registerPlugin(ApiServerPlugin::class.java)
     registerPlugin(ExternalApiPlugin::class.java)
+    // 差量热更的覆盖层与内置 assets 叠加：未变化的文件回退内置，避免切换资源根后 404
+    bridgeBuilder.setRouteProcessor(WebAssetOverlayRouteProcessor(this))
     super.onCreate(savedInstanceState)
     // 调试构建判定：buildConfig 生成已开启（见 app/build.gradle 的 buildFeatures），统一使用 BuildConfig.DEBUG
     if (BuildConfig.DEBUG) {
