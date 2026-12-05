@@ -37,6 +37,7 @@ import bridge, {
   ensureNotificationPermission,
   isAndroid,
   isAndroidNative,
+  waitForAndroidEmbeddedApi,
 } from "@/services/bridge";
 import { isLanSyncReceiver } from "@/composables/useLanSyncRole";
 import {
@@ -360,6 +361,8 @@ const loadTrack = async (track: Track | null, context?: PlaybackContext): Promis
     // 会把它当作新曲的 knownUrl，导致原生直接播放上一首（点 A 播 B）
     status.currentSource = null;
     try {
+      // 启动初期内嵌 API 未就绪时先等待，避免首次点播解析必然失败
+      await waitForAndroidEmbeddedApi().catch(() => {});
       await mediaSessionManager.syncAndroidPlaybackContext();
       if (myToken !== trackToken) return;
       await bridge.android.playIndex(status.fmMode ? 0 : status.playIndex);
@@ -950,6 +953,9 @@ export const setRepeatMode = (mode: RepeatMode): void => {
   if (status.repeatMode === mode) return;
   status.repeatMode = mode;
   syncPlayMode();
+  // Android 的循环模式由原生队列权威执行（歌曲结束后原生自行续播），
+  // syncPlayMode 在 Android 是空操作，必须显式推送队列上下文，否则原生仍按旧模式续播
+  if (isAndroidNative) void mediaSessionManager.syncAndroidPlaybackContext();
   toast.info(i18n.global.t(`player.repeatMode.${mode}`), { icon: false });
 };
 
@@ -1281,6 +1287,8 @@ export const restoreLastTrack = async (): Promise<void> => {
   // Android：推全量队列上下文恢复；autoPlay 时由原生从恢复索引开播（原生解析）。
   // 进度恢复与桌面一致受 rememberLastTrack 门控
   if (isAndroidNative) {
+    // 冷启动时内嵌 Node API 可能尚未监听；不等就绪直接让原生解析地址必然失败
+    await waitForAndroidEmbeddedApi().catch(() => {});
     await mediaSessionManager.syncAndroidPlaybackContext();
     const resumePosition = settings.system.player.rememberLastTrack ? lastPosition : 0;
     if (settings.system.player.autoPlay) {

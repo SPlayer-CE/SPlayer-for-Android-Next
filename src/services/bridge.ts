@@ -398,6 +398,14 @@ const probeEmbeddedApi = async (): Promise<boolean> => {
   }
 };
 
+/**
+ * 等待内嵌 API 就绪（仅 Android 原生；非 Android 或已就绪时立即返回）。
+ * 冷启动时 Node 服务可能尚未监听，原生解析音频地址前需确保其可用。
+ */
+export const waitForAndroidEmbeddedApi = async (): Promise<void> => {
+  await ensureAndroidEmbeddedApiReady();
+};
+
 const ensureAndroidEmbeddedApiReady = async (): Promise<void> => {
   if (!isAndroidNative || androidEmbeddedApiAvailable) return;
   if (embeddedApiReadyPromise) {
