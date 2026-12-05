@@ -64,6 +64,7 @@
     "fast-xml-parser": "^5.11.1",
     "font-list": "^2.1.0",
     "hono": "^4.13.7",
+    "lyric-kit": "^0.7.0",
     "nodejs-mobile-cordova": "^0.4.3",
     "undici": "^8.10.2",
     "ws": "^8.21.3",

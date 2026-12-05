@@ -3,11 +3,13 @@ import type { LyricData, LyricFormat, LyricInput, LyricLine } from "@shared/type
 import { findLyricIndex } from "@shared/utils/lyric";
 import { useSettingsStore } from "@/stores/settings";
 import { watchLyricPreference } from "@/services/lyric/loader";
-import { parseLyric } from "@/utils/lyric/parse";
-import { applyLyricLanguages } from "@/utils/lyric/language";
-import { extractLyricAuthors } from "@/utils/lyric/author";
+import {
+  applyLyricLanguages,
+  extractLyricAuthors,
+  normalizeLyricLines,
+  parseLyric,
+} from "lyric-kit";
 import { applyLyricExclude } from "@/utils/lyric/lyricStripper";
-import { normalizeLyricLines } from "@/utils/lyric/normalize";
 import { applyProfanityUncensor } from "@/utils/preset/profanity";
 import { applyLyricCjkTransform } from "@/utils/lyric/cjkTransform";
 import { isAndroid, pushDynamicIslandData, pushDynamicIslandSongInfo } from "@/services/bridge";
@@ -180,10 +182,23 @@ export const useMediaStore = defineStore("media", () => {
     const settings = useSettingsStore();
     if (source && input) {
       try {
-        const lines = parseLyric(input, source.format, settings.locale, {
-          detectBackground: settings.lyric.detectBackgroundLyrics,
-        });
-        nextLines = applyLyricExclude(lines, track.value);
+        const result = parseLyric(
+          {
+            content: input.content,
+            format: source.format,
+            translation: input.translation,
+            translationFormat: input.translationFormat,
+            romaji: input.romaji,
+            romajiFormat: input.romajiFormat,
+          },
+          {
+            detectBackground: settings.lyric.detectBackgroundLyrics,
+            preferredLang: settings.locale,
+            cleanKangxi: true,
+            extractMetadata: true,
+          },
+        );
+        nextLines = applyLyricExclude(result.lines, track.value);
         normalizeLyricLines(nextLines);
         // Fuck Mode
         if (settings.preset.uncensorProfanity) {
