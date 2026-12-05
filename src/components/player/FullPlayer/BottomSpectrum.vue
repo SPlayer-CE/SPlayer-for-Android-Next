@@ -66,25 +66,27 @@ const draw = (): void => {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
-  // 检测新帧推送
-  const data = getFftFrame();
-  if (data !== lastRef) {
-    lastRef = data;
-    // PC 推 128 bins、Android 推 256 bins，长度变化时重配双声道缓冲
-    const len = data[0].length;
-    if (len !== curr[0].length) {
-      prev = [new Float32Array(len), new Float32Array(len)];
-      curr = [new Float32Array(len), new Float32Array(len)];
-      display = [new Float32Array(len), new Float32Array(len)];
-      stereoDisplay = new Float32Array(len * 2);
+  // 暂停回落阶段跳过新帧读取，让目标自然保持为 0
+  if (status.isPlaying) {
+    const data = getFftFrame();
+    if (data !== lastRef) {
+      lastRef = data;
+      // PC 推 128 bins、Android 推 256 bins，长度变化时重配双声道缓冲
+      const len = data[0].length;
+      if (len !== curr[0].length) {
+        prev = [new Float32Array(len), new Float32Array(len)];
+        curr = [new Float32Array(len), new Float32Array(len)];
+        display = [new Float32Array(len), new Float32Array(len)];
+        stereoDisplay = new Float32Array(len * 2);
+      }
+      prev[0].set(curr[0]);
+      prev[1].set(curr[1]);
+      for (let i = 0; i < len; i++) {
+        curr[0][i] = data[0][i] ?? 0;
+        curr[1][i] = data[1][i] ?? 0;
+      }
+      lastUpdate = performance.now();
     }
-    prev[0].set(curr[0]);
-    prev[1].set(curr[1]);
-    for (let i = 0; i < len; i++) {
-      curr[0][i] = data[0][i] ?? 0;
-      curr[1][i] = data[1][i] ?? 0;
-    }
-    lastUpdate = performance.now();
   }
 
   const fftSize = display[0].length;
@@ -99,7 +101,7 @@ const draw = (): void => {
   // 处理双声道
   for (let c = 0; c < 2; c++) {
     for (let i = 0; i < fftSize; i++) {
-      const target = prev[c][i] + (curr[c][i] - prev[c][i]) * t;
+      const target = status.isPlaying ? prev[c][i] + (curr[c][i] - prev[c][i]) * t : 0;
       if (target > display[c][i]) {
         display[c][i] = display[c][i] + (target - display[c][i]) * ATTACK;
       } else {
@@ -127,11 +129,16 @@ const draw = (): void => {
   const slotWidth = barWidth + BAR_GAP;
   // 能放下的 bar 数；不再限制 ≤ usableLen，允许过采样（多个相邻 bar 共用一个 bin 的均值）
   const numBars = Math.floor(cssWidth / slotWidth);
-  if (numBars === 0) return;
+  if (numBars === 0) {
+    // 画布宽度不足以放下一根柱子：暂停时停掉 RAF，避免空转
+    if (!status.isPlaying) pause();
+    return;
+  }
 
   ctx.clearRect(0, 0, cssWidth, cssHeight);
   ctx.fillStyle = getComputedStyle(canvas).color;
 
+  let hasVisibleBar = false;
   for (let i = 0; i < numBars; i++) {
     // 每个 bar 覆盖一段 bin，再扩 1 个邻居做空间平滑，避免相邻 bin 方差导致的悬崖
     const startBin = Math.floor(i * (usableLen / numBars));
@@ -144,11 +151,19 @@ const draw = (): void => {
 
     const barHeight = v * cssHeight;
     if (barHeight <= 0.5) continue;
+    hasVisibleBar = true;
     const y = cssHeight - barHeight;
     const x = i * slotWidth;
     ctx.beginPath();
     ctx.roundRect(x, y, barWidth, barHeight, props.radius);
     ctx.fill();
+  }
+
+  // 暂停回落到所有柱子均不可见后彻底停止 RAF
+  if (!status.isPlaying && !hasVisibleBar) {
+    display[0].fill(0);
+    display[1].fill(0);
+    pause();
   }
 };
 
@@ -165,20 +180,33 @@ const startCapture = (): void => {
   resume();
 };
 
-const stopCapture = (): void => {
-  pause();
+/** 释放当前组件的 FFT 采集引用 */
+const releaseCapture = (): void => {
   if (fftAcquired) {
     releaseFft();
     fftAcquired = false;
   }
 };
 
-// 暂停时停止 FFT 推送 + RAF 重绘
+const stopCapture = (): void => {
+  pause();
+  releaseCapture();
+};
+
+// 播放时采集并绘制；暂停时释放采集但继续绘制，让柱子自然回落归零
 watch(
   () => status.isPlaying,
   (playing) => {
-    if (playing) startCapture();
-    else stopCapture();
+    if (playing) {
+      startCapture();
+      return;
+    }
+    releaseCapture();
+    prev[0].fill(0);
+    prev[1].fill(0);
+    curr[0].fill(0);
+    curr[1].fill(0);
+    resume();
   },
   { immediate: true },
 );
