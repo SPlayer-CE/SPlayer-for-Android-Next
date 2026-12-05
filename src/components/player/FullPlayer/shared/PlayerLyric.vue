@@ -5,7 +5,7 @@ import { useSettingsStore } from "@/stores/settings";
 import { usePlaybackTime } from "@/composables/usePlaybackTime";
 import { getCurrentTime } from "@/services/playback";
 import { isAndroid, isAndroidNative } from "@/services/bridge";
-import { playerOverlayOpen } from "@/composables/usePlayerOverlay";
+import { playerOverlayOpen, watchPlayerOverlay } from "@/composables/usePlayerOverlay";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import Lyrics from "@/components/player/Lyrics/index.vue";
 import AMLLLyrics from "@/components/player/Lyrics/AMLLLyrics.vue";
@@ -84,10 +84,23 @@ const syncActivity = (): void => {
 };
 
 watch(
-  [lyricMounted, contentActive, () => props.visible, usesNativeKotlinLyricClock],
+  [lyricMounted, contentActive, () => props.visible, usesNativeKotlinLyricClock, hasLyric],
   syncActivity,
   { flush: "post" },
 );
+
+// 布局切换会重建本组件，此时各项依赖已全部就绪、监听不会再触发，需在挂载后主动同步一次
+onMounted(() => nextTick(syncActivity));
+
+// 弹层（布局切换、歌单选择、菜单等）打开时隐藏原生歌词层，避免遮挡与吞掉点击
+let releaseOverlayWatch: (() => void) | null = null;
+onMounted(() => {
+  releaseOverlayWatch = watchPlayerOverlay();
+});
+onBeforeUnmount(() => {
+  releaseOverlayWatch?.();
+  releaseOverlayWatch = null;
+});
 
 /** 物理引擎首帧布局完成回调 */
 const onReady = (): void => {

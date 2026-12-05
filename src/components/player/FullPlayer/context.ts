@@ -14,6 +14,8 @@ export interface FullPlayerContext {
   onBarEnter: () => void;
   /** 鼠标离开顶栏或底栏 */
   onBarLeave: () => void;
+  /** 手动隐藏播放页顶/底栏（平板），轻触屏幕恢复 */
+  onHideBars: () => void;
 }
 
 export const fullPlayerContextKey = Symbol("fullPlayer") as InjectionKey<FullPlayerContext>;

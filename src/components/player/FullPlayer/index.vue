@@ -210,12 +210,16 @@ const onTouchEnd = (e: TouchEvent): void => {
 };
 
 provide(fullPlayerContextKey, {
-  immersive,
+  // 手动隐藏与自动沉浸对布局等效：两者任一开启时顶/底栏淡出
+  immersive: computed(() => immersive.value || manualHidden.value),
   lyricMounted,
   contentActive,
   onLyricReady,
   onBarEnter,
   onBarLeave,
+  onHideBars: () => {
+    manualHidden.value = true;
+  },
 });
 </script>
 

@@ -6,12 +6,13 @@ import { useSettingsStore } from "@/stores/settings";
 import { useFavorite } from "@/composables/useFavorite";
 import { useDownload, buildDownloadQualityItems } from "@/composables/useDownload";
 import { usePlaylistPicker } from "@/composables/usePlaylistPicker";
-import { playerOverlayOpen } from "@/composables/usePlayerOverlay";
 import { useTimeFormat } from "@/composables/useTimeFormat";
 import { useProgressLyric } from "@/composables/useProgressLyric";
+import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import * as player from "@/core/player";
 import { setPlayerExpanded } from "@/services/playerTransition";
 import { useFullPlayer } from "../../context";
+import QuickActionsMenu from "@/components/player/QuickActionsMenu.vue";
 
 const status = useStatusStore();
 const media = useMediaStore();
@@ -21,7 +22,10 @@ const { enqueue: enqueueDownload } = useDownload();
 const { t } = useI18n();
 const { isPlaying, isLoading, position, duration, repeatMode, shuffleMode, heartMode, fmMode } =
   storeToRefs(status);
-const { immersive, onBarEnter, onBarLeave } = useFullPlayer();
+const { immersive, onBarEnter, onBarLeave, onHideBars } = useFullPlayer();
+
+/** 平板额外提供快捷开关与隐藏底栏入口 */
+const { isAndroidTablet } = useResponsiveLayout();
 
 const { timeDisplay, toggleTimeFormat } = useTimeFormat();
 const { snapToNearestLyric } = useProgressLyric();
@@ -56,10 +60,6 @@ const {
   mode: pickerMode,
   openPicker,
 } = usePlaylistPicker();
-
-// 歌单选择弹窗覆盖歌词区域，打开时隐藏原生歌词层
-watch(pickerOpen, (open) => (playerOverlayOpen.value = open));
-onBeforeUnmount(() => (playerOverlayOpen.value = false));
 
 const showComments = (): void => {
   if (displayTrack.value) status.showComments(displayTrack.value);
@@ -223,7 +223,19 @@ const showComments = (): void => {
         </span>
       </div>
     </div>
-    <div class="flex-1 min-w-0 flex items-center justify-end">
+    <div class="flex-1 min-w-0 flex items-center justify-end gap-2">
+      <QuickActionsMenu v-if="isAndroidTablet" variant="control" cover tablet />
+      <SButton
+        v-if="isAndroidTablet"
+        type="cover"
+        variant="ghost"
+        size="large"
+        circle
+        aria-label="隐藏底栏"
+        @click="onHideBars"
+      >
+        <template #icon><IconLucideEyeOff /></template>
+      </SButton>
       <Toolbar cover />
     </div>
   </div>

@@ -10,7 +10,8 @@ import { volumeGainToPosition, volumePositionToGain } from "@/utils/volume";
 import { getValidArtists } from "@shared/utils/track";
 import { getQualityLabel, isLosslessQuality } from "@/utils/quality";
 import { usePlaylistPicker } from "@/composables/usePlaylistPicker";
-import { playerOverlayOpen } from "@/composables/usePlayerOverlay";
+import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
+import QuickActionsMenu from "@/components/player/QuickActionsMenu.vue";
 import { useDownload } from "@/composables/useDownload";
 import { useTrackMenu } from "@/composables/useTrackMenu";
 import {
@@ -24,6 +25,8 @@ const { t } = useI18n();
 const status = useStatusStore();
 const media = useMediaStore();
 const fav = useFavorite();
+/** 平板额外提供快捷开关入口 */
+const { isAndroidTablet } = useResponsiveLayout();
 const { isPlaying, isLoading, position, duration, repeatMode, shuffleMode, heartMode, fmMode } =
   storeToRefs(status);
 const { timeDisplay, toggleTimeFormat } = useTimeFormat();
@@ -69,10 +72,6 @@ const {
   mode: pickerMode,
   openPicker,
 } = usePlaylistPicker();
-
-// 歌单选择弹窗覆盖歌词区域，打开时隐藏原生歌词层
-watch(pickerOpen, (open) => (playerOverlayOpen.value = open));
-onBeforeUnmount(() => (playerOverlayOpen.value = false));
 
 const { enqueue: enqueueDownload } = useDownload();
 const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(media, "track"), {
@@ -124,6 +123,7 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
           </SIconSwap>
         </template>
       </SButton>
+      <QuickActionsMenu v-if="isAndroidTablet" variant="control" cover tablet />
       <SDropdownMenu
         v-if="media.track"
         :items="menuItems"
