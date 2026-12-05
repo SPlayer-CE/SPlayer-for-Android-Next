@@ -4,14 +4,7 @@ import { useSettingsStore } from "@/stores/settings";
 import { useWindowControls } from "@/composables/useWindowControls";
 import { isAndroid } from "@/services/bridge";
 import { useFullPlayer } from "../context";
-
-/** 可快速切换的播放器布局 */
-const LAYOUT_OPTIONS: { value: PlayerLayout; labelKey: string }[] = [
-  { value: "classic", labelKey: "settings.playerLayout.classic" },
-  { value: "fullCover", labelKey: "settings.playerLayout.fullCover" },
-  { value: "fullLyric", labelKey: "settings.playerLayout.fullLyric" },
-  { value: "apple", labelKey: "settings.playerLayout.apple" },
-];
+import { PLAYER_LAYOUT_OPTIONS } from "./playerLayouts";
 
 const { t } = useI18n();
 const settings = useSettingsStore();
@@ -67,7 +60,7 @@ const selectLayout = (layout: PlayerLayout): void => {
             class="grid grid-cols-2 gap-2"
           >
             <div
-              v-for="option in LAYOUT_OPTIONS"
+              v-for="option in PLAYER_LAYOUT_OPTIONS"
               :key="option.value"
               role="radio"
               tabindex="0"

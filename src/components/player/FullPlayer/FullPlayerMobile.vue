@@ -3,6 +3,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import type { CSSProperties } from "vue";
 import { useSwipe } from "@vueuse/core";
 import type { AndroidLyricRenderMode } from "@shared/types/settings";
+import type { PlayerLayout } from "@/types/settings";
+import { PLAYER_LAYOUT_OPTIONS } from "./shared/playerLayouts";
 import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
@@ -32,6 +34,7 @@ import IconFavorite from "~icons/material-symbols/favorite-rounded";
 import IconFavoriteOutline from "~icons/material-symbols/favorite-outline-rounded";
 import IconLucideFullscreen from "~icons/lucide/fullscreen";
 import IconLucideMinimize from "~icons/lucide/minimize";
+import IconLucideLayoutTemplate from "~icons/lucide/layout-template";
 import IconLucideChevronDown from "~icons/lucide/chevron-down";
 import IconLucideEyeOff from "~icons/lucide/eye-off";
 import IconLucideTextQuote from "~icons/lucide/text-quote";
@@ -50,6 +53,7 @@ const emit = defineEmits<{
   (e: "collapse"): void;
 }>();
 
+const { t } = useI18n();
 const media = useMediaStore();
 const status = useStatusStore();
 const settings = useSettingsStore();
@@ -106,6 +110,21 @@ const landscapeQueueBadgeText = computed(() =>
 );
 const landscapeVolumePopoverOpen = ref(false);
 const lastLandscapeVolume = ref(status.volume || 0.7);
+
+/** 横屏播放器布局切换弹层 */
+const layoutPopoverOpen = ref(false);
+/** 当前播放器布局（横屏按此分流四种形态，竖屏忽略） */
+const playerLayout = computed(() => settings.player.layout);
+
+/**
+ * 切换横屏播放器布局
+ * @param layout - 目标布局
+ */
+const selectLayout = (layout: PlayerLayout): void => {
+  layoutPopoverOpen.value = false;
+  settings.player.layout = layout;
+};
+
 /** Android 主播放器逐词实现由歌词渲染引擎统一选择。 */
 const androidLyricRenderMode = computed<AndroidLyricRenderMode>(() =>
   isAndroid && settings.lyric.engine === "kotlin" ? "kotlin" : "legacy",
@@ -1046,7 +1065,7 @@ watch(isPhoneLandscape, (landscape) => {
 });
 
 watch(hasLyric, (value) => {
-  if (value && isAndroidPreview && isPhoneLandscape.value) {
+  if (value && isPhoneLandscape.value) {
     activateLyricRenderer();
     return;
   }
@@ -1079,7 +1098,9 @@ watch(usesNativeKotlinLyricClock, (usesNativeClock) => {
 
 onMounted(() => {
   syncPreviewLyricClock();
-  if (isAndroidPreview && isPhoneLandscape.value && hasLyric.value) {
+  // 横屏下打开播放器：isPhoneLandscape 在挂载时已为 true，watcher 不会再触发，
+  // 此处必须主动挂载歌词，否则横屏看不到任何歌词
+  if (isPhoneLandscape.value && hasLyric.value) {
     activateLyricRenderer();
     return;
   }
@@ -1157,6 +1178,51 @@ watch(
         </div>
       </div>
       <div class="top-bar-right">
+        <!-- 播放器布局切换（仅横屏生效，竖屏保持固定卡片式 UI） -->
+        <SPopover
+          v-if="isPhoneLandscape"
+          v-model:open="layoutPopoverOpen"
+          trigger="click"
+          side="bottom"
+          align="end"
+          :side-offset="8"
+          cover
+        >
+          <template #trigger>
+            <div class="menu-icon" aria-label="播放器布局">
+              <IconLucideLayoutTemplate :size="22" />
+            </div>
+          </template>
+          <div class="flex flex-col gap-2.5">
+            <h4 class="m-0 text-sm font-medium leading-tight text-cover">
+              {{ t("settings.playerLayout.label") }}
+            </h4>
+            <div
+              role="radiogroup"
+              :aria-label="t('settings.playerLayout.label')"
+              class="grid grid-cols-2 gap-2"
+            >
+              <div
+                v-for="option in PLAYER_LAYOUT_OPTIONS"
+                :key="option.value"
+                role="radio"
+                tabindex="0"
+                :aria-checked="settings.player.layout === option.value"
+                class="flex flex-col items-center gap-1.5 p-1.5 rounded-xl cursor-pointer transition-colors outline-none focus-visible:bg-cover/12"
+                :class="
+                  settings.player.layout === option.value
+                    ? 'bg-cover/14 text-cover'
+                    : 'text-cover/60 hover:bg-cover/8'
+                "
+                @click="selectLayout(option.value)"
+                @keydown.enter.prevent="selectLayout(option.value)"
+                @keydown.space.prevent="selectLayout(option.value)"
+              >
+                <span class="text-xs leading-tight">{{ t(option.labelKey) }}</span>
+              </div>
+            </div>
+          </div>
+        </SPopover>
         <div
           v-if="canEnterImmersive || canExitLandscape || isImmersiveLandscape"
           class="menu-icon"
@@ -1193,14 +1259,14 @@ watch(
       :height="72"
     />
 
-    <!-- 手机横屏：左右分栏布局 -->
-    <div v-if="isPhoneLandscape" class="landscape-layout">
+    <!-- 手机横屏：按播放器布局分流四种形态 -->
+    <div v-if="isPhoneLandscape" class="landscape-layout" :class="`is-layout-${playerLayout}`">
       <!-- 左：封面 + 歌曲信息 -->
       <div class="landscape-left">
         <div ref="landscapeCoverRef" class="landscape-cover" data-stagger="cover">
           <PlayerCover />
         </div>
-        <div class="landscape-info" data-stagger="title">
+        <div v-if="playerLayout !== 'fullCover'" class="landscape-info" data-stagger="title">
           <div class="landscape-name text-hidden">{{ media.track?.title }}</div>
           <div class="landscape-ar-line text-hidden">
             <IconLucideUser :size="14" />
@@ -2713,6 +2779,65 @@ watch(
   align-items: center;
 }
 
+/* ── 全屏封面：封面铺满左栏并向右侧渐隐，歌词浮于其上 ── */
+.landscape-layout.is-layout-fullCover .landscape-left {
+  width: 52%;
+  padding: 0;
+  gap: 0;
+  transform: none;
+}
+
+.landscape-layout.is-layout-fullCover .landscape-cover {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  aspect-ratio: auto;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* ── 全屏歌词：封面缩为左侧小图，歌词占据更大空间 ── */
+.landscape-layout.is-layout-fullLyric .landscape-left {
+  width: 24%;
+  transform: none;
+}
+
+.landscape-layout.is-layout-fullLyric .landscape-cover {
+  width: 100%;
+  max-width: 118px;
+  border-radius: 12px;
+}
+
+.landscape-layout.is-layout-fullLyric .landscape-info {
+  max-width: 170px;
+}
+
+.landscape-layout.is-layout-fullLyric .landscape-name {
+  font-size: 15px;
+}
+
+.landscape-layout.is-layout-fullLyric .landscape-ar-line,
+.landscape-layout.is-layout-fullLyric .landscape-album-line {
+  font-size: 12px;
+}
+
+/* ── AM 风格：更大的圆角封面与更强的阴影 ── */
+.landscape-layout.is-layout-apple .landscape-left {
+  width: 42%;
+  gap: 16px;
+}
+
+.landscape-layout.is-layout-apple .landscape-cover {
+  width: 78%;
+  max-width: 236px;
+  border-radius: 20px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.3);
+}
+
+.landscape-layout.is-layout-apple .landscape-info {
+  max-width: 280px;
+}
+
 .landscape-left {
   width: 38%;
   height: 100%;
@@ -2785,6 +2910,19 @@ watch(
 .landscape-album-line {
   font-size: 13px;
   opacity: 0.6;
+}
+
+/* 全屏封面：左栏封面向右渐隐，使歌词在封面上仍可读 */
+.landscape-layout.is-layout-fullCover .landscape-cover :deep(> div) {
+  mask-image: linear-gradient(
+    to right,
+    rgba(0, 0, 0, 1) 0%,
+    rgba(0, 0, 0, 0.97) 55%,
+    rgba(0, 0, 0, 0.86) 72%,
+    rgba(0, 0, 0, 0.55) 86%,
+    rgba(0, 0, 0, 0.18) 95%,
+    rgba(0, 0, 0, 0) 100%
+  );
 }
 
 .landscape-right {

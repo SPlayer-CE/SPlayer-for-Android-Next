@@ -51,7 +51,7 @@ const prefersReducedMotion = (): boolean =>
  */
 export const useOrientationTransition = () => {
   const { isPhoneLandscape, isPhonePortrait } = useResponsiveLayout();
-  const { lockPortrait } = useOrientationLock();
+  const { lockPortrait, unlock } = useOrientationLock();
 
   /** 注册横屏封面元素，供 Hero 揭幕测量目标位置 */
   const registerLandscapeCover = (el: HTMLElement | null): void => {
@@ -113,6 +113,8 @@ export const useOrientationTransition = () => {
       isImmersiveLandscape.value = false;
       await bridge.android.setImmersiveLandscape(false);
       await lockPortrait();
+      await waitFor(() => isPhonePortrait.value, 800);
+      await unlock();
       busy.value = false;
       return;
     }
@@ -121,7 +123,7 @@ export const useOrientationTransition = () => {
     phase.value = "exit-collapsing";
     await wait(280);
 
-    // 2. 释放方向锁
+    // 2. 释放横屏锁，先强制转回竖屏（此时手机仍横握，直接交还重力会立刻转回横屏）
     isImmersiveLandscape.value = false;
     await bridge.android.setImmersiveLandscape(false);
     await lockPortrait();
@@ -130,11 +132,14 @@ export const useOrientationTransition = () => {
     // 3. 等竖屏挂载
     await waitFor(() => isPhonePortrait.value, 800);
 
-    // 4. 黑场退场
+    // 4. 竖屏就位后交还重力感应，物理旋转重新可用
+    await unlock();
+
+    // 5. 黑场退场
     phase.value = "exit-revealing";
     await wait(340);
 
-    // 5. cleanup
+    // 6. cleanup
     phase.value = "idle";
     heroSrc.value = undefined;
     heroToRect.value = null;
