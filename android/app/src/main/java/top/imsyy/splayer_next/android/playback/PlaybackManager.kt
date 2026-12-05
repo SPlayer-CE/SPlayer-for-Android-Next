@@ -417,9 +417,9 @@ class PlaybackManager private constructor(
             Log.w(
               TAG,
               "stall diag: pos=$pos state=${p.playbackState} " +
-                "buffered=${p.bufferedPercentage} loading=$p.totalBufferedDuration " +
-                "host=$host bufferedBytes=${p.bufferedPercentage} " +
-                "playWhenReady=${p.playWhenReady} suppressors=${p.playbackSuppressionReason}",
+                "buffered=${p.bufferedPercentage} loading=${p.totalBufferedDuration} " +
+                "host=$host playWhenReady=${p.playWhenReady} " +
+                "suppressors=${p.playbackSuppressionReason}",
             )
             lastDiagProgressAt = now
           }
