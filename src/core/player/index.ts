@@ -1290,8 +1290,9 @@ export const restoreLastTrack = async (): Promise<void> => {
       // 否则冷启动后原生侧 currentMediaItem 为空，用户点播放键时 play() 只作用于空播放器，
       // 表现为「进去后播不了当前歌，必须切一下歌才正常」。这里以暂停态预载并定位进度，
       // 之后点播放即可直接出声。
+      // 播放状态交由原生事件回填：预载成功 READY 后为 paused；预载失败（解析不了 / 越界）
+      // 原生会上抛 error 使状态回到 idle，此时播放器为空，不能在此无条件标记为 paused
       await bridge.android.playIndex(status.fmMode ? 0 : status.playIndex, resumePosition, true);
-      status.state = "paused";
     }
     return;
   }
