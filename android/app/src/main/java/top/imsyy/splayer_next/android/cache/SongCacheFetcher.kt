@@ -146,6 +146,8 @@ object SongCacheFetcher {
           break
         }
         output.write(buffer, 0, bytesRead)
+        // 限速：后台整曲下载与播放流共用同一出口带宽，不限速会抢光带宽导致播放缓冲饿死
+        PlaybackBandwidthLimiter.acquire(bytesRead)
       }
 
       output.close()

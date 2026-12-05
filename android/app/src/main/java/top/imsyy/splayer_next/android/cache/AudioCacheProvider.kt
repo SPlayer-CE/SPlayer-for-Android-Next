@@ -145,6 +145,7 @@ object AudioCacheProvider {
     httpFactory: DataSource.Factory,
     cache: SimpleCache,
     blockOnCache: Boolean,
+    throttle: Boolean = false,
   ): DataSource.Factory {
     val cacheSinkFactory =
       CacheDataSink
@@ -171,7 +172,8 @@ object AudioCacheProvider {
       } else {
         Log.w(TAG, "low disk: audio cache write disabled (read-only)")
       }
-      cf.createDataSource()
+      val ds = cf.createDataSource()
+      if (throttle) ThrottledDataSource(ds) else ds
     }
   }
 
@@ -184,7 +186,42 @@ object AudioCacheProvider {
         .setAllowCrossProtocolRedirects(true)
         .setConnectTimeoutMs(15_000)
         .setReadTimeoutMs(15_000)
-    return buildHttpCacheFactory(appContext, httpFactory, cache, true)
+    // 预取是后台整曲下载，与播放流共用出口带宽，必须限速避免抢光播放缓冲
+    return buildHttpCacheFactory(appContext, httpFactory, cache, true, throttle = true)
+  }
+
+  /**
+   * 限速数据源包装：把读到的字节数交给 [PlaybackBandwidthLimiter] 统一限速。
+   * 仅用于后台预取下载，播放链路的读流不加限速。
+   */
+  private class ThrottledDataSource(
+    private val upstream: DataSource,
+  ) : DataSource {
+    private val pendingListeners = ArrayList<TransferListener>()
+
+    override fun addTransferListener(transferListener: TransferListener) {
+      pendingListeners.add(transferListener)
+      upstream.addTransferListener(transferListener)
+    }
+
+    @Throws(IOException::class)
+    override fun open(dataSpec: DataSpec): Long = upstream.open(dataSpec)
+
+    @Throws(IOException::class)
+    override fun read(
+      buffer: ByteArray,
+      offset: Int,
+      length: Int,
+    ): Int {
+      val read = upstream.read(buffer, offset, length)
+      if (read > 0) PlaybackBandwidthLimiter.acquire(read)
+      return read
+    }
+
+    override fun getUri(): Uri? = upstream.uri
+
+    @Throws(IOException::class)
+    override fun close() = upstream.close()
   }
 
   private class SchemeRoutingDataSource(
