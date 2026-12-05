@@ -109,6 +109,8 @@ export const useSettingsStore = defineStore(
     const appearance = reactive<AppearanceSettings>({
       layoutMode: "default",
       routeTransition: "fade",
+      seamlessTransition: false,
+      reduceMotion: false,
       sidebarCollapsed: false,
       sidebarPlaylistCover: false,
       sidebarNavGroups: DEFAULT_SIDEBAR_NAV_GROUPS.map((group) => ({
@@ -131,6 +133,12 @@ export const useSettingsStore = defineStore(
       appIcon: "green",
     });
 
+    // 用户设置或系统「减弱动画」偏好任一开启即视为减弱
+    const systemMotion = usePreferredReducedMotion();
+    const reducedMotion = computed(
+      () => appearance.reduceMotion || systemMotion.value === "reduce",
+    );
+
     /** 播放器 */
     const player = reactive<PlayerSettings>({
       playerBgType: "blur",
@@ -139,7 +147,7 @@ export const useSettingsStore = defineStore(
       playerBgRenderScale: 0.5,
       playerBgFreezeOnPause: true,
       playerBgBeat: true,
-      coverLayout: "default",
+      layout: "classic",
       dynamicCover: false,
       coverLyricRatio: 0.45,
       autoCenterCover: true,
@@ -480,6 +488,7 @@ export const useSettingsStore = defineStore(
     return {
       locale,
       appearance,
+      reducedMotion,
       player,
       preset,
       lyric,
@@ -506,12 +515,18 @@ export const useSettingsStore = defineStore(
       storage: localStorage,
       omit: ["system"],
       afterHydrate: ({ store }) => {
-        const { lyric, appearance } = store as unknown as {
+        const { lyric, appearance, player } = store as unknown as {
           lyric: LyricSettings;
           appearance: AppearanceSettings;
+          player: PlayerSettings & { coverLayout?: string };
         };
         if (typeof lyric.detectBackgroundLyrics !== "boolean") {
           lyric.detectBackgroundLyrics = true;
+        }
+        // 旧版 coverLayout 迁移到 layout（上游的迁移代码已随下个提交移除，本分支保留以兼容既有用户数据）
+        if (player.coverLayout !== undefined) {
+          if (player.coverLayout === "fullscreen") player.layout = "fullCover";
+          delete player.coverLayout;
         }
         lyric.lyricSourceOrder = reconcileOrder(lyric.lyricSourceOrder, ALL_PLATFORMS);
         lyric.lyricFormatOrder = reconcileOrder(lyric.lyricFormatOrder, DEFAULT_LYRIC_FORMAT_ORDER);

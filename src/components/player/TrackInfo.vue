@@ -5,6 +5,7 @@ import { useMediaStore } from "@/stores/media";
 import { useSettingsStore } from "@/stores/settings";
 import { navigateToArtist } from "@/utils/navigate";
 import { getValidArtists } from "@shared/utils/track";
+import { setPlayerExpanded } from "@/services/playerTransition";
 
 withDefaults(
   defineProps<{
@@ -17,7 +18,12 @@ withDefaults(
 const status = useStatusStore();
 const media = useMediaStore();
 const settings = useSettingsStore();
-const { isPlayerExpanded, isPlaying } = storeToRefs(status);
+const { isPlaying } = storeToRefs(status);
+
+/** 展开全屏播放器（开启无缝过渡时走封面共享过渡） */
+const expandPlayer = (): void => {
+  setPlayerExpanded(true);
+};
 
 /** 当前歌曲中可展示的歌手 */
 const artists = computed(() => getValidArtists(media.track?.artists));
@@ -56,9 +62,10 @@ const isArtistLinkable = (artist: Artist): boolean => {
   <div class="flex items-center min-w-0" :class="compact ? 'gap-2' : 'gap-3'">
     <!-- 封面 -->
     <div
+      data-player-cover="bar"
       class="relative shrink-0 rounded-lg overflow-hidden cursor-pointer group"
       :class="compact ? 'size-10 shadow-sm' : 'size-14'"
-      @click="isPlayerExpanded = true"
+      @click="expandPlayer"
     >
       <SImg :src="media.track?.cover" class="size-full" />
       <div

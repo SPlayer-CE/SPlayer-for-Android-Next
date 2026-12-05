@@ -185,6 +185,18 @@ const appearanceCategory: SettingCategory = {
           defaultValue: "fade",
         },
         {
+          key: "seamlessTransition",
+          type: "switch",
+          binding: { store: "settings", path: "appearance.seamlessTransition" },
+          defaultValue: false,
+        },
+        {
+          key: "reduceMotion",
+          type: "switch",
+          binding: { store: "settings", path: "appearance.reduceMotion" },
+          defaultValue: false,
+        },
+        {
           key: "sidebarCollapsed",
           type: "switch",
           binding: { store: "settings", path: "appearance.sidebarCollapsed" },
@@ -323,16 +335,6 @@ const appearanceCategory: SettingCategory = {
               defaultValue: false,
             },
           ],
-        },
-        {
-          key: "coverLayout",
-          type: "select",
-          binding: { store: "settings", path: "player.coverLayout" },
-          options: [
-            { value: "default", labelKey: "settings.coverLayout.default" },
-            { value: "fullscreen", labelKey: "settings.coverLayout.fullscreen" },
-          ],
-          defaultValue: "default",
         },
         {
           key: "dynamicCover",

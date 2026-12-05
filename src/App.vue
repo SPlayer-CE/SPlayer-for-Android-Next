@@ -33,6 +33,10 @@ watchEffect(() => {
 });
 
 watchEffect(() => {
+  document.documentElement.toggleAttribute("data-reduced-motion", settingsStore.reducedMotion);
+});
+
+watchEffect(() => {
   const root = document.documentElement.dataset;
   root.device = deviceMode.value;
   root.layout = layoutMode.value;

@@ -1745,6 +1745,22 @@
       "slide": "Slide",
       "zoom": "Zoom"
     },
+    "seamlessTransition": {
+      "label": "Shared Element Transitions",
+      "description": "Use shared element transitions between the player and pages"
+    },
+    "reduceMotion": {
+      "label": "Reduce Motion",
+      "description": "Reduce interface motion and resource usage"
+    },
+    "playerLayout": {
+      "label": "Player Layout",
+      "description": "Overall layout of the full-screen player (tablet landscape)",
+      "classic": "Classic",
+      "fullCover": "Fullscreen Cover",
+      "fullLyric": "Fullscreen Lyrics",
+      "apple": "AM Style"
+    },
     "wavyProgressBar": {
       "label": "Wavy Progress Bar",
       "description": "Use Android 13 style wavy animation for the playback progress bar"

@@ -1744,6 +1744,22 @@
       "slide": "滑动",
       "zoom": "缩放"
     },
+    "seamlessTransition": {
+      "label": "共享元素过渡",
+      "description": "播放器封面与页面之间使用共享元素过渡"
+    },
+    "reduceMotion": {
+      "label": "减弱动画",
+      "description": "减少界面动态效果，降低性能消耗"
+    },
+    "playerLayout": {
+      "label": "播放器布局",
+      "description": "全屏播放器的整体布局（平板横屏生效）",
+      "classic": "经典默认",
+      "fullCover": "全屏封面",
+      "fullLyric": "全屏歌词",
+      "apple": "AM 风格"
+    },
     "wavyProgressBar": {
       "label": "波浪进度条",
       "description": "播放进度条使用 Android 13 风格的波浪动画效果"

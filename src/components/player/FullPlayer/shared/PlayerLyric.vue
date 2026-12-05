@@ -1,0 +1,273 @@
+<script setup lang="ts">
+import { useStatusStore } from "@/stores/status";
+import { useMediaStore } from "@/stores/media";
+import { useSettingsStore } from "@/stores/settings";
+import { usePlaybackTime } from "@/composables/usePlaybackTime";
+import { getCurrentTime } from "@/services/playback";
+import { isAndroid, isAndroidNative } from "@/services/bridge";
+import { playerOverlayOpen } from "@/composables/usePlayerOverlay";
+import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
+import Lyrics from "@/components/player/Lyrics/index.vue";
+import AMLLLyrics from "@/components/player/Lyrics/AMLLLyrics.vue";
+import AndroidMainLyricHost from "../AndroidMainLyricHost.vue";
+import * as player from "@/core/player";
+import { useFullPlayer } from "../context";
+
+const props = defineProps<{
+  /** 当前布局下歌词区域是否可见 */
+  visible: boolean;
+}>();
+
+const status = useStatusStore();
+const media = useMediaStore();
+const settings = useSettingsStore();
+const { lyricMounted, contentActive, onLyricReady } = useFullPlayer();
+
+interface LyricController {
+  setCurrentTime: (time: number, isSeek?: boolean) => void;
+  freeze: () => void;
+  resume: () => void;
+  refreshLayout?: () => void;
+}
+
+const lyricRef = ref<LyricController | null>(null);
+const initialLyricTimeMs = ref(0);
+const hasLyric = computed(() => media.parsedLyric.length > 0 || media.lyricLoading);
+
+/**
+ * 歌词渲染表面：AMLL 引擎优先，Android 走原生宿主（kotlin/legacy 双模），其余用物理引擎
+ * @returns 渲染表面标识
+ */
+const lyricSurface = computed<"amll" | "native" | "web">(() => {
+  if (settings.lyric.engine === "amll") return "amll";
+  return isAndroid ? "native" : "web";
+});
+
+/** 原生歌词渲染模式：kotlin 由原生 Canvas 绘制，legacy 为 WebView 内渲染 */
+const androidLyricRenderMode = computed(() =>
+  isAndroid && settings.lyric.engine === "kotlin" ? "kotlin" : "legacy",
+);
+/** kotlin 模式下歌词时钟由原生驱动，前端停止自身 RAF 推送 */
+const usesNativeKotlinLyricClock = computed(
+  () => isAndroidNative && androidLyricRenderMode.value === "kotlin",
+);
+
+const springConfig = computed(() => ({
+  mass: settings.lyric.springMass,
+  damping: settings.lyric.springDamping,
+  stiffness: settings.lyric.springStiffness,
+}));
+
+/**
+ * 读取叠加单曲偏移后的歌词时间
+ * @returns 歌词时间（毫秒）
+ */
+const lyricTimeMs = (): number => getCurrentTime() + status.lyricOffsetMs;
+
+const { start: startTick, stop: stopTick } = usePlaybackTime((currentMs) => {
+  if (!status.trackLoading && !media.lyricLoading) {
+    lyricRef.value?.setCurrentTime(currentMs + status.lyricOffsetMs, player.isSeeking());
+  }
+});
+
+/** 仅在歌词实际可见时推送时间并运行渲染器；kotlin 原生模式由原生主导时钟 */
+const syncActivity = (): void => {
+  if (lyricMounted.value && contentActive.value && props.visible) {
+    lyricRef.value?.setCurrentTime(lyricTimeMs());
+    lyricRef.value?.resume();
+    if (usesNativeKotlinLyricClock.value) stopTick();
+    else startTick();
+  } else {
+    stopTick();
+    lyricRef.value?.freeze();
+  }
+};
+
+watch(
+  [lyricMounted, contentActive, () => props.visible, usesNativeKotlinLyricClock],
+  syncActivity,
+  { flush: "post" },
+);
+
+/** 物理引擎首帧布局完成回调 */
+const onReady = (): void => {
+  syncActivity();
+  onLyricReady();
+};
+
+// AMLL 与原生宿主没有 ready 事件，挂载可见后直接通知壳层安排可视化
+watch(
+  [lyricSurface, lyricMounted, () => props.visible],
+  () => {
+    if (lyricSurface.value === "web") return;
+    if (!lyricMounted.value || !props.visible) return;
+    nextTick(onLyricReady);
+  },
+  { flush: "post" },
+);
+
+// 挂载前记录初始时间；布局切换重建时同样生效。无歌词时引擎不会挂载，直接按就绪处理
+watch(
+  lyricMounted,
+  (mounted) => {
+    if (!mounted) return;
+    initialLyricTimeMs.value = lyricTimeMs();
+    if (!hasLyric.value) onLyricReady();
+  },
+  { immediate: true },
+);
+
+watch(hasLyric, (value) => {
+  if (!lyricMounted.value) return;
+  if (value) {
+    initialLyricTimeMs.value = lyricTimeMs();
+    return;
+  }
+  onLyricReady();
+});
+
+// 歌词变化时先推送精确时间
+watch(
+  () => media.parsedLyric,
+  () => lyricRef.value?.setCurrentTime(lyricTimeMs()),
+);
+
+// 切换歌词引擎时，重新计算初始并推送时间
+watch(
+  () => settings.lyric.engine,
+  () => {
+    initialLyricTimeMs.value = lyricTimeMs();
+    nextTick(syncActivity);
+  },
+);
+
+const handleLyricSeek = async (timeMs: number): Promise<void> => {
+  await player.seek(timeMs);
+  if (!status.isPlaying) await player.play();
+};
+
+const lyricFontSize = computed(() =>
+  settings.lyric.adaptiveFontSize
+    ? `calc(${settings.lyric.fontSize} / 1080 * 100vh)`
+    : `${settings.lyric.fontSize}px`,
+);
+
+// 副行字号未引入独立设置项，固定跟随主字号（与上游 translationFontSizeFollowMain 默认一致）
+const lyricSubFontSize = "max(0.5em, 12px)";
+
+// 平板横屏歌词左右留白，与手机版横屏保持一致
+const { isAndroidTablet } = useResponsiveLayout();
+const tabletPadding = computed(() =>
+  isAndroidTablet.value ? settings.lyric.landscapeLyricPaddingX : 0,
+);
+</script>
+
+<template>
+  <!-- 字号设在外层，让布局插入的头部信息与歌词同比缩放 -->
+  <div class="relative flex-1 min-h-0 flex flex-col" :style="{ fontSize: lyricFontSize }">
+    <slot name="header" />
+    <div
+      data-player-layout="lyric"
+      class="lyric-area relative flex-1 min-h-0"
+      :style="{
+        '--lp-credit-opacity': '1',
+        '--lp-sub-font-size': lyricSubFontSize,
+        paddingInline: `max(0px, ${tabletPadding}px)`,
+        marginInline: `min(0px, ${tabletPadding}px)`,
+        fontWeight: String(settings.lyric.fontWeight),
+        fontFamily: settings.lyric.fontFamily || undefined,
+        '--lyric-font-zh': settings.lyric.fontFamilyChinese || undefined,
+        '--lyric-font-ja': settings.lyric.fontFamilyJapanese || undefined,
+        '--lyric-font-ko': settings.lyric.fontFamilyKorean || undefined,
+        '--lyric-font-latin': settings.lyric.fontFamilyLatin || undefined,
+        mixBlendMode: settings.lyric.lyricBlendMode,
+      }"
+    >
+      <AMLLLyrics
+        v-if="lyricMounted && hasLyric && lyricSurface === 'amll'"
+        ref="lyricRef"
+        :lyric-lines="media.parsedLyric"
+        :initial-time="initialLyricTimeMs"
+        :time-offset-ms="status.lyricOffsetMs"
+        :playing="status.isPlaying"
+        :align-position="settings.lyric.alignPosition"
+        :word-fade-width="settings.lyric.wordFadeWidth"
+        :hide-passed-lines="settings.lyric.hidePassedLines"
+        :enable-blur="settings.lyric.enableBlur"
+        :show-translation="settings.lyric.showTranslation"
+        :show-line-romanization="settings.lyric.amllShowLineRomanization"
+        :show-word-romanization="settings.lyric.amllShowWordRomanization"
+        @seek="handleLyricSeek($event)"
+      />
+      <AndroidMainLyricHost
+        v-else-if="lyricMounted && hasLyric && lyricSurface === 'native'"
+        ref="lyricRef"
+        :lyric-lines="media.parsedLyric"
+        :initial-time="initialLyricTimeMs"
+        :playing="status.isPlaying"
+        :visible="visible && !playerOverlayOpen"
+        :interactive="visible"
+        :font-weight="settings.lyric.fontWeight"
+        :font-family="settings.lyric.fontFamily"
+        :align-position="settings.lyric.alignPosition"
+        :word-fade-width="settings.lyric.wordFadeWidth"
+        :spring-config="springConfig"
+        :inactive-alpha="settings.lyric.inactiveAlpha"
+        :hide-passed-lines="settings.lyric.hidePassedLines"
+        :enable-blur="settings.lyric.enableBlur"
+        :enable-word-highlight="settings.lyric.enableWordHighlight"
+        :enable-float-animation="settings.lyric.enableFloatAnimation"
+        :enable-emphasize-effect="settings.lyric.enableEmphasizeEffect"
+        :show-translation="settings.lyric.showTranslation"
+        :show-romanization="settings.lyric.showRomanization"
+        :enable-hdr="settings.lyric.enableHdr"
+        :unlock-fps-limit="settings.system.androidLyric.unlockFpsLimit"
+        :render-mode="androidLyricRenderMode"
+        :bottom-exclusion-height-px="0"
+        @seek="handleLyricSeek($event)"
+      />
+      <Lyrics
+        v-else-if="lyricMounted && hasLyric"
+        ref="lyricRef"
+        :lyric-lines="media.parsedLyric"
+        :initial-time="initialLyricTimeMs"
+        :playing="status.isPlaying"
+        :align-position="settings.lyric.alignPosition"
+        :word-fade-width="settings.lyric.wordFadeWidth"
+        :spring-config="springConfig"
+        :inactive-alpha="settings.lyric.inactiveAlpha"
+        :hide-passed-lines="settings.lyric.hidePassedLines"
+        :enable-blur="settings.lyric.enableBlur"
+        :enable-word-highlight="settings.lyric.enableWordHighlight"
+        :enable-float-animation="settings.lyric.enableFloatAnimation"
+        :enable-emphasize-effect="settings.lyric.enableEmphasizeEffect"
+        :show-translation="settings.lyric.showTranslation"
+        :show-romanization="settings.lyric.showRomanization"
+        :enable-hdr="settings.lyric.enableHdr"
+        @ready="onReady"
+        @seek="handleLyricSeek($event)"
+      />
+      <div
+        v-else-if="lyricMounted"
+        class="w-full h-full flex items-center justify-center text-cover/30"
+      >
+        暂无歌词
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.lyric-area {
+  filter: drop-shadow(0px 4px 6px rgba(0, 0, 0, 0.2));
+  mask: linear-gradient(
+    180deg,
+    hsla(0, 0%, 100%, 0) 0,
+    hsla(0, 0%, 100%, 0.6) 5%,
+    #fff 10%,
+    #fff 75%,
+    hsla(0, 0%, 100%, 0.6) 85%,
+    hsla(0, 0%, 100%, 0)
+  );
+}
+</style>
