@@ -225,6 +225,12 @@ class PlaybackManager private constructor(
   /** 僵死自救标记：每首歌只允许重建播放链一次，避免僵死循环。 */
   private var stuckRebuildDone = false
 
+  /**
+   * 预载待记标记：冷启动预载的曲目未被计入播放历史（预载不算播放），
+   * 等它真正出声后补记，覆盖通知栏 / 耳机 / 前端等所有起播入口。
+   */
+  private var pendingHistorySongId = 0L
+
   /** 延迟歌曲缓存下载的调度句柄，切歌时取消。 */
   private var pendingSongCacheRunnable: Runnable? = null
 
@@ -628,6 +634,7 @@ class PlaybackManager private constructor(
     urlExpireRetryGeneration.incrementAndGet()
     urlExpireRetried = false
     urlExpireRetriedSongId = 0L
+    pendingHistorySongId = 0L
     cancelSongCacheDownload()
 
     val p = player ?: return buildState()
@@ -770,6 +777,7 @@ class PlaybackManager private constructor(
     urlExpireRetryGeneration.incrementAndGet()
     urlExpireRetried = false
     urlExpireRetriedSongId = 0L
+    pendingHistorySongId = 0L
     cancelSongCacheDownload()
     stopProgressUpdates()
     preloadedNextItem?.let { preloadManager?.remove(it) }
@@ -1384,7 +1392,15 @@ class PlaybackManager private constructor(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-          if (isPlaying) startProgressUpdates()
+          if (isPlaying) {
+            startProgressUpdates()
+            // 预载曲目首次出声：通知前端补记播放历史（所有起播入口都汇合于此）
+            val pendingSongId = pendingHistorySongId
+            if (pendingSongId > 0L) {
+              pendingHistorySongId = 0L
+              emitCustomAction("trackPlayed", pendingSongId, null, null, null, true, null)
+            }
+          }
           updateNotification()
           emitPlaybackState(true)
         }
@@ -1750,6 +1766,54 @@ class PlaybackManager private constructor(
     preloadedNextUrl = null
   }
 
+  /**
+   * 只把曲目装载进原生播放器并定位到 positionMs，保持暂停态。
+   *
+   * 冷启动且未开启自动播放时用：若什么都不装，用户点播放键时 play() 作用于空播放器，
+   * 表现为「进去后播不了当前歌，得切一下歌」。装好之后点播放即可直接出声。
+   */
+  private fun preloadFromQueue(
+    track: PlaybackQueue.Track?,
+    source: String,
+    positionMs: Long,
+  ) {
+    if (track == null || !track.playable()) return
+    resolveTokenCounter.incrementAndGet()
+    fmRefillGuard = false
+    bufferingRecoveries = 0
+    cancelBufferingWatchdog()
+    stuckRebuildDone = false
+    nativeRecoverySongId = 0L
+    nativeRecoveryAttempts = 0
+    urlExpireRetryGeneration.incrementAndGet()
+    urlExpireRetried = false
+    urlExpireRetriedSongId = 0L
+    pendingHistorySongId = track.songId
+
+    val metadata = trackToMetadata(track)
+    startTrackFromState(track.url, metadata, track.liked, true, autoPlay = false)
+    if (positionMs > 0) restoreSeekAfterStart(positionMs)
+
+    plugin?.let {
+      val payload = JSObject()
+      payload.put("action", "trackChanged")
+      payload.put("success", true)
+      // 标记为预载：曲目并未真正播放，前端据此不计入播放历史
+      payload.put("preload", true)
+      payload.put("songId", track.songId)
+      payload.put("playListIndex", track.playListIndex)
+      payload.put("source", source)
+      payload.put("liked", track.liked)
+      payload.put("url", track.url)
+      payload.put("title", track.title)
+      payload.put("artist", track.artist)
+      payload.put("album", track.album)
+      payload.put("coverUrl", track.coverUrl)
+      payload.put("durationMs", track.durationMs)
+      it.emitEvent("customAction", payload, true)
+    }
+  }
+
   private fun playFromQueue(
     track: PlaybackQueue.Track?,
     source: String,
@@ -1767,6 +1831,8 @@ class PlaybackManager private constructor(
     urlExpireRetryGeneration.incrementAndGet()
     urlExpireRetried = false
     urlExpireRetriedSongId = 0L
+    // 正常切曲自带 trackChanged 记录，旧曲的预载待记标记作废
+    pendingHistorySongId = 0L
 
     val metadata = trackToMetadata(track)
     startTrackFromState(track.url, metadata, track.liked, true)
@@ -1803,16 +1869,18 @@ class PlaybackManager private constructor(
   fun playIndexAt(
     index: Int,
     positionMs: Long,
-  ) = onPlaybackThread { playIndexAtInternal(index, positionMs) }
+    preloadOnly: Boolean = false,
+  ) = onPlaybackThread { playIndexAtInternal(index, positionMs, preloadOnly) }
 
   @Synchronized
   private fun playIndexAtInternal(
     index: Int,
     positionMs: Long,
+    preloadOnly: Boolean = false,
   ) {
     ensureInitialized()
     ensureServiceRunning()
-    Log.d(TAG, "playIndexAt index=$index positionMs=$positionMs fm=$personalFmMode")
+    Log.d(TAG, "playIndexAt index=$index positionMs=$positionMs fm=$personalFmMode preload=$preloadOnly")
     val track = playbackQueue.trackAt(index)
     if (track == null) {
       // 越界必须上抛 error：插件调用仍会正常 resolve，JS 只能靠该事件复位 trackLoading
@@ -1823,8 +1891,12 @@ class PlaybackManager private constructor(
     // 锚定游标到点击曲目：否则解析失败跳曲、后续 next/prev、预取 upcoming 都仍以旧曲目为基准
     if (!personalFmMode) playbackQueue.setCurrentIndex(index)
     if (track.playable()) {
-      playFromQueue(track, "index")
-      restoreSeekAfterStart(positionMs)
+      if (preloadOnly) {
+        preloadFromQueue(track, "index", positionMs)
+      } else {
+        playFromQueue(track, "index")
+        restoreSeekAfterStart(positionMs)
+      }
       prefetchUpcomingUrls()
       return
     }
@@ -1833,6 +1905,13 @@ class PlaybackManager private constructor(
       playbackHandler.post {
         if (myToken != resolveTokenCounter.get()) return@post
         if (url == null) {
+          // 预载解析失败不跳曲：跳曲链路会直接开播，违背用户关闭自动播放的意图；
+          // 保持空播放器并上抛 error 让前端回 idle，用户主动点播放时再走正常点播兜底
+          if (preloadOnly) {
+            Log.w(TAG, "preload resolve failed, keep player empty: index=$index")
+            emitError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "preload resolve failed: index=$index")
+            return@post
+          }
           // 点击曲目解析失败：跳下一首（复用既有跳曲链路，重试 4 次）
           val again = playbackQueue.advanceRaw(false)
           resolveAndPlayAsync(again, "index", true, 4)
@@ -1840,8 +1919,12 @@ class PlaybackManager private constructor(
         }
         track.url = url
         playbackQueue.updateTrackUrl(track, url)
-        playFromQueue(track, "index")
-        restoreSeekAfterStart(positionMs)
+        if (preloadOnly) {
+          preloadFromQueue(track, "index", positionMs)
+        } else {
+          playFromQueue(track, "index")
+          restoreSeekAfterStart(positionMs)
+        }
         prefetchUpcomingUrls()
       }
     }
@@ -2218,6 +2301,7 @@ class PlaybackManager private constructor(
     metadata: TrackMetadata?,
     likedState: Boolean,
     emitProgressImmediately: Boolean,
+    autoPlay: Boolean = true,
   ) {
     if (player == null) return
     currentSource = source ?: ""
@@ -2244,7 +2328,8 @@ class PlaybackManager private constructor(
       }
       player?.prepare()
       player?.seekTo(0L)
-      player?.play()
+      // 预载场景（冷启动恢复且未开自动播放）只装载不发声
+      if (autoPlay) player?.play()
     }
     loadCoverBitmapAsync(currentMetadata.coverUrl)
     updateMediaSessionButtons()

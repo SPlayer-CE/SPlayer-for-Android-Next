@@ -62,7 +62,8 @@ export interface AndroidNativeCustomActionEvent {
     | "desktopLyricReady"
     | "collapse"
     | "autoNext"
-    | "trackChanged";
+    | "trackChanged"
+    | "trackPlayed";
   songId?: number;
   liked?: boolean;
   desktopLyricEnabled?: boolean;
@@ -71,6 +72,8 @@ export interface AndroidNativeCustomActionEvent {
   message?: string;
   playListIndex?: number;
   source?: "auto" | "next" | "previous" | "index" | "fm";
+  /** trackChanged 为预载（只装载未发声）：不计入播放历史 */
+  preload?: boolean;
   url?: string;
   title?: string;
   artist?: string;
@@ -203,11 +206,20 @@ class MediaSessionManager {
             event.liked,
             event.source,
             event.url,
+            event.preload === true,
           );
         } else if (useStatusStore().fmMode && typeof event.songId === "number") {
           void this.applyNativeFmTrackChanged(event);
         }
         break;
+      case "trackPlayed": {
+        // 预载曲目首次出声：预载时的 trackChanged 未计历史，在此补记
+        const track = useMediaStore().track;
+        if (track && event.songId === toNativeSongId(track.id)) {
+          void useHistoryStore().record(track);
+        }
+        break;
+      }
       case "favorite":
         // 收藏动作由原生端自行处理 API 调用，这里仅同步 UI 状态
         if (event.success && typeof event.songId === "number" && typeof event.liked === "boolean") {
@@ -415,12 +427,14 @@ class MediaSessionManager {
    * <p>注意：Java 自治切歌不走前端 loadTrack，因此需在此处显式重置歌词状态并重新加载，
    * 否则 UI 会残留上一首歌词（对齐 PC 端 index.ts loadTrack 的 beginLoad + loadForTrack 流程）。
    * <p>原生索引已自洽，此处不再重推队列上下文（全量推送代价高且无必要）。
+   * @param preload 该次 trackChanged 为预载（冷启动恢复且未开自动播放），曲目未真正播放，不计入播放历史
    */
   public async applyNativeTrackChanged(
     playListIndex: number,
     liked?: boolean,
     _source?: "auto" | "next" | "previous" | "index" | "fm",
     sourceUrl?: string,
+    preload = false,
   ): Promise<void> {
     if (!isAndroidNative) return;
     // 接收端禁止原生自治切歌：从设备只跟随主机广播的曲目，否则会与主机产生双跳
@@ -460,8 +474,9 @@ class MediaSessionManager {
 
     // 更新 UI：设置 track 并刷新元数据
     media.setTrack(nextTrack);
-    // Android 分支不经 loadTrack 的历史记录点，这里补记播放历史（对齐桌面行为）
-    void useHistoryStore().record(nextTrack);
+    // Android 分支不经 loadTrack 的历史记录点，这里补记播放历史（对齐桌面行为）；
+    // 预载只装载未发声，不算一次播放
+    if (!preload) void useHistoryStore().record(nextTrack);
     // 切歌时重置歌词状态并重新加载，避免残留上一首歌词
     lyricLoader.beginLoad();
     void lyricLoader.loadForTrack(null);
