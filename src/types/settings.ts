@@ -7,6 +7,10 @@ import type { QualityLevel } from "@/utils/quality";
 
 /** 播放器背景类型 */
 export type PlayerBgType = "blur" | "solid" | "animation";
+/** 流体背景渲染器 */
+export type PlayerBgRenderer = "mesh" | "isolation" | "titanium";
+/** Titanium 渲染器取色算法 */
+export type PlayerBgPaletteAlgorithm = "auto" | "kmeans" | "octtree";
 /** 全屏播放器布局 */
 export type PlayerLayout = "classic" | "fullCover" | "fullLyric" | "apple";
 
@@ -224,6 +228,22 @@ export interface LyricSettings {
 export interface PlayerSettings {
   /** 播放器背景类型 */
   playerBgType: PlayerBgType;
+  /** 流体背景渲染器 */
+  playerBgRenderer: PlayerBgRenderer;
+  /** Titanium 渲染器取色算法 */
+  playerBgTitaniumPaletteAlgorithm: PlayerBgPaletteAlgorithm;
+  /** Titanium 渲染器颗粒强度 */
+  playerBgTitaniumGrain: number;
+  /** Titanium 渲染器闪粉强度 */
+  playerBgTitaniumSparkle: number;
+  /** Titanium 渲染器金属高光强度 */
+  playerBgTitaniumSheen: number;
+  /** Titanium 渲染器金属化程度 */
+  playerBgTitaniumMetalness: number;
+  /** Titanium 渲染器锋线迁移时长（毫秒） */
+  playerBgTitaniumCrestShiftMs: number;
+  /** Titanium 渲染器抖动开关 */
+  playerBgTitaniumDithering: boolean;
   /** 流体背景帧率（fps） */
   playerBgFps: number;
   /** 流体背景流动速度 */

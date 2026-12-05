@@ -142,6 +142,14 @@ export const useSettingsStore = defineStore(
     /** 播放器 */
     const player = reactive<PlayerSettings>({
       playerBgType: "blur",
+      playerBgRenderer: "mesh",
+      playerBgTitaniumPaletteAlgorithm: "auto",
+      playerBgTitaniumGrain: 0.7,
+      playerBgTitaniumSparkle: 0.75,
+      playerBgTitaniumSheen: 0.5,
+      playerBgTitaniumMetalness: 0.35,
+      playerBgTitaniumCrestShiftMs: 2000,
+      playerBgTitaniumDithering: true,
       playerBgFps: 45,
       playerBgFlowSpeed: 1,
       playerBgRenderScale: 0.5,

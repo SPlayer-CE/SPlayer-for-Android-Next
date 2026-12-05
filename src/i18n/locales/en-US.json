@@ -1653,6 +1653,44 @@
       "label": "Word by Word",
       "description": "Render highlight progress per word"
     },
+    "playerBgRenderer": {
+      "label": "Fluid Background Renderer",
+      "description": "Rendering style for the fluid background; titanium looks richer and costs more GPU",
+      "mesh": "Mesh Gradient",
+      "isolation": "Isolation",
+      "titanium": "Titanium"
+    },
+    "playerBgPaletteAlgorithm": {
+      "label": "Palette Algorithm",
+      "description": "Color extraction for the titanium background; higher precision costs more",
+      "auto": "Auto",
+      "kmeans": "K-Means",
+      "octtree": "Octree"
+    },
+    "playerBgTitaniumGrain": {
+      "label": "Grain",
+      "description": "Powdery texture of the titanium background"
+    },
+    "playerBgTitaniumSparkle": {
+      "label": "Sparkle",
+      "description": "Metallic sparkle of the titanium background"
+    },
+    "playerBgTitaniumSheen": {
+      "label": "Sheen",
+      "description": "Highlight strength of the titanium background"
+    },
+    "playerBgTitaniumMetalness": {
+      "label": "Metalness",
+      "description": "How strongly the image shifts toward a metallic look"
+    },
+    "playerBgTitaniumCrestShiftMs": {
+      "label": "Crest Shift Duration",
+      "description": "Duration of the crest morph when the cover changes"
+    },
+    "playerBgTitaniumDithering": {
+      "label": "Dithering",
+      "description": "Reduce gradient banding by dithering"
+    },
     "playerBgType": {
       "label": "Player Background",
       "description": "Background type of the full-screen player",

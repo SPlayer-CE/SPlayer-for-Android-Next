@@ -1652,6 +1652,44 @@
       "label": "逐字高亮",
       "description": "按单词进度逐字渲染高亮"
     },
+    "playerBgRenderer": {
+      "label": "流体背景渲染器",
+      "description": "选择流体背景的渲染效果；钛金属质感更重、更耗性能",
+      "mesh": "网格渐变",
+      "isolation": "隔离",
+      "titanium": "钛金属"
+    },
+    "playerBgPaletteAlgorithm": {
+      "label": "取色算法",
+      "description": "钛金属背景的取色方式，精确度越高越耗性能",
+      "auto": "自动",
+      "kmeans": "K 均值",
+      "octtree": "八叉树"
+    },
+    "playerBgTitaniumGrain": {
+      "label": "颗粒强度",
+      "description": "钛金属背景的粉末质感"
+    },
+    "playerBgTitaniumSparkle": {
+      "label": "闪粉强度",
+      "description": "钛金属背景的金属闪粉"
+    },
+    "playerBgTitaniumSheen": {
+      "label": "金属高光",
+      "description": "钛金属背景的高光强度"
+    },
+    "playerBgTitaniumMetalness": {
+      "label": "金属化程度",
+      "description": "数值越高越向金属质感靠拢"
+    },
+    "playerBgTitaniumCrestShiftMs": {
+      "label": "锋线迁移时长",
+      "description": "换封面时锋线形态过渡的时长"
+    },
+    "playerBgTitaniumDithering": {
+      "label": "抖动",
+      "description": "开启抖动以减少渐变色带"
+    },
     "playerBgType": {
       "label": "播放器背景",
       "description": "全屏播放器的背景类型",

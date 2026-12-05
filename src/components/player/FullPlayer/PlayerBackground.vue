@@ -12,6 +12,17 @@ const status = useStatusStore();
 
 const bgType = computed(() => settings.player.playerBgType as string);
 
+/** Titanium 渲染器专属选项：仅在钛金属引擎下生效 */
+const titaniumOptions = computed(() => ({
+  paletteAlgorithm: settings.player.playerBgTitaniumPaletteAlgorithm,
+  grain: settings.player.playerBgTitaniumGrain,
+  sparkle: settings.player.playerBgTitaniumSparkle,
+  sheen: settings.player.playerBgTitaniumSheen,
+  metalness: settings.player.playerBgTitaniumMetalness,
+  crestShiftMs: settings.player.playerBgTitaniumCrestShiftMs,
+  dithering: settings.player.playerBgTitaniumDithering,
+}));
+
 /**
  * 背景是否就绪
  * 展开后延迟 500ms 再挂载，收起后延迟 500ms 卸载以释放 WebGL 上下文 / 模糊位图
@@ -137,6 +148,8 @@ onBeforeUnmount(() => {
         :fps="settings.player.playerBgFps"
         :flow-speed="settings.player.playerBgFlowSpeed"
         :render-scale="settings.player.playerBgRenderScale"
+        :render-engine="settings.player.playerBgRenderer"
+        :titanium-options="titaniumOptions"
         :has-lyric="media.parsedLyric.length > 0"
         :enable-beat="settings.player.playerBgBeat"
       />

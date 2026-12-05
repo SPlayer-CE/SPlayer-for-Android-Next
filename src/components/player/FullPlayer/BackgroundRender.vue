@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import {
-  type AbstractBaseRenderer,
   type BaseRenderer,
+  type TitaniumRendererOptions,
   BackgroundRender as CoreBackgroundRender,
+  IsolationRenderer,
   MeshGradientRenderer,
+  TitaniumRenderer,
 } from "@applemusic-like-lyrics/core";
+import type { PlayerBgRenderer } from "@/types/settings";
 import { getFftFrame, getLowFreq } from "@/services/playback";
 import { acquireFft, releaseFft } from "@/services/fftCapture";
 import { getBassPulse, toAmllLowFreqVolume } from "@/services/audioFeatures";
@@ -25,9 +28,20 @@ export interface BackgroundRenderProps {
   renderScale?: number;
   /** 是否随低频节拍脉动（默认 false，关闭则不采集 FFT） */
   enableBeat?: boolean;
-  /** 渲染器类，默认为 MeshGradientRenderer */
+  /** 渲染器类，优先级高于 renderEngine */
   renderer?: new (...args: ConstructorParameters<typeof BaseRenderer>) => BaseRenderer;
+  /** 渲染引擎标识，默认为 mesh */
+  renderEngine?: PlayerBgRenderer;
+  /** Titanium 渲染器专属选项，仅 titanium 引擎生效 */
+  titaniumOptions?: Partial<TitaniumRendererOptions>;
 }
+
+/** 渲染引擎标识与渲染器类的映射 */
+const RENDERER_MAP: Record<PlayerBgRenderer, new (canvas: HTMLCanvasElement) => BaseRenderer> = {
+  mesh: MeshGradientRenderer,
+  isolation: IsolationRenderer,
+  titanium: TitaniumRenderer,
+};
 
 const props = withDefaults(defineProps<BackgroundRenderProps>(), {
   playing: true,
@@ -36,14 +50,42 @@ const props = withDefaults(defineProps<BackgroundRenderProps>(), {
   fps: 30,
   renderScale: 0.5,
   enableBeat: false,
-  renderer: () => MeshGradientRenderer,
+  renderer: undefined,
+  renderEngine: "mesh",
+  titaniumOptions: undefined,
 });
 
 const wrapperRef = ref<HTMLDivElement | null>(null);
 const settings = useSettingsStore();
 
 // 外部渲染器实例引用
-const bgRenderRef = shallowRef<AbstractBaseRenderer>();
+const bgRenderRef = shallowRef<CoreBackgroundRender<BaseRenderer>>();
+
+/** 当前生效的渲染器类：显式类优先，其次按引擎标识映射 */
+/**
+ * 渲染器能力检测：隔离 / 钛金属渲染器依赖 WebGL2 与特定能力，
+ * 部分 Android WebView 不满足，命中时回退到网格渐变渲染器。
+ */
+const isRendererSupported = (engine: PlayerBgRenderer): boolean => {
+  if (engine === "mesh") return true;
+  if (engine === "isolation") return IsolationRenderer.isSupported();
+  return TitaniumRenderer.isSupported();
+};
+
+/** 当前生效的渲染器类：显式类优先，其次按引擎标识映射（不受支持时回退） */
+const rendererClass = computed(() => {
+  if (props.renderer) return props.renderer;
+  const engine = props.renderEngine ?? "mesh";
+  return isRendererSupported(engine) ? RENDERER_MAP[engine] : RENDERER_MAP.mesh;
+});
+
+/** 把 Titanium 专属选项同步到底层渲染器 */
+const applyRendererOptions = (): void => {
+  const inner = bgRenderRef.value?.getRenderer();
+  if (inner instanceof TitaniumRenderer && props.titaniumOptions) {
+    inner.setOptions(props.titaniumOptions);
+  }
+};
 
 /**
  * 统一同步更新属性状态到底层渲染器
@@ -58,6 +100,7 @@ const updateRendererState = () => {
   renderer.setFPS(props.fps);
   renderer.setRenderScale(props.renderScale);
   renderer.setHasLyric(props.hasLyric);
+  applyRendererOptions();
   syncRendererMotion();
 };
 
@@ -158,20 +201,34 @@ const syncFftCapture = () => {
   }
 };
 
-onMounted(() => {
+/** 创建（或重建）底层渲染器实例并附着到容器 */
+const mountRenderer = (): void => {
   if (!wrapperRef.value) return;
-
-  // 初始化 AMLL 底层渲染器
-  bgRenderRef.value = CoreBackgroundRender.new(props.renderer);
-
-  // 设置 Canvas 自适应容器并附着 DOM
-  const el = bgRenderRef.value.getElement();
+  const previous = bgRenderRef.value;
+  if (previous) {
+    previous.pause();
+    previous.dispose();
+    previous.getElement().remove();
+    bgRenderRef.value = undefined;
+  }
+  const instance = CoreBackgroundRender.new(rendererClass.value);
+  bgRenderRef.value = instance as CoreBackgroundRender<BaseRenderer>;
+  const el = instance.getElement();
   el.style.width = "100%";
   el.style.height = "100%";
   el.style.display = "block";
   wrapperRef.value.appendChild(el);
-
   updateRendererState();
+};
+
+onMounted(() => {
+  mountRenderer();
+  syncFftCapture();
+});
+
+// 切换渲染引擎时重建实例（渲染器类无法原地替换）
+watch(rendererClass, () => {
+  mountRenderer();
   syncFftCapture();
 });
 
