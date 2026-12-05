@@ -165,8 +165,12 @@ const lyricFontSize = computed(() =>
     : `${settings.lyric.fontSize}px`,
 );
 
-// 副行字号未引入独立设置项，固定跟随主字号（与上游 translationFontSizeFollowMain 默认一致）
-const lyricSubFontSize = "max(0.5em, 12px)";
+const lyricSubFontSize = computed(() => {
+  if (settings.lyric.translationFontSizeFollowMain) return "max(0.5em, 12px)";
+  return settings.lyric.adaptiveFontSize
+    ? `max(12px, calc(${settings.lyric.translationFontSize} / 1080 * 100vh))`
+    : `${settings.lyric.translationFontSize}px`;
+});
 
 // 平板横屏歌词左右留白，与手机版横屏保持一致
 const { isAndroidTablet } = useResponsiveLayout();

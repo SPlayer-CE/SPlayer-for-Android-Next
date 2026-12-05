@@ -1252,7 +1252,15 @@
     },
     "fontSize": {
       "label": "Font Size",
-      "description": "Effective when adaptive is off"
+      "description": "Main line text size"
+    },
+    "translationFontSizeFollowMain": {
+      "label": "Sub-line Follows Main",
+      "description": "Sub-line font size is half of the main line"
+    },
+    "translationFontSize": {
+      "label": "Translation/Romaji Font Size",
+      "description": "Effective when sub-line follow main is off"
     },
     "fontSizeLandscape": {
       "label": "Landscape Font Size",

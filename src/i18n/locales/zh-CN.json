@@ -1251,7 +1251,15 @@
     },
     "fontSize": {
       "label": "歌词字号",
-      "description": "关闭自适应后生效"
+      "description": "主行文字大小"
+    },
+    "translationFontSizeFollowMain": {
+      "label": "副行字号跟随主行",
+      "description": "副行字号为主行的一半"
+    },
+    "translationFontSize": {
+      "label": "翻译/音译字号",
+      "description": "关闭跟随主行后生效"
     },
     "fontSizeLandscape": {
       "label": "横屏歌词字号",

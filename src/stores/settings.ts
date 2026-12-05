@@ -191,6 +191,8 @@ export const useSettingsStore = defineStore(
       cjkTransform: "none",
       adaptiveFontSize: true,
       fontSize: 48,
+      translationFontSizeFollowMain: true,
+      translationFontSize: 24,
       fontSizeLandscape: 25,
       landscapeCoverOffsetX: 40,
       landscapeLyricPaddingX: 0,

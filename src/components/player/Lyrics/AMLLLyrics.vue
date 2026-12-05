@@ -76,10 +76,14 @@ const nextFrame = (): Promise<void> =>
 const processedLyrics = computed(() => {
   if (!props.lyricLines) return [];
   return props.lyricLines.map((line) => {
+    // 逐字音译存在时不再显示逐行音译，避免两行内容重复
+    const hasWordRoman = line.words.some((w) => Boolean(w.romanWord?.trim()));
+    const showWordRomanForLine = props.showWordRomanization && hasWordRoman;
+    const showLineRomanForLine = props.showLineRomanization && !showWordRomanForLine;
     const newLine = {
       ...line,
       translatedLyric: props.showTranslation ? line.translatedLyric : "",
-      romanLyric: props.showLineRomanization ? line.romanLyric : "",
+      romanLyric: showLineRomanForLine ? line.romanLyric : "",
     };
     if (line.words) {
       newLine.words = line.words.map((word) => {
@@ -440,6 +444,11 @@ defineExpose({
   outline: none !important;
   contain: none !important;
   overflow: visible !important;
+}
+
+/* AMLL core 将副行字号硬编码为 max(.5em, 10px)，此处改用应用侧配置 */
+:deep([class*="lyricSubLine"]) {
+  font-size: var(--lp-sub-font-size, max(0.5em, 10px));
 }
 
 :deep(.lp-line.lp-credit:hover),

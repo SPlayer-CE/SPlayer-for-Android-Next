@@ -129,8 +129,12 @@ export interface LyricSettings {
   cjkTransform: CjkTransformMode;
   /** 字号自适应窗口大小 */
   adaptiveFontSize: boolean;
-  /** 歌词字号（px，自适应关闭时生效） */
+  /** 歌词主行字号（px） */
   fontSize: number;
+  /** 副行字号跟随主行 */
+  translationFontSizeFollowMain: boolean;
+  /** 翻译/音译独立字号（px） */
+  translationFontSize: number;
   /** 横屏歌词字号（px，独立于竖屏） */
   fontSizeLandscape: number;
   /** 手机横屏封面水平偏移（px） */
