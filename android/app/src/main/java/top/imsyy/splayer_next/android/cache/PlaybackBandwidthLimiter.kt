@@ -30,6 +30,24 @@ object PlaybackBandwidthLimiter {
   /** 当前窗口已放行字节数。 */
   private var bytesInWindow = 0L
 
+  /**
+   * 播放流是否正在缓冲。
+   *
+   * 缓冲期是带宽最紧张的时刻，此时后台下载必须完全让路：
+   * 哪怕限速后的后台流量也可能把播放流刚攒下的缓冲抽干。
+   */
+  @Volatile
+  private var playbackBuffering = false
+
+  /**
+   * 通知播放流进入/离开缓冲态。
+   *
+   * @param buffering true 表示播放流正在缓冲，后台下载应暂停
+   */
+  fun setPlaybackBuffering(buffering: Boolean) {
+    playbackBuffering = buffering
+  }
+
   /** 当前单调时钟（毫秒），抽出便于测试替换。 */
   private var clock: () -> Long = { SystemClock.elapsedRealtime() }
 
@@ -46,6 +64,10 @@ object PlaybackBandwidthLimiter {
   @Synchronized
   fun acquire(bytes: Int) {
     if (bytes <= 0) return
+    // 播放流缓冲期：完全让路，直到缓冲结束
+    while (playbackBuffering) {
+      sleep(WINDOW_MS)
+    }
     val current = now()
     if (current - windowStartAt >= WINDOW_MS) {
       windowStartAt = current

@@ -79,6 +79,7 @@ import top.imsyy.splayer_next.android.MainActivity
 import top.imsyy.splayer_next.android.R
 import top.imsyy.splayer_next.android.cache.AudioCacheProvider
 import top.imsyy.splayer_next.android.cache.AudioPrefetchTtlIndex
+import top.imsyy.splayer_next.android.cache.PlaybackBandwidthLimiter
 import top.imsyy.splayer_next.android.cache.SongCacheFetcher
 import top.imsyy.splayer_next.android.server.ExternalApiBroadcaster
 
@@ -392,6 +393,43 @@ class PlaybackManager private constructor(
       }
     }
 
+  /**
+   * 诊断：播放位置停滞检测。位置连续 STALL_DIAG_MS 未推进即记录现场状态，
+   * 用于定位「播放中途卡顿」的成因（缓冲不足 / 播放器状态异常 / 网络抢占）。
+   */
+  private var lastDiagPositionMs = -1L
+  private var lastDiagProgressAt = 0L
+  private val stallDiagRunnable =
+    object : Runnable {
+      override fun run() {
+        val p = player
+        if (p != null && p.isPlaying) {
+          val pos = max(0L, p.currentPosition)
+          val now = System.currentTimeMillis()
+          if (lastDiagPositionMs < 0) {
+            lastDiagPositionMs = pos
+            lastDiagProgressAt = now
+          } else if (pos != lastDiagPositionMs) {
+            lastDiagPositionMs = pos
+            lastDiagProgressAt = now
+          } else if (now - lastDiagProgressAt >= STALL_DIAG_MS) {
+            val host = sanitizeHostForLog(currentSource)
+            Log.w(
+              TAG,
+              "stall diag: pos=$pos state=${p.playbackState} " +
+                "buffered=${p.bufferedPercentage} loading=$p.totalBufferedDuration " +
+                "host=$host bufferedBytes=${p.bufferedPercentage} " +
+                "playWhenReady=${p.playWhenReady} suppressors=${p.playbackSuppressionReason}",
+            )
+            lastDiagProgressAt = now
+          }
+        } else {
+          lastDiagPositionMs = -1L
+        }
+        playbackHandler.postDelayed(this, STALL_DIAG_INTERVAL_MS)
+      }
+    }
+
   private val progressRunnable =
     object : Runnable {
       override fun run() {
@@ -468,6 +506,8 @@ class PlaybackManager private constructor(
     private const val FAVORITE_REQUEST_MAX_ATTEMPTS = 3
     private const val FAVORITE_REQUEST_RETRY_DELAY_MS = 350L
     private const val SEEK_STATE_GRACE_MS = 4000L
+    private const val STALL_DIAG_INTERVAL_MS = 500L
+    private const val STALL_DIAG_MS = 2500L
     private const val CONTENT_MIME_CACHE_MAX_SIZE = 1024
     private const val PROMOTE_AFTER_MS = 10_000L
     private const val NATIVE_ERROR_RECOVERY_MAX_ATTEMPTS = 2
@@ -1371,12 +1411,15 @@ class PlaybackManager private constructor(
           if (playbackState == Player.STATE_ENDED) {
             stopProgressUpdates()
             cancelBufferingWatchdog()
+            PlaybackBandwidthLimiter.setPlaybackBuffering(false)
             // 注意：handleAutoAdvanceOnEnded 如果返回了 true，意味着 Java 层已经发起了自动下一曲的解析或切换
             if (!handleAutoAdvanceOnEnded()) {
               emitEnded()
             }
           } else if (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING) {
             startProgressUpdates()
+            // 缓冲期带宽最紧张：后台缓存/预取下载必须完全让路，否则会把播放缓冲抽干
+            PlaybackBandwidthLimiter.setPlaybackBuffering(playbackState == Player.STATE_BUFFERING)
             if (playbackState == Player.STATE_READY) {
               bufferingRecoveries = 0
               cancelBufferingWatchdog()
@@ -1439,6 +1482,9 @@ class PlaybackManager private constructor(
     )
 
     player = newPlayer
+    // 诊断：启动播放停滞检测
+    playbackHandler.removeCallbacks(stallDiagRunnable)
+    playbackHandler.postDelayed(stallDiagRunnable, STALL_DIAG_INTERVAL_MS)
 
     sessionPlayer =
       object : ForwardingPlayer(newPlayer) {

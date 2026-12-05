@@ -10,6 +10,9 @@ class PlaybackBandwidthLimiterTest {
     var now = 0L
     val sleeps = mutableListOf<Long>()
 
+    /** 休眠时的回调，用于模拟「等待结束后状态变化」。 */
+    var onSleep: ((Long) -> Unit)? = null
+
     fun advance(ms: Long) {
       now += ms
     }
@@ -21,12 +24,14 @@ class PlaybackBandwidthLimiterTest {
       clock = { fake.now },
       sleeper = { ms ->
         fake.sleeps += ms
+        fake.onSleep?.invoke(ms)
         fake.advance(ms)
       },
     )
     try {
       block(fake)
     } finally {
+      PlaybackBandwidthLimiter.setPlaybackBuffering(false)
       PlaybackBandwidthLimiter.setTimingForTest(
         clock = { android.os.SystemClock.elapsedRealtime() },
         sleeper = { ms -> Thread.sleep(ms) },
@@ -69,6 +74,27 @@ class PlaybackBandwidthLimiterTest {
       PlaybackBandwidthLimiter.acquire(0)
       PlaybackBandwidthLimiter.acquire(-1)
       assertTrue("非正字节数不应触发限速", fake.sleeps.isEmpty())
+    }
+  }
+
+  @Test
+  fun pausesBackgroundDownloadWhilePlaybackIsBuffering() {
+    withFakeClock { fake ->
+      PlaybackBandwidthLimiter.setPlaybackBuffering(true)
+      // 模拟：缓冲期让路等待，第一次休眠后缓冲结束
+      fake.onSleep = { PlaybackBandwidthLimiter.setPlaybackBuffering(false) }
+      PlaybackBandwidthLimiter.acquire(1024)
+      assertTrue("缓冲期应先让路等待", fake.sleeps.isNotEmpty())
+    }
+  }
+
+  @Test
+  fun resumesBackgroundDownloadAfterBufferingEnds() {
+    withFakeClock { fake ->
+      PlaybackBandwidthLimiter.setPlaybackBuffering(false)
+      PlaybackBandwidthLimiter.acquire(64 * 1024)
+      PlaybackBandwidthLimiter.acquire(64 * 1024)
+      assertTrue("非缓冲期不应因让路而休眠", fake.sleeps.isEmpty())
     }
   }
 }
