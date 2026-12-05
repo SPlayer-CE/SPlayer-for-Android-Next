@@ -211,6 +211,7 @@ export const useSettingsStore = defineStore(
       enableBlur: false,
       hidePassedLines: false,
       enableHdr: false,
+      adaptiveColor: false,
       springPreset: "default",
       springMass: 0.9,
       springDamping: 15,

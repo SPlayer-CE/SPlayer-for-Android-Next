@@ -102,6 +102,47 @@ export const hexToRgb = (hex: string): string => {
   return `${parseInt(hex.slice(1, 3), 16)} ${parseInt(hex.slice(3, 5), 16)} ${parseInt(hex.slice(5, 7), 16)}`;
 };
 
+/**
+ * 将背景主色推导为原生歌词颜色：保留背景色相，并按背景明暗调整深浅保证可读。
+ * 播放器背景为封面叠加 50% 黑色压暗，因此以压暗后的亮度决定明暗档位。
+ * @param baseRgb 背景主色（CSS 变量 --s-cover-base 的 "R G B" 字符串）
+ * @returns 歌词颜色（#RRGGBB，原生 Color.parseColor 可解析）；解析失败返回 null
+ */
+export const adaptiveLyricColor = (baseRgb: string): string | null => {
+  const match = baseRgb.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/);
+  if (!match) return null;
+  const [r, g, b] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const hct = Hct.fromInt(((0xff << 24) | (r << 16) | (g << 8) | b) >>> 0);
+  // 背景亮度：封面主色叠加 50% 黑色遮罩后的近似值
+  const luminance = ((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255) * 0.5;
+  const tone = luminance > 0.5 ? 24 : 92;
+  const chroma = Math.min(48, Math.max(14, hct.chroma));
+  return argbToHex(Hct.from(hct.hue, chroma, tone).toInt());
+};
+
+/** CSS 空格分隔的 "R G B" 主色转 #RRGGBB */
+export const rgbTripleToHex = (triple: string): string | null => {
+  const match = triple.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/);
+  if (!match) return null;
+  return "#" + [1, 2, 3].map((i) => Number(match[i]).toString(16).padStart(2, "0")).join("");
+};
+
+/**
+ * 将 CSS 颜色字符串转为 #RRGGBB（原生 Color.parseColor 不认 rgb() 语法）
+ * @param css 颜色字符串（#hex / rgb() / rgba()）
+ * @returns #RRGGBB；无法解析返回 null
+ */
+export const cssColorToHex = (css: string): string | null => {
+  const value = css.trim();
+  if (/^#[0-9a-f]{6}$/i.test(value)) return value;
+  if (/^#[0-9a-f]{3}$/i.test(value)) {
+    return `#${value[1]}${value[1]}${value[2]}${value[2]}${value[3]}${value[3]}`;
+  }
+  const match = value.match(/^rgba?\(\s*(\d+)\s*[, ]\s*(\d+)\s*[, ]\s*(\d+)/i);
+  if (!match) return null;
+  return "#" + [1, 2, 3].map((i) => Number(match[i]).toString(16).padStart(2, "0")).join("");
+};
+
 /** 根据主色 HEX 和明暗模式生成色板 */
 export const generatePalette = (hex: string, isDark: boolean, globalTint = false): ThemePalette => {
   const safeHex = typeof hex === "string" && hex.startsWith("#") ? hex : DEFAULT_PRIMARY;

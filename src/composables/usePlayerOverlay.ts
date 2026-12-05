@@ -49,11 +49,17 @@ export const watchPlayerOverlay = (): (() => void) => {
     updateFn = (): void => {
       playerOverlayOpen.value = overlayCoversLyric();
     };
-    // 浮层挂载后定位可能延迟到下一帧，追加一次 rAF 复查，避免首次测量为 0 尺寸而漏判
-    observer = new MutationObserver(() => {
-      updateFn?.();
-      requestAnimationFrame(() => updateFn?.());
-    });
+    // DOM 变动频繁：合并到每帧最多检测一次，避免持续读取布局拖慢渲染
+    let scheduled = false;
+    const scheduleUpdate = (): void => {
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(() => {
+        scheduled = false;
+        updateFn?.();
+      });
+    };
+    observer = new MutationObserver(scheduleUpdate);
     observer.observe(document.body, {
       subtree: true,
       childList: true,

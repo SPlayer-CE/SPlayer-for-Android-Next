@@ -171,6 +171,8 @@ export interface LyricSettings {
   hidePassedLines: boolean;
   /** 激活行 HDR 显示（仅 Android 13+ 且面板支持时生效） */
   enableHdr: boolean;
+  /** 原生歌词跟随背景配色：按背景主色着色并按明暗调整深浅 */
+  adaptiveColor: boolean;
   /** 弹簧动画预设 */
   springPreset: SpringPreset;
   /** 弹簧质量 */

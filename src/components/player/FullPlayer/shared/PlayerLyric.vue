@@ -234,6 +234,7 @@ const tabletPadding = computed(() =>
         :show-translation="settings.lyric.showTranslation"
         :show-romanization="settings.lyric.showRomanization"
         :enable-hdr="settings.lyric.enableHdr"
+        :adaptive-color="settings.lyric.adaptiveColor"
         :unlock-fps-limit="settings.system.androidLyric.unlockFpsLimit"
         :render-mode="androidLyricRenderMode"
         :bottom-exclusion-height-px="0"

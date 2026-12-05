@@ -1329,6 +1329,10 @@
       "label": "Lyrics HDR Highlight",
       "description": "Render the playing line's sweep highlight in HDR brightness. Requires Android 13+ and an HDR-capable display"
     },
+    "adaptiveColor": {
+      "label": "Adaptive Lyric Color",
+      "description": "Tint native lyrics with the player background color and adjust lightness for readability"
+    },
     "springPreset": {
       "label": "Spring Preset",
       "description": "Physics preset for lyric scroll spring animation",

@@ -12,6 +12,7 @@ import { getQualityLabel, isLosslessQuality } from "@/utils/quality";
 import { usePlaylistPicker } from "@/composables/usePlaylistPicker";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import QuickActionsMenu from "@/components/player/QuickActionsMenu.vue";
+import IconLucideSlidersHorizontal from "~icons/lucide/sliders-horizontal";
 import { useDownload } from "@/composables/useDownload";
 import { useTrackMenu } from "@/composables/useTrackMenu";
 import {
@@ -123,7 +124,13 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
           </SIconSwap>
         </template>
       </SButton>
-      <QuickActionsMenu v-if="isAndroidTablet" variant="control" cover tablet />
+      <QuickActionsMenu
+        v-if="isAndroidTablet"
+        variant="control"
+        cover
+        tablet
+        :icon="IconLucideSlidersHorizontal"
+      />
       <SDropdownMenu
         v-if="media.track"
         :items="menuItems"

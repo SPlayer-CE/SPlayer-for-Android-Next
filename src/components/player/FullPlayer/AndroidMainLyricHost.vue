@@ -11,6 +11,7 @@ import type { LyricLine } from "@shared/types/lyrics";
 import type { AndroidLyricRenderMode } from "@shared/types/settings";
 import type { SpringParams } from "@/components/player/Lyrics/engine/spring";
 import { isAndroidNative } from "@/services/bridge";
+import { adaptiveLyricColor, cssColorToHex, rgbTripleToHex } from "@/utils/color";
 import {
   AndroidMainLyric,
   loadHdrCapability,
@@ -46,6 +47,8 @@ const props = withDefaults(
     visible?: boolean;
     interactive?: boolean;
     touchExclusionSelector?: string;
+    /** 歌词颜色跟随背景配色（kotlin 渲染器） */
+    adaptiveColor?: boolean;
   }>(),
   {
     initialTime: 0,
@@ -71,6 +74,7 @@ const props = withDefaults(
     bottomExclusionHeightPx: 0,
     visible: true,
     interactive: true,
+    adaptiveColor: false,
   },
 );
 
@@ -106,6 +110,8 @@ let touchStateRaf = 0;
 /** 上次推送到原生的播放时间，暂停时用于判断时间是否变化 */
 let lastPushedTime = -1;
 let lastTouchEnabled: boolean | null = null;
+/** 上次下发的原生配置签名，配置未变时跳过重复下发（原生重排开销大） */
+let lastKotlinConfigKey = "";
 /** 上次下发的浮层触摸排除区签名，浮层位置稳定时跳过重复下发 */
 let lastTouchExclusionKey = "";
 /** 浮层触摸排除区的逐帧跟踪句柄 */
@@ -392,11 +398,22 @@ const syncKotlinConfig = async (): Promise<void> => {
   const inherited = getComputedStyle(host.parentElement ?? host);
   const dpr = window.devicePixelRatio || 1;
   const rootStyle = getComputedStyle(document.documentElement);
-  const coverRgb = rootStyle.getPropertyValue("--s-cover").trim();
-  const textColor = coverRgb ? `rgb(${coverRgb})` : inherited.color || style.color || "#ffffff";
+  // 跟随背景配色：取背景主色推导同色相、可读深浅的歌词颜色
+  const adaptiveHex = props.adaptiveColor
+    ? adaptiveLyricColor(rootStyle.getPropertyValue("--s-cover-base").trim())
+    : null;
+  // 原生 Color.parseColor 只认 #RRGGBB，不能直接下发 rgb(r g b)
+  const textColor =
+    adaptiveHex ??
+    rgbTripleToHex(rootStyle.getPropertyValue("--s-cover")) ??
+    cssColorToHex(inherited.color) ??
+    cssColorToHex(style.color) ??
+    "#FFFFFF";
   const fontSizePx = (Number.parseFloat(style.fontSize) || 34) * dpr;
 
-  await AndroidMainLyric.setConfig({
+  // 原生 setConfig 会清空字形缓存并全量重排，重复下发相同配置会造成明显卡顿，
+  // 因此按内容去重：视口同步等高频路径只在配置真正变化时才下发
+  const config = {
     fontSizePx,
     // 字重原样下发：原生侧按「≥600 且超过字体族可提供档位」判定合成加粗，系统族以 Bold(700) 为上限
     // （详见 LyricTypefaceResolver.SYSTEM_FAMILY_MAX_WEIGHT），只有超过 Bold 的请求才会补合成。
@@ -425,7 +442,11 @@ const syncKotlinConfig = async (): Promise<void> => {
     springMass: props.springConfig?.mass,
     springDamping: props.springConfig?.damping,
     springStiffness: props.springConfig?.stiffness,
-  });
+  };
+  const configKey = JSON.stringify(config);
+  if (configKey === lastKotlinConfigKey) return;
+  lastKotlinConfigKey = configKey;
+  await AndroidMainLyric.setConfig(config);
 };
 
 const syncKotlinLyrics = async (): Promise<void> => {
@@ -463,6 +484,7 @@ const teardownKotlinRenderer = async (): Promise<void> => {
   stopTouchExclusionTracking();
   clearTouchRecovery();
   lastTouchEnabled = null;
+  lastKotlinConfigKey = "";
   lastTouchExclusionKey = "";
   // 非 native 环境（LAN 网页客户端/预览）无原生歌词层，跳过 clear 避免插件 web 端未实现报错
   if (!isAndroidNative) return;
@@ -635,6 +657,7 @@ watch(
     props.showTranslation,
     props.showRomanization,
     props.enableHdr,
+    props.adaptiveColor,
     props.bottomExclusionHeightPx,
     props.springConfig?.mass,
     props.springConfig?.damping,

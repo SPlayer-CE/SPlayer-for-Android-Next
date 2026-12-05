@@ -4,6 +4,7 @@ import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
 import { useUserStore } from "@/stores/user";
 import * as player from "@/core/player";
+import type { Component } from "vue";
 import IconLucideMoreHorizontal from "~icons/lucide/more-horizontal";
 import IconLucideAudioWaveform from "~icons/lucide/audio-waveform";
 import IconLucideHighlighter from "~icons/lucide/highlighter";
@@ -27,8 +28,10 @@ const props = withDefaults(
     landscape?: boolean;
     /** 平板模式：显示平板歌词边距调节 */
     tablet?: boolean;
+    /** 自定义触发图标（默认「更多」三点，AM 等布局可换成区分度更高的图标） */
+    icon?: Component;
   }>(),
-  { variant: "mobile", cover: false, landscape: false, tablet: false },
+  { variant: "mobile", cover: false, landscape: false, tablet: false, icon: undefined },
 );
 
 const emit = defineEmits<{
@@ -275,7 +278,9 @@ const onVolumeChange = (val: number): void => {
         :class="triggerMutedClass"
         :aria-label="t('quickToggle.trigger')"
       >
-        <template #icon><IconLucideMoreHorizontal :size="triggerIconSize" /></template>
+        <template #icon>
+          <component :is="icon ?? IconLucideMoreHorizontal" :size="triggerIconSize" />
+        </template>
       </SButton>
     </template>
 

@@ -348,6 +348,15 @@ const lyricCategory: SettingCategory = {
             return lyricHdrSupported.value === false;
           },
         },
+        {
+          key: "adaptiveColor",
+          type: "switch",
+          binding: { store: "settings", path: "lyric.adaptiveColor" },
+          defaultValue: false,
+          // 仅原生 Kotlin 渲染器支持跟随背景配色
+          visible: () => lyricEngine() === "kotlin",
+          platform: "android",
+        },
       ],
     },
     {
