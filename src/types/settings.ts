@@ -7,7 +7,8 @@ import type { QualityLevel } from "@/utils/quality";
 
 /** 播放器背景类型 */
 export type PlayerBgType = "blur" | "solid" | "animation";
-export type CoverLayout = "default" | "fullscreen";
+/** 全屏播放器布局 */
+export type PlayerLayout = "classic" | "fullCover" | "fullLyric" | "apple";
 
 /**
  * 歌曲播放时间显示格式
@@ -227,8 +228,8 @@ export interface PlayerSettings {
   playerBgFreezeOnPause: boolean;
   /** 流体背景随低频节拍脉动 */
   playerBgBeat: boolean;
-  /** 全屏播放器封面布局 */
-  coverLayout: CoverLayout;
+  /** 全屏播放器布局 */
+  layout: PlayerLayout;
   /** 动态封面：部分歌曲可用视频封面替代静态封面（需登录） */
   dynamicCover: boolean;
   /** 播放页封面/歌词分栏占比（0-1，封面侧宽度） */
@@ -279,6 +280,10 @@ export interface AppearanceSettings {
   layoutMode: LayoutMode;
   /** 路由切换动效 */
   routeTransition: RouteTransition;
+  /** 页面之间的共享元素过渡 */
+  seamlessTransition: boolean;
+  /** 减弱界面动画 */
+  reduceMotion: boolean;
   /** 侧边栏折叠 */
   sidebarCollapsed: boolean;
   /** 侧边栏歌单项显示封面 */

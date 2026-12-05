@@ -3,6 +3,7 @@ import { App as CapacitorApp } from "@capacitor/app";
 import bridge, { isAndroid, isAndroidNative } from "@/services/bridge";
 import { useStatusStore } from "@/stores/status";
 import { useSettingsDialog } from "@/settings/useSettingsDialog";
+import { setPlayerExpanded } from "@/services/playerTransition";
 import { dialog } from "@/composables/useDialog";
 import { toast } from "@/composables/useToast";
 
@@ -168,7 +169,7 @@ export const useAndroidBack = () => {
         status.fullQueueOpen = false;
         return;
       }
-      status.isPlayerExpanded = false;
+      setPlayerExpanded(false);
       return;
     }
 

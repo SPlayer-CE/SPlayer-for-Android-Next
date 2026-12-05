@@ -7,6 +7,7 @@
 import type { HotkeyActionId } from "@shared/types/hotkey";
 import bridge from "@/services/bridge";
 import { useStatusStore } from "@/stores/status";
+import { setPlayerExpanded } from "@/services/playerTransition";
 import * as player from "@/core/player";
 
 /** 调音量步长 */
@@ -71,13 +72,13 @@ export const buildRegistry = (): void => {
   });
   // 打开播放器
   handlers.set("view.openPlayer", () => {
-    useStatusStore().isPlayerExpanded = true;
+    setPlayerExpanded(true);
   });
   // 关闭播放器
   handlers.set("view.closePlayer", (): boolean => {
     const status = useStatusStore();
     if (!status.isPlayerExpanded) return false;
-    status.isPlayerExpanded = false;
+    setPlayerExpanded(false);
     return true;
   });
   // 切换播放列表
