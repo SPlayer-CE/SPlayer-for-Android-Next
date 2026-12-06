@@ -85,14 +85,20 @@
    且控件行被压到同一宽度导致歌名被裁成「…」。这里拆开处理：
    封面按高度定尺寸放大，控件区放宽到列宽以内，控件行随之腾出空间。 */
 .phone-landscape-layout.is-layout-apple [data-player-cover-stack] {
-  width: min(42vh, 42vw) !important;
+  width: 240px !important;
+  align-items: center;
   gap: 1.2vh !important;
 }
 
-/* 控件区比封面宽，歌名与其他控件不再被挤到裁切（栈宽按封面定，控件单独给固定宽度） */
+/* 封面在 240px 的栈内居中，尺寸仍按高度定，保持正方形不变形。
+   控件区与栈同宽，二者左右边缘对齐，视觉上不再一宽一窄。 */
+.phone-landscape-layout.is-layout-apple [data-player-cover-stack] > div:first-child {
+  width: min(42vh, 42vw) !important;
+}
+
+/* 控件区沿用栈宽，歌名与其他控件不再被挤到裁切 */
 .phone-landscape-layout.is-layout-apple [data-player-cover-stack] > div:last-child {
-  width: 240px !important;
-  max-width: calc(100vw - 32px);
+  width: 100% !important;
   gap: 0.8vh !important;
 }
 
