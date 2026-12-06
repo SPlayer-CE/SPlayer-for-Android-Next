@@ -80,6 +80,20 @@
   font-size: 1.4em;
 }
 
+/* ── 经典布局：信息块放宽 ──
+   上游封面与信息块同宽（38vw≈164px），标签行「来源/音质/歌词格式」需要 166px，
+   溢出 2px 会把最后一个标签裁掉。把栈放宽到 240px、封面保持原尺寸左对齐，
+   信息块随之变宽，标签完整显示且与封面左边缘对齐。 */
+.phone-landscape-layout.is-layout-classic [data-player-cover-stack] {
+  width: 240px !important;
+  /* 上游 -11vh 的上提是按宽屏调的，矮屏下几乎顶到顶栏，改小幅上提 */
+  transform: translateY(-2vh) !important;
+}
+
+.phone-landscape-layout.is-layout-classic [data-player-cover-stack] [data-player-cover="full"] {
+  width: min(38vh, 38vw) !important;
+}
+
 /* ── AM 风格：封面按高度放大，控件区单独放宽 ──
    上游把「封面 + 控件区」绑在同一列宽（38vw），手机上封面只有 164px，
    且控件行被压到同一宽度导致歌名被裁成「…」。这里拆开处理：
