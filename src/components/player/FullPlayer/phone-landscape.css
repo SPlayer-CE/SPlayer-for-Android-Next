@@ -140,3 +140,10 @@
   > div:last-child {
   display: none;
 }
+
+/* AM 横屏进度条不显示拖拽圆点：
+   触摸设备上 mouseenter 不会自动触发 mouseleave，圆点被点过一次后会常驻。
+   AM 风格本身也只需进度填充线，不依赖圆点。 */
+.phone-landscape-layout.is-layout-apple [data-player-cover-stack] .s-slider-thumb {
+  display: none;
+}

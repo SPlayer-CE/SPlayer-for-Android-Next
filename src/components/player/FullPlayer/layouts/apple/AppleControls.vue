@@ -156,7 +156,7 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
         :step="100"
         :track-height="8"
         :hover-track-height="20"
-        hide-thumb
+        :always-show-thumb="false"
         cover
         @drag-end="onSeekDragEnd"
       />
@@ -264,7 +264,7 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
         :step="0.01"
         :track-height="8"
         :hover-track-height="20"
-        hide-thumb
+        :always-show-thumb="false"
         cover
         class="flex-1"
         @change="player.setVolume(volumePositionToGain($event))"

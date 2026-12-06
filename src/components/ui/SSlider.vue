@@ -150,6 +150,21 @@ const centerFillStyle = computed(() => {
 /** 拖拽点是否可见（始终显示 / hover / 拖拽中） */
 const thumbVisible = computed(() => props.alwaysShowThumb || isHovering.value || isDragging.value);
 
+/**
+ * 悬停进入：仅鼠标生效。
+ *
+ * 触摸设备会合成 mouseenter，且在点击后不会自动触发 mouseleave，
+ * 会让 alwaysShowThumb=false 的拖拽点常驻到点击别处。
+ * 改用 pointerenter 并区分鼠标，触摸时由 pointerleave 正常复位。
+ */
+const onHoverEnter = (e: PointerEvent): void => {
+  if (e.pointerType === "mouse") isHovering.value = true;
+};
+
+const onHoverLeave = (): void => {
+  isHovering.value = false;
+};
+
 /** 将值转换为轨道上的百分比位置 */
 const toPercent = (value: number): number => ((value - props.min) / (props.max - props.min)) * 100;
 
@@ -258,8 +273,8 @@ const onPointerUp = (): void => {
       '--s-slider-progress': progressPercent,
       '--s-slider-thumb-half': `${thumbSize / 2}px`,
     }"
-    @mouseenter="isHovering = true"
-    @mouseleave="isHovering = false"
+    @pointerenter="onHoverEnter"
+    @pointerleave="onHoverLeave"
   >
     <!-- 触摸/拖拽区域：水平 -->
     <div
