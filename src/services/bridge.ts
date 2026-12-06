@@ -144,6 +144,7 @@ import { defaultHotkeyConfig } from "@shared/defaults/hotkeys";
 import { useSettingsStore } from "@/stores/settings";
 import { toggleEruda, reportNetworkEntry } from "@/composables/useEruda";
 import { isAndroid, isAndroidNative, isAndroidPreview } from "@/utils/platform";
+import { checkAndroidUpdate, ANDROID_RELEASES_URL } from "@/services/androidUpdate";
 
 // 平台检测常量已抽到叶子模块 @/utils/platform 以打破循环依赖；re-export 保持既有导入路径
 export { isAndroid, isAndroidNative, isAndroidPreview };
@@ -3544,8 +3545,8 @@ const bridge = {
   update: {
     check: (manual: boolean) => {
       if (!isAndroid) return electronApi().update.check(manual);
-      // Android 无应用内更新通道：合成 notAvailable 事件，避免 UI 永久停留在 checking
-      androidUpdateListener?.({ type: "notAvailable", manual });
+      // Android 走 GitHub Releases 查最新正式版本，命中后由更新弹窗跳下载页
+      void checkAndroidUpdate(manual, (event) => androidUpdateListener?.(event));
       return Promise.resolve();
     },
     download: () =>
@@ -3558,7 +3559,7 @@ const bridge = {
         : electronApi().update.install(),
     openDownloadPage: () =>
       isAndroid
-        ? (window.open("https://github.com/imsyy/SPlayer/releases", "_blank"), Promise.resolve())
+        ? (window.open(ANDROID_RELEASES_URL, "_blank"), Promise.resolve())
         : electronApi().update.openDownloadPage(),
     onEvent: (callback: (event: UpdateEvent) => void) => {
       if (!isAndroid) return electronApi().update.onEvent(callback);

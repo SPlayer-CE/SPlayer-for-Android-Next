@@ -2,9 +2,9 @@
 import { getContributors, type Contributor } from "@/apis/github";
 import { useCopyText } from "@/composables/useCopyText";
 import { useUpdateStore } from "@/stores/update";
+import { appVersion } from "@/services/appVersion";
 import { openExternal } from "@/utils/url";
 import {
-  APP_VERSION,
   REPO_URL,
   REPO_NAME,
   HOMEPAGE_URL,
@@ -144,7 +144,7 @@ onMounted(async () => {
         <SLogo :size="34" />
         <div class="flex items-center gap-2 mr-auto">
           <span class="text-lg font-logo text-on-surface">{{ REPO_NAME }}</span>
-          <STag type="primary" size="small" round>v{{ APP_VERSION }}</STag>
+          <STag type="primary" size="small" round>v{{ appVersion }}</STag>
           <STag v-if="IS_APPX" type="primary" size="small" round>
             {{ t("settings.storeVersion") }}
           </STag>

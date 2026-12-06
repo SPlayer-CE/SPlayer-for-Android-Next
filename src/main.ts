@@ -26,6 +26,7 @@ import {
   isAndroidNative,
 } from "./services/bridge";
 import bridge from "./services/bridge";
+import { ensureAppVersion } from "./services/appVersion";
 import {
   EMBEDDED_API_PORT,
   waitForEmbeddedApiReady,
@@ -40,6 +41,8 @@ app.directive("ripple", vRipple);
 app.use(pinia);
 app.use(router);
 app.use(i18n);
+// 读取原生 APK 版本号（Android），供更新比对与界面展示
+void ensureAppVersion();
 const embeddedApiReady = isAndroidNative ? waitForEmbeddedApiReady() : Promise.resolve(true);
 // 把 ready promise 注入 bridge：apiFetch 在未就绪时会 await 它，避免组件 onMounted 早调 API 直接抛错
 if (isAndroidNative) setEmbeddedApiReadyPromise(embeddedApiReady);

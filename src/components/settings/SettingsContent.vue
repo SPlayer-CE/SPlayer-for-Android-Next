@@ -3,7 +3,8 @@ import { settingsSchema } from "@/settings/schema";
 import { useSettingsDialog } from "@/settings/useSettingsDialog";
 import { useSettingsStore } from "@/stores/settings";
 import { openExternal } from "@/utils/url";
-import { REPO_URL, REPO_NAME, APP_VERSION, IS_APPX } from "@/utils/config";
+import { REPO_URL, REPO_NAME, IS_APPX } from "@/utils/config";
+import { appVersion } from "@/services/appVersion";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import { filterSectionsByPlatform } from "@/settings/platformFilter";
 
@@ -140,7 +141,7 @@ onMounted(() => {
           <template #icon><IconLucideGithub /></template>
           <span class="truncate">{{ REPO_NAME }}</span>
         </SButton>
-        <STag size="tiny" class="shrink-0">v{{ APP_VERSION }}</STag>
+        <STag size="tiny" class="shrink-0">v{{ appVersion }}</STag>
         <STag v-if="IS_APPX" size="tiny">{{ t("settings.storeVersion") }}</STag>
       </div>
     </div>

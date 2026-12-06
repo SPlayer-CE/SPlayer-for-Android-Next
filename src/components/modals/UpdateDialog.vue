@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { marked } from "marked";
 import { useUpdateStore } from "@/stores/update";
-import { APP_VERSION, IS_APPX } from "@/utils/config";
+import { IS_APPX } from "@/utils/config";
+import { appVersion } from "@/services/appVersion";
 import { formatFileSize } from "@/utils/format";
 
 const { t } = useI18n();
@@ -34,7 +35,7 @@ const releaseDateText = computed(() => {
     <div class="flex flex-col gap-4">
       <!-- 版本 + 元信息 -->
       <div v-if="update.meta" class="flex items-center gap-2 text-sm">
-        <STag type="default" size="small">v{{ APP_VERSION }}</STag>
+        <STag type="default" size="small">v{{ appVersion }}</STag>
         <IconLucideArrowRight class="size-4 text-on-surface-variant/50" />
         <STag type="primary" size="small">v{{ update.meta.version }}</STag>
         <div
