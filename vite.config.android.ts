@@ -1,4 +1,5 @@
 import { dirname, resolve } from "path";
+import { readFileSync } from "node:fs";
 import { spawn } from "child_process";
 import { fileURLToPath } from "url";
 import { defineConfig } from "vite";
@@ -15,6 +16,23 @@ import pkg from "./package.json" with { type: "json" };
 
 const rootDir = dirname(fileURLToPath(import.meta.url));
 const embeddedApiProcessKey = "__SPLAYER_EMBEDDED_API_DEV_PROCESS__";
+
+/**
+ * 读取 Android APK 的 versionName。
+ *
+ * 应用内展示与更新比对都以 APK 版本为准；package.json 的版本是桌面遗留，
+ * 只能作为读取失败时的兜底，否则原生读取异常时会显示错误版本。
+ */
+const readAndroidVersionName = (): string => {
+  try {
+    const gradle = readFileSync(resolve(rootDir, "android/app/build.gradle"), "utf8");
+    return gradle.match(/^[ \t]*versionName[ \t]+"([^"]+)"/m)?.[1] ?? pkg.version;
+  } catch {
+    return pkg.version;
+  }
+};
+
+const appVersion = readAndroidVersionName();
 
 const getPnpmExecCommand = () => {
   const npmExecPath = process.env["npm_execpath"];
@@ -108,7 +126,7 @@ export default defineConfig({
   base: "./",
   publicDir: resolve(rootDir, "public"),
   define: {
-    __APP_VERSION__: JSON.stringify(pkg.version),
+    __APP_VERSION__: JSON.stringify(appVersion),
     __APP_REPO_URL__: JSON.stringify(pkg.repository.url),
     __APP_REPO_NAME__: JSON.stringify(pkg.productName),
     __APP_AUTHOR__: JSON.stringify(pkg.author.name),
