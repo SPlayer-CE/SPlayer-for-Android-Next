@@ -75,12 +75,48 @@
 
 /* ── 歌曲信息块整体收小 ──
    上游标题为 2em（手机横屏下约 24px），在 432dp 高的屏幕里占比过重，
-   压缩标题与元信息的字号，把竖向空间让给歌词。 */
-.phone-landscape-layout [data-player-layout="lyric"] header {
-  font-size: clamp(11px, calc(13 / 1080 * 100vh), 14px);
-  padding-bottom: 0.5em;
+   收一份给歌词让出竖向空间。信息块基字号 12px，1.4em ≈ 17px。 */
+.phone-landscape-layout [data-player-title] {
+  font-size: 1.4em;
 }
 
-.phone-landscape-layout [data-player-layout="lyric"] header [data-player-title] {
-  font-size: 1.5em;
+/* ── AM 风格：封面按高度放大，控件区单独放宽 ──
+   上游把「封面 + 控件区」绑在同一列宽（38vw），手机上封面只有 164px，
+   且控件行被压到同一宽度导致歌名被裁成「…」。这里拆开处理：
+   封面按高度定尺寸放大，控件区放宽到列宽以内，控件行随之腾出空间。 */
+.phone-landscape-layout.is-layout-apple [data-player-cover-stack] {
+  width: min(42vh, 42vw) !important;
+  gap: 1.2vh !important;
+}
+
+/* 控件区比封面宽，歌名与其他控件不再被挤到裁切（栈宽按封面定，控件单独给固定宽度） */
+.phone-landscape-layout.is-layout-apple [data-player-cover-stack] > div:last-child {
+  width: 240px !important;
+  max-width: calc(100vw - 32px);
+  gap: 0.8vh !important;
+}
+
+/* 播放键行按宽度百分比放大后会撑高，这里封顶避免挤占封面空间 */
+.phone-landscape-layout.is-layout-apple
+  [data-player-cover-stack]
+  > div:last-child
+  > div:nth-child(3)
+  button {
+  max-width: 44px;
+}
+
+/* 标题行按钮间距收紧，把宽度让给歌名 */
+.phone-landscape-layout.is-layout-apple
+  [data-player-cover-stack]
+  > div:last-child
+  > div:first-child {
+  gap: 6px !important;
+}
+
+/* 音量条在手机上由音量键控制（底栏 Toolbar 亦提供），横屏收起以给封面让位 */
+.phone-landscape-layout.is-layout-apple
+  [data-player-cover-stack]
+  > div:last-child
+  > div:last-child {
+  display: none;
 }

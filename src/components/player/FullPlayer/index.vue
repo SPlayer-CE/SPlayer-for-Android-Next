@@ -250,6 +250,7 @@ provide(fullPlayerContextKey, {
           'player-panel full-player fixed inset-0 z-200 bg-surface overflow-hidden text-cover',
           useMobileLayout ? 'mobile-full-player' : '',
           isPhoneLandscape ? 'phone-landscape-layout' : '',
+          isPhoneLandscape ? `is-layout-${layout}` : '',
           immersive || tapRestoreShield ? 'cursor-none [&_*]:!cursor-none' : '',
         ]"
         :style="[
