@@ -67,6 +67,7 @@ class MainActivity : BridgeActivity() {
     registerPlugin(AndroidLibraryPlugin::class.java)
     registerPlugin(ApiServerPlugin::class.java)
     registerPlugin(ExternalApiPlugin::class.java)
+    registerPlugin(AndroidLogExportPlugin::class.java)
     // 差量热更的覆盖层与内置 assets 叠加：未变化的文件回退内置，避免切换资源根后 404
     bridgeBuilder.setRouteProcessor(WebAssetOverlayRouteProcessor(this))
     super.onCreate(savedInstanceState)

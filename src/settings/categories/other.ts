@@ -1,6 +1,24 @@
 import type { SettingCategory } from "@/types/settings-schema";
 import PlatformAccount from "@/components/settings/custom/PlatformAccount.vue";
 import IconLucideSettings from "~icons/lucide/settings";
+import bridge from "@/services/bridge";
+import { toast } from "@/composables/useToast";
+import i18n from "@/i18n";
+
+/**
+ * 导出最近日志：收集 logcat 后走系统分享。
+ * 成功时提示文件名，失败提示重试。
+ */
+const exportRecentLogs = async (): Promise<void> => {
+  try {
+    const result = await bridge.android.exportRecentLogs();
+    if (result.cancelled) return;
+    toast.success(i18n.global.t("settings.exportRecentLogs.done", { name: result.name }));
+  } catch (error) {
+    console.warn("[settings] export recent logs failed", error);
+    toast.error(i18n.global.t("settings.exportRecentLogs.failed"));
+  }
+};
 
 const otherCategory: SettingCategory = {
   id: "other",
@@ -93,6 +111,19 @@ const otherCategory: SettingCategory = {
           type: "switch",
           binding: { store: "settings", path: "preset.showSubtitle" },
           defaultValue: true,
+        },
+      ],
+    },
+    {
+      id: "diagnostics",
+      platform: "android",
+      items: [
+        {
+          key: "exportRecentLogs",
+          type: "button",
+          action: () => {
+            void exportRecentLogs();
+          },
         },
       ],
     },

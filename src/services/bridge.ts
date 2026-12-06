@@ -297,6 +297,26 @@ function getAndroidClipboard(): AndroidClipboardPlugin {
   return _androidClipboardPlugin!;
 }
 
+interface AndroidLogExportPlugin {
+  exportRecentLogs: () => Promise<{
+    path: string;
+    name: string;
+    /** 走「保存到文件」分支且用户已选定位置 */
+    saved?: boolean;
+    /** 用户取消保存 */
+    cancelled?: boolean;
+  }>;
+}
+
+let _androidLogExportPlugin: AndroidLogExportPlugin | null = null;
+
+/** 获取 AndroidLogExport 插件（最近日志导出） */
+function getAndroidLogExport(): AndroidLogExportPlugin {
+  if (_androidLogExportPlugin) return _androidLogExportPlugin;
+  _androidLogExportPlugin = registerPlugin<AndroidLogExportPlugin>("AndroidLogExport");
+  return _androidLogExportPlugin!;
+}
+
 /** 获取 AndroidLocalLyric 插件（SAF 歌词目录 + 扫描） */
 function getAndroidLocalLyric(): AndroidLocalLyricPlugin {
   return AndroidLocalLyric;
@@ -2242,6 +2262,16 @@ const bridge = {
     /** 切换桌面图标颜色变体 */
     setAppIcon: (icon: AndroidAppIconVariant): Promise<void> =>
       isAndroidNative ? getAndroidAppIcon().setIcon({ icon }) : Promise.resolve(),
+    /** 导出最近日志（收集 logcat 后走系统分享，无分享目标时退化为保存到文件） */
+    exportRecentLogs: (): Promise<{
+      path: string;
+      name: string;
+      saved?: boolean;
+      cancelled?: boolean;
+    }> =>
+      isAndroidNative
+        ? getAndroidLogExport().exportRecentLogs()
+        : Promise.reject(new Error("LOG_EXPORT_ANDROID_ONLY")),
   },
 
   // ── system ──────────────────────────────────────────────────────────────────

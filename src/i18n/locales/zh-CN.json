@@ -832,6 +832,7 @@
       "network": "网络代理",
       "aboutApp": "关于软件",
       "specialThanks": "特别致谢",
+      "diagnostics": "诊断",
       "developers": "开发人员",
       "community": "社区与资讯",
       "update": "更新",
@@ -924,6 +925,12 @@
     "showSubtitle": {
       "label": "显示副标题",
       "description": "歌曲列表中显示别名等副标题信息"
+    },
+    "exportRecentLogs": {
+      "label": "导出最近日志",
+      "description": "收集本次运行的日志，便于反馈问题时一并附上",
+      "done": "日志已导出：{{name}}",
+      "failed": "日志导出失败，请重试"
     },
     "rememberLastTrack": {
       "label": "记忆播放进度",
