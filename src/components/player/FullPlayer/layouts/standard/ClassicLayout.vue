@@ -63,15 +63,16 @@ const toggleLyric = (): void => {
         width: coverWidth,
         transform: coverCentered ? 'translateX(calc(50vw - 50%))' : undefined,
       }"
+      data-player-cover-column
     >
-      <div class="relative w-[clamp(200px,85%,50vh)] -translate-y-[11vh]">
+      <div class="relative w-[clamp(200px,85%,50vh)] -translate-y-[11vh]" data-player-cover-stack>
         <Transition name="scale-switch" mode="out-in">
           <div :key="displayTrack?.id">
             <PlayerCover
               class="w-full aspect-square rounded-[32px] shadow-[0_0_20px_10px_rgba(0,0,0,0.1)] [transition:transform_500ms_cubic-bezier(0.34,1.56,0.64,1),box-shadow_500ms_ease-out]"
               :class="isPlaying ? 'scale-100' : 'scale-90'"
             />
-            <div class="absolute top-full left-0 w-full pt-6">
+            <div class="absolute top-full left-0 w-full pt-6" data-player-track-info>
               <PlayerData align="left" />
             </div>
           </div>

@@ -5,11 +5,11 @@ import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
 import { useImmersiveMode } from "@/composables/useImmersiveMode";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
-import { useOrientationTransition } from "@/composables/useOrientationTransition";
 import { useMobileCardTransition } from "@/composables/useDragOpenPlayer";
 import { playerTransitionActive, switchPlayerLayout } from "@/services/playerTransition";
 import { isAndroid } from "@/services/bridge";
 import { fullPlayerContextKey } from "./context";
+import "./phone-landscape.css";
 import FullPlayerMobile from "./FullPlayerMobile.vue";
 import ClassicLayout from "./layouts/standard/ClassicLayout.vue";
 import FullCoverLayout from "./layouts/standard/FullCoverLayout.vue";
@@ -28,16 +28,21 @@ const status = useStatusStore();
 const settings = useSettingsStore();
 const { isPlaying, isPlayerExpanded } = storeToRefs(status);
 
-/** 响应式布局：Android 平板横屏与 PC 走上游布局，手机窄屏走自有竖屏布局 */
-const { useMobileLayout: responsiveUseMobileLayout, isCompactMobilePlayer } = useResponsiveLayout();
+/** 响应式布局：Android 平板横屏与 PC 走上游布局，手机竖屏走自有卡片式布局 */
+const {
+  useMobileLayout: responsiveUseMobileLayout,
+  isCompactMobilePlayer,
+  isPhoneLandscape,
+} = useResponsiveLayout();
 
-/** 横屏切换动画协调器 */
-const { isImmersiveLandscape } = useOrientationTransition();
-
-/** 主动横屏模式下强制使用手机布局，避免被 PC 布局覆盖导致无法退出 */
-const useMobileLayout = computed(
-  () => responsiveUseMobileLayout.value || isImmersiveLandscape.value,
-);
+/**
+ * 是否使用手机竖屏专属布局。
+ *
+ * 手机竖屏用 FullPlayerMobile 的卡片式 UI（窄屏定制）；
+ * 手机横屏改用上游那套 classic/fullCover/fullLyric/apple 布局，
+ * 横屏空间足够宽，上游布局的层次与信息密度在此更合适。
+ */
+const useMobileLayout = computed(() => responsiveUseMobileLayout.value && !isPhoneLandscape.value);
 
 /** 移动端卡片进出场动画钩子（仅 compact 竖屏布局写内联） */
 const { onEnter: onMobileCardEnter, onLeave: onMobileCardLeave } =
@@ -244,6 +249,7 @@ provide(fullPlayerContextKey, {
         :class="[
           'player-panel full-player fixed inset-0 z-200 bg-surface overflow-hidden text-cover',
           useMobileLayout ? 'mobile-full-player' : '',
+          isPhoneLandscape ? 'phone-landscape-layout' : '',
           immersive || tapRestoreShield ? 'cursor-none [&_*]:!cursor-none' : '',
         ]"
         :style="[

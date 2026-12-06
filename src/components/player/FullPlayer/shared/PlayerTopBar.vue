@@ -5,11 +5,25 @@ import { useWindowControls } from "@/composables/useWindowControls";
 import { isAndroid } from "@/services/bridge";
 import { useFullPlayer } from "../context";
 import { PLAYER_LAYOUT_OPTIONS } from "./playerLayouts";
+import { useOrientationTransition } from "@/composables/useOrientationTransition";
+import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 
 const { t } = useI18n();
 const settings = useSettingsStore();
 const { immersive, onBarEnter, onBarLeave } = useFullPlayer();
 const { isFullscreen, toggleFullscreen } = useWindowControls();
+const { isPhoneLandscape } = useResponsiveLayout();
+const { exit: exitImmersiveLandscape } = useOrientationTransition();
+
+/**
+ * 手机横屏下退出到竖屏。
+ *
+ * 手机横屏走的是上游那套布局，退出按钮不在其中，
+ * 需要在此提供入口，否则用户进入横屏后无法回到竖屏。
+ */
+const onExitLandscape = async (): Promise<void> => {
+  await exitImmersiveLandscape("");
+};
 
 /** 布局弹层是否打开；打开期间顶栏保持可见 */
 const layoutPopoverOpen = ref(false);
@@ -112,6 +126,17 @@ const selectLayout = (layout: PlayerLayout): void => {
           </div>
         </div>
       </SPopover>
+      <SButton
+        v-if="isPhoneLandscape"
+        type="cover"
+        variant="ghost"
+        circle
+        :size="40"
+        :aria-label="t('player.collapse')"
+        @click="onExitLandscape"
+      >
+        <template #icon><IconLucideMinimize /></template>
+      </SButton>
       <SButton
         v-if="!isAndroid"
         type="cover"

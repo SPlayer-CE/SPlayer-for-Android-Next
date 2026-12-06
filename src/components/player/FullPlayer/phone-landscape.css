@@ -1,0 +1,86 @@
+/**
+ * 手机横屏下的上游布局适配。
+ *
+ * 上游那套 classic/fullCover/fullLyric/apple 布局按平板与 PC 的宽屏尺寸设计，
+ * 直接用在手机横屏（窄而矮，典型 768x432 dp）上会出现：
+ * - 封面列内容（封面 + 控制区）纵向溢出，底部控制条被推出屏幕
+ * - 歌名与右侧按钮重叠、文字溢出列宽
+ * - 歌词长句顶到屏幕右边缘
+ *
+ * 手机横屏的稀缺维度是高度而非宽度，因此这里把尺寸基准从 vw 改为 vh：
+ * 封面按可用高度定尺寸、列内间距同步压缩，保证整套布局不溢出。
+ */
+
+/* ── 底部控制条 ──
+   上游底栏为「左块 flex-1 + 中块 clamp(360px,35%,480px) + 右块 flex-1」三段，
+   手机横屏 768px 宽时装不下（360 + 两侧各需 188），flex-1 被压扁后
+   左右两侧内容互相重叠。这里收窄两侧块、放开中间块，让总宽刚好落进视口。 */
+.phone-landscape-layout [data-player-layout="bottom-bar"] {
+  padding-inline: 10px;
+  gap: 6px;
+}
+
+.phone-landscape-layout [data-player-layout="bottom-bar"] > .flex-1 {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.phone-landscape-layout [data-player-layout="bottom-bar"] > .shrink-0 {
+  width: auto;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+/* ── 歌词区：左右留白按 em 计算，随字号自适应，避免长句顶边 ── */
+.phone-landscape-layout [data-player-layout="lyric"] {
+  --lp-padding-x: 0.5em;
+}
+
+/* ── 封面与控制区的竖向堆叠块 ──
+   上游按宽屏取 min(50vh, 38vw)，手机横屏下封面 + 信息块总高会超出列高，
+   被撑开后底部压到控制条。这里改按矮屏可用高度定基准。 */
+.phone-landscape-layout [data-player-cover-stack] {
+  width: min(38vh, 38vw) !important;
+  gap: 2vh !important;
+}
+
+/* ── 封面列 ──
+   上游在「无歌词」时把封面列整体右移 calc(50vw - 50%) 居中，
+   窄屏下会把列推出右边界（歌名被裁、标签被切），改为保持左对齐。
+   纵向同样改为顶部对齐：上游的 items-center 会让矮屏内容居中，
+   顶部留出大片空白而底部压到控制条。 */
+.phone-landscape-layout [data-player-cover-column] {
+  transform: none !important;
+  padding-inline: 16px;
+  align-items: flex-start !important;
+  padding-top: 12px;
+}
+
+/* ── 歌曲信息块：标题过长时省略而非溢出，避免压到右侧按钮 ── */
+.phone-landscape-layout [data-player-layout="cover"] + div {
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* 封面下方的信息块：上游留 24px 顶部间距，矮屏下压缩以贴合封面 */
+.phone-landscape-layout [data-player-track-info] {
+  padding-top: 12px;
+}
+
+/* ── 全屏封面遮罩：矮屏下压低高度，避免盖住底部控制条 ── */
+.phone-landscape-layout [data-player-layout="mask-bottom"] {
+  height: 18vh;
+}
+
+/* ── 歌曲信息块整体收小 ──
+   上游标题为 2em（手机横屏下约 24px），在 432dp 高的屏幕里占比过重，
+   压缩标题与元信息的字号，把竖向空间让给歌词。 */
+.phone-landscape-layout [data-player-layout="lyric"] header {
+  font-size: clamp(11px, calc(13 / 1080 * 100vh), 14px);
+  padding-bottom: 0.5em;
+}
+
+.phone-landscape-layout [data-player-layout="lyric"] header [data-player-title] {
+  font-size: 1.5em;
+}

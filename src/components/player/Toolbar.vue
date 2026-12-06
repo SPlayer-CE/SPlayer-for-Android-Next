@@ -15,8 +15,10 @@ const props = withDefaults(
   defineProps<{
     /** 是否使用封面主题 */
     cover?: boolean;
+    /** 紧凑模式：窄屏下隐藏无意义的控件（桌面歌词等），避免底栏挤爆重叠 */
+    compact?: boolean;
   }>(),
-  { cover: false },
+  { cover: false, compact: false },
 );
 
 const { t } = useI18n();
@@ -130,6 +132,7 @@ const onMoreMenuSelect = (key: string): void => {
       </div>
     </SPopover>
     <SButton
+      v-if="!props.compact"
       :type="lyricButtonType"
       :variant="isDesktopLyricOpen ? 'tertiary' : 'ghost'"
       circle

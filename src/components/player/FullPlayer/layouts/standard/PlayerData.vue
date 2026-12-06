@@ -152,7 +152,7 @@ const alignItems = computed(() => {
     :class="alignItems"
   >
     <!-- 标题 -->
-    <SMarquee fit class="max-w-full text-[2em] font-semibold leading-tight">
+    <SMarquee fit class="max-w-full text-[2em] font-semibold leading-tight" data-player-title>
       {{ displayTrack.title }}
     </SMarquee>
     <!-- 副标题/注释 -->

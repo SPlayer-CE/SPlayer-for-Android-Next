@@ -24,8 +24,9 @@ const { isPlaying, isLoading, position, duration, repeatMode, shuffleMode, heart
   storeToRefs(status);
 const { immersive, onBarEnter, onBarLeave, onHideBars } = useFullPlayer();
 
-/** 平板额外提供快捷开关与隐藏底栏入口 */
-const { isAndroidTablet } = useResponsiveLayout();
+/** 平板与手机横屏额外提供快捷开关与隐藏底栏入口（AM 风格布局不含此栏，无需） */
+const { isAndroidTablet, isPhoneLandscape } = useResponsiveLayout();
+const showDeviceControls = computed(() => isAndroidTablet.value || isPhoneLandscape.value);
 
 const { timeDisplay, toggleTimeFormat } = useTimeFormat();
 const { snapToNearestLyric } = useProgressLyric();
@@ -224,9 +225,9 @@ const showComments = (): void => {
       </div>
     </div>
     <div class="flex-1 min-w-0 flex items-center justify-end gap-2">
-      <QuickActionsMenu v-if="isAndroidTablet" variant="control" cover tablet />
+      <QuickActionsMenu v-if="showDeviceControls" variant="control" cover tablet />
       <SButton
-        v-if="isAndroidTablet"
+        v-if="showDeviceControls"
         type="cover"
         variant="ghost"
         size="large"
@@ -236,7 +237,7 @@ const showComments = (): void => {
       >
         <template #icon><IconLucideEyeOff /></template>
       </SButton>
-      <Toolbar cover />
+      <Toolbar cover :compact="isPhoneLandscape" />
     </div>
   </div>
   <PlaylistPickerDialog v-model:open="pickerOpen" :mode="pickerMode" :tracks="pickerTracks" />

@@ -26,8 +26,9 @@ const { t } = useI18n();
 const status = useStatusStore();
 const media = useMediaStore();
 const fav = useFavorite();
-/** 平板额外提供快捷开关入口 */
-const { isAndroidTablet } = useResponsiveLayout();
+/** 平板与手机横屏额外提供快捷开关入口（AM 风格不提供隐藏底栏按钮） */
+const { isAndroidTablet, isPhoneLandscape } = useResponsiveLayout();
+const showDeviceControls = computed(() => isAndroidTablet.value || isPhoneLandscape.value);
 const { isPlaying, isLoading, position, duration, repeatMode, shuffleMode, heartMode, fmMode } =
   storeToRefs(status);
 const { timeDisplay, toggleTimeFormat } = useTimeFormat();
@@ -125,7 +126,7 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
         </template>
       </SButton>
       <QuickActionsMenu
-        v-if="isAndroidTablet"
+        v-if="showDeviceControls"
         variant="control"
         cover
         tablet
