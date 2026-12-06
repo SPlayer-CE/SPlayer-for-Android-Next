@@ -114,6 +114,18 @@ jobs:
           else
             echo "未配置签名 secrets，回退 debug 签名（app/build.gradle 自带回退逻辑）"
           fi
+      - name: 校验 tag 与 versionName 一致
+        # tag 决定 Release 名称与 APK 文件名，versionName 决定应用内版本号与更新比对；
+        # 两者不一致会让用户被反复提示更新，这里直接拦截
+        if: startsWith(github.ref, 'refs/tags/') && !endsWith(github.ref_name, '-debug')
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          GRADLE_VER="$(awk -F'"' '/^[[:space:]]*versionName[[:space:]]/ { print $2; exit }' android/app/build.gradle)"
+          echo "tag=$TAG_VER versionName=$GRADLE_VER"
+          if [ "$TAG_VER" != "$GRADLE_VER" ]; then
+            echo "::error::tag($TAG_VER) 与 android/app/build.gradle 的 versionName($GRADLE_VER) 不一致，请先同步 versionName/versionCode"
+            exit 1
+          fi
       - name: 构建 WebView 与嵌入 Node 资源
         run: pnpm build:android
 

@@ -4,7 +4,8 @@ import { toast } from "@/composables/useToast";
 import { dialog } from "@/composables/useDialog";
 import { usePlaylistStore } from "@/stores/playlist";
 import { useSettingsStore } from "@/stores/settings";
-import { APP_VERSION, isAndroidTarget } from "@/utils/config";
+import { isAndroidTarget } from "@/utils/config";
+import { appVersion, ensureAppVersion } from "@/services/appVersion";
 
 defineOptions({ inheritAttrs: false });
 
@@ -103,9 +104,11 @@ const resetMainConfig = async (): Promise<boolean> => {
 const handleBackup = async (): Promise<void> => {
   try {
     const main = await window.api.config.getAll();
+    // Android 的版本号来自 APK versionName，与桌面构建注入版本不同源
+    await ensureAppVersion();
     const payload: BackupPayload = {
       type: BACKUP_TYPE,
-      appVersion: APP_VERSION,
+      appVersion: appVersion.value,
       exportedAt: Date.now(),
       main,
       renderer: {
