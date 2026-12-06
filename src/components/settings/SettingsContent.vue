@@ -8,7 +8,15 @@ import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import { filterSectionsByPlatform } from "@/settings/platformFilter";
 
 const { initialCategory, initialHighlight, rememberCategory } = useSettingsDialog();
-const { useMobileLayout } = useResponsiveLayout();
+const { useMobileLayout, isPhoneLandscape } = useResponsiveLayout();
+
+/**
+ * 是否使用「菜单抽屉」形态。
+ *
+ * 手机竖屏空间窄，菜单按抽屉展开、选中后切到内容页；
+ * 手机横屏宽度足够，改为左右分栏（菜单 + 内容同屏），避免半屏空白。
+ */
+const useDrawerMenu = computed(() => useMobileLayout.value && !isPhoneLandscape.value);
 
 // 同步后端配置
 useSettingsStore().syncSystem();
@@ -42,7 +50,7 @@ const onCategorySelect = (id: string) => {
   activeId.value = id;
   highlightKey.value = undefined;
   rememberCategory(id);
-  if (useMobileLayout.value) {
+  if (useDrawerMenu.value) {
     showMobileMenu.value = false;
   }
   nextTick(() => scrollRef.value?.scrollTo({ top: 0 }));
@@ -53,7 +61,7 @@ const onSearchSelect = (categoryId: string, itemKey: string) => {
   if (activeId.value !== categoryId) {
     activeId.value = categoryId;
   }
-  if (useMobileLayout.value) {
+  if (useDrawerMenu.value) {
     showMobileMenu.value = false;
   }
   nextTick(() => {
@@ -77,21 +85,27 @@ onMounted(() => {
 <template>
   <div
     class="relative flex h-full overflow-hidden rounded-xl"
-    :class="{ 'flex-col': useMobileLayout }"
+    :class="{ 'flex-col': useDrawerMenu }"
   >
     <!-- 移动端遮罩层 -->
     <Transition name="fade">
       <div
-        v-if="useMobileLayout && showMobileMenu"
+        v-if="useDrawerMenu && showMobileMenu"
         class="absolute inset-0 z-1 bg-black/40"
         @click="showMobileMenu = false"
       />
     </Transition>
     <!-- 左侧 -->
     <div
-      v-show="!useMobileLayout || showMobileMenu"
-      class="shrink-0 flex flex-col bg-surface-panel p-5"
-      :class="useMobileLayout ? 'absolute left-0 top-0 bottom-0 z-2 w-[280px] shadow-lg' : 'w-70'"
+      v-show="!useDrawerMenu || showMobileMenu"
+      class="shrink-0 flex flex-col bg-surface-panel"
+      :class="
+        useDrawerMenu
+          ? 'absolute left-0 top-0 bottom-0 z-2 w-full p-5 shadow-lg'
+          : isPhoneLandscape
+            ? 'w-56 p-4'
+            : 'w-70 p-5'
+      "
     >
       <div class="mb-5 px-1">
         <h2 class="text-[22px] leading-tight font-bold mb-1">
@@ -121,24 +135,24 @@ onMounted(() => {
       </Transition>
 
       <!-- 底部 -->
-      <div class="shrink-0 mt-auto pt-4 px-1 flex items-center gap-1">
-        <SButton variant="text" size="tiny" @click="openExternal(REPO_URL)">
+      <div class="shrink-0 mt-auto pt-4 px-1 flex flex-wrap items-center gap-1 min-w-0">
+        <SButton variant="text" size="tiny" class="min-w-0" @click="openExternal(REPO_URL)">
           <template #icon><IconLucideGithub /></template>
-          {{ REPO_NAME }}
+          <span class="truncate">{{ REPO_NAME }}</span>
         </SButton>
-        <STag size="tiny">v{{ APP_VERSION }}</STag>
+        <STag size="tiny" class="shrink-0">v{{ APP_VERSION }}</STag>
         <STag v-if="IS_APPX" size="tiny">{{ t("settings.storeVersion") }}</STag>
       </div>
     </div>
 
     <!-- 右侧 -->
     <div
-      v-show="!useMobileLayout || !showMobileMenu"
+      v-show="!useDrawerMenu || !showMobileMenu"
       ref="scrollRef"
       class="min-w-0 flex-1 overflow-y-auto bg-surface relative"
-      :class="useMobileLayout ? 'p-4' : 'py-6 px-8'"
+      :class="useDrawerMenu ? 'p-4' : isPhoneLandscape ? 'py-4 px-6' : 'py-6 px-8'"
     >
-      <div v-if="useMobileLayout" class="mb-4">
+      <div v-if="useDrawerMenu" class="mb-4">
         <SButton variant="text" size="small" @click="showMobileMenu = true">
           <template #icon><IconLucideArrowLeft /></template>
           返回
