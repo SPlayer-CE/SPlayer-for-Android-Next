@@ -108,7 +108,8 @@ class AndroidMediaSessionManager(
     metadata.title = safeOptString(track, "title")
     metadata.artist = readArtists(track.optJSONArray("artists"))
     metadata.album = readAlbumName(track.optJSONObject("album"))
-    metadata.coverUrl = safeOptString(track, "cover")
+    // 系统媒体封面优先用原图：cover 是 300px 缩略图，投到通知栏/锁屏会发糊
+    metadata.coverUrl = safeOptString(track, "coverOriginal").ifEmpty { safeOptString(track, "cover") }
     metadata.durationMs = track.optDouble("duration", 0.0).toLong()
     metadata.canLike = isLikableSource(safeOptString(track, "source"))
     metadata.liked = liked
@@ -143,7 +144,8 @@ class AndroidMediaSessionManager(
       track.title = safeOptString(rawTrack, "title")
       track.artist = readArtists(rawTrack.optJSONArray("artists"))
       track.album = readAlbumName(rawTrack.optJSONObject("album"))
-      track.coverUrl = safeOptString(rawTrack, "cover")
+      // 系统媒体封面优先用原图：cover 是 300px 缩略图，投到通知栏/锁屏会发糊
+      track.coverUrl = safeOptString(rawTrack, "coverOriginal").ifEmpty { safeOptString(rawTrack, "cover") }
       track.durationMs = rawTrack.optDouble("duration", 0.0).toLong()
       track.canLike = isLikableSource(track.source)
       track.liked = obj.optBoolean("liked", false)
