@@ -225,6 +225,7 @@ interface AndroidNativePlaybackPlugin {
   updateMetadata: (options: Record<string, unknown>) => Promise<void>;
   updateQueueContext: (options: Record<string, unknown>) => Promise<void>;
   updateNotificationPrefs: (options: Record<string, unknown>) => Promise<void>;
+  updateCarBluetoothLyric: (options: { enabled: boolean; line: string }) => Promise<void>;
   setAllowMixWithOthers: (options: { allow: boolean }) => Promise<void>;
   setShowStatusBar: (options: { show: boolean }) => Promise<void>;
   setHideNavigationBar: (options: { hide: boolean }) => Promise<void>;
@@ -2209,6 +2210,11 @@ const bridge = {
     /** 更新通知栏按钮偏好 */
     updateNotificationPrefs: (payload: Record<string, unknown>): Promise<void> =>
       isAndroidNative ? getPlaybackPlugin().updateNotificationPrefs(payload) : Promise.resolve(),
+    /** 推送当前歌词行到原生媒体会话，供车机蓝牙播放器显示 */
+    updateCarBluetoothLyric: (enabled: boolean, line: string): Promise<void> =>
+      isAndroidNative
+        ? getPlaybackPlugin().updateCarBluetoothLyric({ enabled, line })
+        : Promise.resolve(),
     /** 设置是否允许与其他应用混播 */
     setAllowMixWithOthers: (allow: boolean): Promise<void> =>
       isAndroidNative ? getPlaybackPlugin().setAllowMixWithOthers({ allow }) : Promise.resolve(),

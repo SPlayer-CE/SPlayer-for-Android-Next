@@ -12,7 +12,7 @@ import {
 import { applyLyricExclude } from "@/utils/lyric/lyricStripper";
 import { applyProfanityUncensor } from "@/utils/preset/profanity";
 import { applyLyricCjkTransform } from "@/utils/lyric/cjkTransform";
-import { isAndroid, pushDynamicIslandData, pushDynamicIslandSongInfo } from "@/services/bridge";
+import bridge, { isAndroid, pushDynamicIslandData, pushDynamicIslandSongInfo } from "@/services/bridge";
 
 export const useMediaStore = defineStore("media", () => {
   watchLyricPreference();
@@ -62,6 +62,10 @@ export const useMediaStore = defineStore("media", () => {
     // Android 灵动岛：推送歌词数据 + 歌曲信息
     if (isAndroid) {
       pushDynamicIslandFromMedia();
+      // 车机蓝牙歌词：歌词内容变化时清空旧行，等待进度更新重新推送
+      void bridge.android
+        .updateCarBluetoothLyric(useSettingsStore().androidCarBluetoothLyricsEnabled, "")
+        .catch((error) => console.warn("[media] clear car bluetooth lyric failed", error));
     }
   };
 
@@ -238,7 +242,15 @@ export const useMediaStore = defineStore("media", () => {
    * @param time - 播放时间
    */
   const updateLyricIndex = (time: number): void => {
-    lyricIndex.value = findLyricIndex(parsedLyric.value, time, lyricIndex.value);
+    const previousIndex = lyricIndex.value;
+    lyricIndex.value = findLyricIndex(parsedLyric.value, time, previousIndex);
+    if (isAndroid && lyricIndex.value >= 0 && lyricIndex.value !== previousIndex) {
+      const line = parsedLyric.value[lyricIndex.value];
+      const text = line?.words?.map((word) => word.word).join("") ?? "";
+      void bridge.android
+        .updateCarBluetoothLyric(useSettingsStore().androidCarBluetoothLyricsEnabled, text.trim())
+        .catch((error) => console.warn("[media] update car bluetooth lyric failed", error));
+    }
   };
 
   /** 清空所有状态 */

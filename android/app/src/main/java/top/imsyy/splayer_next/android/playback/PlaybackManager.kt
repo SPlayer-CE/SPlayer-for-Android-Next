@@ -196,6 +196,16 @@ class PlaybackManager private constructor(
 
   @Volatile
   private var controllerEnabled = true
+  @Volatile
+  private var carBluetoothLyricsEnabled = false
+  @Volatile
+  private var carBluetoothLyricLine = ""
+
+  /** 车机歌词时间轴：WebView 锁屏冻结时原生按 ExoPlayer 位置自行推进当前行 */
+  private data class CarLyricLine(val startMs: Long, val text: String)
+
+  private var carBluetoothLyricLines: List<CarLyricLine> = emptyList()
+  private var carBluetoothLyricIndex = -1
 
   @Volatile
   private var desktopLyricButtonEnabled = false
@@ -436,6 +446,7 @@ class PlaybackManager private constructor(
         val p = player
         if (p != null && p.isPlaying) {
           emitProgressChanged()
+          refreshCarBluetoothLyric()
         }
         if (p != null && p.currentMediaItem != null) {
           playbackHandler.postDelayed(this, 250L)
@@ -883,7 +894,15 @@ class PlaybackManager private constructor(
 
   @Synchronized
   private fun updateMetadataInternal(metadata: TrackMetadata?) {
-    currentMetadata = metadata ?: TrackMetadata()
+    val next = metadata ?: TrackMetadata()
+    val identity = "${next.songId}|${next.title}|${next.artist}"
+    if (identity != "${currentMetadata.songId}|${currentMetadata.title}|${currentMetadata.artist}") {
+      // 前端先推元数据、后走原生切歌，这段窗口不能让上一首歌词行配到新曲目上
+      carBluetoothLyricLines = emptyList()
+      carBluetoothLyricIndex = -1
+      carBluetoothLyricLine = ""
+    }
+    currentMetadata = next
     loadCoverBitmapAsync(currentMetadata.coverUrl)
     refreshCurrentMediaItemMetadata()
     updateMediaSessionButtons()
@@ -955,17 +974,82 @@ class PlaybackManager private constructor(
   fun updateNotificationPrefs(
     controllerEnabledState: Boolean,
     desktopLyricButtonEnabledState: Boolean,
-  ) = onPlaybackThread { updateNotificationPrefsInternal(controllerEnabledState, desktopLyricButtonEnabledState) }
+    carBluetoothLyricsEnabledState: Boolean = false,
+  ) = onPlaybackThread {
+    updateNotificationPrefsInternal(
+      controllerEnabledState,
+      desktopLyricButtonEnabledState,
+      carBluetoothLyricsEnabledState,
+    )
+  }
 
   @Synchronized
   private fun updateNotificationPrefsInternal(
     controllerEnabledState: Boolean,
     desktopLyricButtonEnabledState: Boolean,
+    carBluetoothLyricsEnabledState: Boolean,
   ) {
     controllerEnabled = controllerEnabledState
     desktopLyricButtonEnabled = desktopLyricButtonEnabledState
+    carBluetoothLyricsEnabled = carBluetoothLyricsEnabledState
     updateMediaSessionButtons()
+    refreshCurrentMediaItemMetadata()
     updateNotification()
+  }
+
+  fun updateCarBluetoothLyric(enabled: Boolean, line: String) = onPlaybackThread {
+    updateCarBluetoothLyricInternal(enabled, line)
+  }
+
+  @Synchronized
+  private fun updateCarBluetoothLyricInternal(enabled: Boolean, line: String) {
+    val normalized = if (enabled) line.trim() else ""
+    if (carBluetoothLyricsEnabled == enabled && carBluetoothLyricLine == normalized) return
+    carBluetoothLyricsEnabled = enabled
+    carBluetoothLyricLine = normalized
+    refreshCurrentMediaItemMetadata()
+    updateMediaSessionButtons()
+  }
+
+  /**
+   * 锁屏时 WebView 歌词时钟被冻结，原生按播放位置自行推进车机歌词行。
+   * 时间轴来自灵动岛已推送的同一份歌词 JSON，无需新增前端桥接。
+   */
+  @Synchronized
+  private fun refreshCarBluetoothLyric() {
+    if (!carBluetoothLyricsEnabled) return
+    if (carBluetoothLyricLines.isEmpty()) return
+    val positionMs = getLyricPositionMs()
+    var nextIndex = -1
+    for (i in carBluetoothLyricLines.indices) {
+      if (carBluetoothLyricLines[i].startMs <= positionMs) nextIndex = i else break
+    }
+    if (nextIndex < 0 || nextIndex == carBluetoothLyricIndex) return
+    carBluetoothLyricIndex = nextIndex
+    carBluetoothLyricLine = carBluetoothLyricLines[nextIndex].text
+    refreshCurrentMediaItemMetadata()
+    updateMediaSessionButtons()
+  }
+
+  private fun parseCarBluetoothLyricLines(json: String?): List<CarLyricLine> {
+    if (json.isNullOrEmpty() || json == "[]") return emptyList()
+    val lines = ArrayList<CarLyricLine>()
+    try {
+      val array = org.json.JSONArray(json)
+      for (i in 0 until array.length()) {
+        val item = array.getJSONObject(i)
+        val words = item.optJSONArray("words") ?: continue
+        val text = StringBuilder()
+        for (j in 0 until words.length()) {
+          text.append(words.getJSONObject(j).optString("word", ""))
+        }
+        val value = text.toString().trim()
+        if (value.isNotEmpty()) lines.add(CarLyricLine(item.optLong("startTime", 0L), value))
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "parse car bluetooth lyric failed", e)
+    }
+    return lines
   }
 
   fun setAllowMixWithOthers(allow: Boolean) = onPlaybackThread { setAllowMixWithOthersInternal(allow) }
@@ -1065,6 +1149,7 @@ class PlaybackManager private constructor(
     remoteAnchorNano = System.nanoTime()
     mainLyricClockListener?.invoke()
     updateRemoteWakeLock()
+    refreshCurrentMediaItemMetadata()
     updateNotification()
   }
 
@@ -1444,6 +1529,8 @@ class PlaybackManager private constructor(
               emitCustomAction("trackPlayed", pendingSongId, null, null, null, true, null)
             }
           }
+          refreshCurrentMediaItemMetadata()
+          updateMediaSessionButtons()
           updateNotification()
           emitPlaybackState(true)
         }
@@ -1496,9 +1583,10 @@ class PlaybackManager private constructor(
             .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
             .add(Player.COMMAND_SEEK_TO_PREVIOUS)
             .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+            .removeIf(Player.COMMAND_GET_TIMELINE, shouldSuppressCarQueueIndex())
             .build()
 
-        override fun isCommandAvailable(command: Int): Boolean = availableCommands.contains(command)
+        override fun isCommandAvailable(command: Int): Boolean = getAvailableCommands().contains(command)
 
         override fun seekToPrevious() {
           handleSessionAction(PlaybackConstants.ACTION_PREVIOUS)
@@ -1650,9 +1738,29 @@ class PlaybackManager private constructor(
     }
   }
 
+  /**
+   * 车载蓝牙歌词：播放中且歌词行非空时抑制队列当前项索引。
+   *
+   * AOSP `MediaPlayerWrapper.isMetadataSynced()` 要求队列当前项 title/artist
+   * 与会话 metadata 完全一致才放行更新，否则只调度 2s 兜底超时；播放中进度
+   * 高频刷新会不断重置该超时，歌词 metadata 永远到不了车机。歌词行与静态
+   * 队列项必然不一致，故通过 sessionPlayer 移除 COMMAND_GET_TIMELINE，使
+   * Media3 legacy 桥接层发布 activeQueueItemId=-1（`queueIndex=null`），
+   * AOSP 该场景下直接放行。暂停时恢复真实索引与真实歌名，两个稳态都满足
+   * 一致性检查（对齐 FeiNiuMusic PR #110）。
+   */
+  private fun shouldSuppressCarQueueIndex(): Boolean =
+    carBluetoothLyricsEnabled && carBluetoothLyricLine.isNotEmpty() && isEffectivelyPlaying()
+
+  private fun effectiveMediaTitle(metadata: TrackMetadata): String {
+    if (!shouldSuppressCarQueueIndex()) return metadata.title
+    return carBluetoothLyricLine
+  }
+
   private fun buildMediaMetadata(metadata: TrackMetadata): MediaMetadata {
     val builder = MediaMetadata.Builder()
-    if (metadata.title.isNotEmpty()) builder.setTitle(metadata.title)
+    val title = effectiveMediaTitle(metadata)
+    if (title.isNotEmpty()) builder.setTitle(title)
     if (metadata.artist.isNotEmpty()) builder.setArtist(metadata.artist)
     if (metadata.album.isNotEmpty()) builder.setAlbumTitle(metadata.album)
 
@@ -1879,6 +1987,10 @@ class PlaybackManager private constructor(
     urlExpireRetriedSongId = 0L
     // 正常切曲自带 trackChanged 记录，旧曲的预载待记标记作废
     pendingHistorySongId = 0L
+    // WebView 冻结时切歌由原生完成，上一首歌词行/时间轴立即作废
+    carBluetoothLyricLines = emptyList()
+    carBluetoothLyricIndex = -1
+    carBluetoothLyricLine = ""
 
     val metadata = trackToMetadata(track)
     startTrackFromState(track.url, metadata, track.liked, true)
@@ -2525,7 +2637,7 @@ class PlaybackManager private constructor(
         .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
         .setPriority(NotificationCompat.PRIORITY_LOW)
         .setOngoing(isEffectivelyPlaying() || isEffectivelyBuffering())
-        .setContentTitle(safeText(currentMetadata.title, appContext.getString(R.string.app_name)))
+        .setContentTitle(safeText(effectiveMediaTitle(currentMetadata), appContext.getString(R.string.app_name)))
         .setContentText(safeText(currentMetadata.artist, ""))
         .setLargeIcon(coverBitmap)
 
@@ -3214,6 +3326,9 @@ class PlaybackManager private constructor(
   ) {
     bufferedLrcJson = lrcJson
     bufferedYrcJson = yrcJson
+    val activeJson = if (yrcJson.isNullOrEmpty() || yrcJson == "[]") lrcJson else yrcJson
+    carBluetoothLyricLines = parseCarBluetoothLyricLines(activeJson)
+    carBluetoothLyricIndex = -1
     dynamicIslandService?.pushLyrics(lrcJson, yrcJson)
   }
 

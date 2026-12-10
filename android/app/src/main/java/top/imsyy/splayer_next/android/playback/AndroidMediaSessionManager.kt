@@ -42,6 +42,14 @@ class AndroidMediaSessionManager(
     playbackManager().updateNotificationPrefs(
       payload.optBoolean("controllerEnabled", true),
       payload.optBoolean("desktopLyricButtonEnabled", false),
+      payload.optBoolean("carBluetoothLyricsEnabled", false),
+    )
+  }
+
+  fun updateCarBluetoothLyric(payload: JSONObject) {
+    playbackManager().updateCarBluetoothLyric(
+      payload.optBoolean("enabled", false),
+      safeOptString(payload, "line").trim(),
     )
   }
 

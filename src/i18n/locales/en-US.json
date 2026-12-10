@@ -1023,6 +1023,10 @@
       "label": "Notification Media Control",
       "description": "Show playback controls in the system notification bar"
     },
+    "androidCarBluetoothLyricsEnabled": {
+      "label": "Bluetooth Car Lyrics",
+      "description": "Send the current lyric line through the media session for car Bluetooth displays"
+    },
     "androidAllowMixWithOthers": {
       "label": "Mix With Other Apps",
       "description": "Allow audio playback simultaneously with other apps"

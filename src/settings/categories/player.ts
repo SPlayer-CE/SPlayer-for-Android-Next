@@ -332,6 +332,12 @@ const playerCategory: SettingCategory = {
           defaultValue: true,
         },
         {
+          key: "androidCarBluetoothLyricsEnabled",
+          type: "switch",
+          binding: { store: "settings", path: "androidCarBluetoothLyricsEnabled" },
+          defaultValue: false,
+        },
+        {
           key: "androidAllowMixWithOthers",
           type: "switch",
           binding: { store: "settings", path: "androidAllowMixWithOthers" },
