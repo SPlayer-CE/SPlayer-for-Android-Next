@@ -1022,6 +1022,10 @@
       "label": "通知栏媒体控制",
       "description": "在系统通知栏显示播放控制按钮"
     },
+    "androidCarBluetoothLyricsEnabled": {
+      "label": "车载蓝牙歌词",
+      "description": "通过媒体会话发送当前歌词，供车机蓝牙播放器显示"
+    },
     "androidAllowMixWithOthers": {
       "label": "与其他应用混播",
       "description": "允许与其他应用同时播放音频"
