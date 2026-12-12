@@ -5,6 +5,7 @@ import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
 import { useImmersiveMode } from "@/composables/useImmersiveMode";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
+import { useScreenWakeLock } from "@/composables/useScreenWakeLock";
 import { useMobileCardTransition } from "@/composables/useDragOpenPlayer";
 import { playerTransitionActive, switchPlayerLayout } from "@/services/playerTransition";
 import { isAndroid } from "@/services/bridge";
@@ -88,6 +89,17 @@ watch(
   (value) => switchPlayerLayout(() => (layout.value = value)),
   { flush: "sync" },
 );
+
+/** 歌词页是否正在展示：手机竖屏看当前页签，桌面端看歌词开关（全屏歌词布局常驻） */
+const lyricPageActive = computed(() => {
+  if (!isPlayerExpanded.value) return false;
+  if (useMobileLayout.value) return status.mobileFullPlayerPage === "lyric";
+  if (layout.value === "fullLyric") return true;
+  return status.showLyric;
+});
+
+// 歌词页停留期间保持屏幕常亮，避免用户跟唱时息屏
+useScreenWakeLock(lyricPageActive);
 
 /** 歌词首帧就绪后在空闲时段创建可视化，避免布局测量与初始化争抢一帧 */
 const scheduleVisualizers = (): void => {

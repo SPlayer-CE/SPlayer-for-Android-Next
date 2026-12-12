@@ -332,8 +332,6 @@ class MediaSessionManager {
         desktopLyricEnabled: false,
         ...queueResult,
       };
-      const media = useMediaStore();
-      const line = media.parsedLyric[media.lyricIndex];
       await Promise.all([
         bridge.android.updateQueueContext(payload as unknown as Record<string, unknown>),
         bridge.android.updateNotificationPrefs({
@@ -341,10 +339,6 @@ class MediaSessionManager {
           desktopLyricButtonEnabled: settings.androidMediaControllerDesktopLyricEnabled,
           carBluetoothLyricsEnabled: settings.androidCarBluetoothLyricsEnabled,
         }),
-        bridge.android.updateCarBluetoothLyric(
-          settings.androidCarBluetoothLyricsEnabled,
-          line?.words.map((word) => word.word).join("") ?? "",
-        ),
         bridge.android.setAllowMixWithOthers(settings.androidAllowMixWithOthers),
       ]);
     } catch (error) {

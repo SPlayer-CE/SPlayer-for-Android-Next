@@ -219,14 +219,6 @@ class AndroidNativePlaybackPlugin : Plugin() {
   }
 
   @PluginMethod
-  fun updateCarBluetoothLyric(call: PluginCall) {
-    runOnPlayback(call) {
-      mediaSessionManager.updateCarBluetoothLyric(call.data)
-      call.resolve()
-    }
-  }
-
-  @PluginMethod
   fun setAllowMixWithOthers(call: PluginCall) {
     runOnPlayback(call) {
       mediaSessionManager.setAllowMixWithOthers(call.data)

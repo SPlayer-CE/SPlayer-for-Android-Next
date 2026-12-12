@@ -46,13 +46,6 @@ class AndroidMediaSessionManager(
     )
   }
 
-  fun updateCarBluetoothLyric(payload: JSONObject) {
-    playbackManager().updateCarBluetoothLyric(
-      payload.optBoolean("enabled", false),
-      safeOptString(payload, "line").trim(),
-    )
-  }
-
   fun setAllowMixWithOthers(payload: JSONObject) {
     playbackManager().setAllowMixWithOthers(payload.optBoolean("allow", true))
   }
@@ -119,6 +112,7 @@ class AndroidMediaSessionManager(
     // 系统媒体封面优先用原图：cover 是 300px 缩略图，投到通知栏/锁屏会发糊
     metadata.coverUrl = safeOptString(track, "coverOriginal").ifEmpty { safeOptString(track, "cover") }
     metadata.durationMs = track.optDouble("duration", 0.0).toLong()
+    metadata.source = safeOptString(track, "source")
     metadata.canLike = isLikableSource(safeOptString(track, "source"))
     metadata.liked = liked
     return metadata

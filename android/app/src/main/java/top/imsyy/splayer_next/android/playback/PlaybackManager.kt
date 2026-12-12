@@ -196,16 +196,12 @@ class PlaybackManager private constructor(
 
   @Volatile
   private var controllerEnabled = true
-  @Volatile
-  private var carBluetoothLyricsEnabled = false
-  @Volatile
-  private var carBluetoothLyricLine = ""
-
-  /** 车机歌词时间轴：WebView 锁屏冻结时原生按 ExoPlayer 位置自行推进当前行 */
-  private data class CarLyricLine(val startMs: Long, val text: String)
-
-  private var carBluetoothLyricLines: List<CarLyricLine> = emptyList()
-  private var carBluetoothLyricIndex = -1
+  /** 车机歌词状态：时间轴、当前行与开关，锁屏时由原生按 ExoPlayer 位置自行推进 */
+  private val carLyricState = CarBluetoothLyricState()
+  private val carLyricExecutor: ExecutorService =
+    Executors.newSingleThreadExecutor { runnable ->
+      Thread(runnable, "SPlayerCarLyric").apply { isDaemon = true }
+    }
 
   @Volatile
   private var desktopLyricButtonEnabled = false
@@ -895,12 +891,10 @@ class PlaybackManager private constructor(
   @Synchronized
   private fun updateMetadataInternal(metadata: TrackMetadata?) {
     val next = metadata ?: TrackMetadata()
-    val identity = "${next.songId}|${next.title}|${next.artist}"
-    if (identity != "${currentMetadata.songId}|${currentMetadata.title}|${currentMetadata.artist}") {
-      // 前端先推元数据、后走原生切歌，这段窗口不能让上一首歌词行配到新曲目上
-      carBluetoothLyricLines = emptyList()
-      carBluetoothLyricIndex = -1
-      carBluetoothLyricLine = ""
+    // 仅曲目真正切换时作废歌词时间轴：标题/歌手被前端后补（详情、封面兜底）也会改 identity，
+    // 按 identity 清空会让当前曲的原生时间轴凭空消失，锁屏后再也推不回来，歌词就此冻住
+    if (next.songId != currentMetadata.songId) {
+      carLyricState.clear()
     }
     currentMetadata = next
     loadCoverBitmapAsync(currentMetadata.coverUrl)
@@ -991,42 +985,22 @@ class PlaybackManager private constructor(
   ) {
     controllerEnabled = controllerEnabledState
     desktopLyricButtonEnabled = desktopLyricButtonEnabledState
-    carBluetoothLyricsEnabled = carBluetoothLyricsEnabledState
+    carLyricState.enabled = carBluetoothLyricsEnabledState
+    if (carLyricState.enabled && !carLyricState.hasTimeline) {
+      requestCarLyricTimeline(currentMetadata)
+    }
     updateMediaSessionButtons()
     refreshCurrentMediaItemMetadata()
     updateNotification()
   }
 
-  fun updateCarBluetoothLyric(enabled: Boolean, line: String) = onPlaybackThread {
-    updateCarBluetoothLyricInternal(enabled, line)
-  }
-
-  @Synchronized
-  private fun updateCarBluetoothLyricInternal(enabled: Boolean, line: String) {
-    val normalized = if (enabled) line.trim() else ""
-    if (carBluetoothLyricsEnabled == enabled && carBluetoothLyricLine == normalized) return
-    carBluetoothLyricsEnabled = enabled
-    carBluetoothLyricLine = normalized
-    refreshCurrentMediaItemMetadata()
-    updateMediaSessionButtons()
-  }
-
   /**
-   * 锁屏时 WebView 歌词时钟被冻结，原生按播放位置自行推进车机歌词行。
-   * 时间轴来自灵动岛已推送的同一份歌词 JSON，无需新增前端桥接。
+   * 按播放位置推进车机歌词行。歌词时钟只有这一个（ExoPlayer 位置），
+   * 与窗口可见性无关，锁屏时同样推进。
    */
   @Synchronized
   private fun refreshCarBluetoothLyric() {
-    if (!carBluetoothLyricsEnabled) return
-    if (carBluetoothLyricLines.isEmpty()) return
-    val positionMs = getLyricPositionMs()
-    var nextIndex = -1
-    for (i in carBluetoothLyricLines.indices) {
-      if (carBluetoothLyricLines[i].startMs <= positionMs) nextIndex = i else break
-    }
-    if (nextIndex < 0 || nextIndex == carBluetoothLyricIndex) return
-    carBluetoothLyricIndex = nextIndex
-    carBluetoothLyricLine = carBluetoothLyricLines[nextIndex].text
+    if (!carLyricState.enabled || !carLyricState.advance(getLyricPositionMs())) return
     refreshCurrentMediaItemMetadata()
     updateMediaSessionButtons()
   }
@@ -1050,6 +1024,28 @@ class PlaybackManager private constructor(
       Log.w(TAG, "parse car bluetooth lyric failed", e)
     }
     return lines
+  }
+
+  /**
+   * 原生补词：锁屏/后台时 WebView 不再推送歌词时间轴，切歌后由原生向内嵌 API 取词。
+   * 必须在播放线程调用；结果回写前校验曲目未变，避免跨曲串行。
+   */
+  private fun requestCarLyricTimeline(metadata: TrackMetadata) {
+    if (!carLyricState.enabled || metadata.title.isBlank()) return
+    if (!carLyricState.beginFetch(metadata.songId)) return
+    val snapshot = metadata.copy()
+    carLyricExecutor.execute {
+      val lines = CarLyricTimeline.fetch(snapshot)
+      runOnPlaybackThread {
+        carLyricState.endFetch(snapshot.songId)
+        if (currentMetadata.songId != snapshot.songId) return@runOnPlaybackThread
+        // 已有该曲的歌词内容时以它为准，避免两套解析互相覆盖
+        if (carLyricState.isOwnedBy(snapshot.songId)) return@runOnPlaybackThread
+        if (lines.isEmpty()) return@runOnPlaybackThread
+        carLyricState.applyTimeline(lines, snapshot.songId)
+        refreshCarBluetoothLyric()
+      }
+    }
   }
 
   fun setAllowMixWithOthers(allow: Boolean) = onPlaybackThread { setAllowMixWithOthersInternal(allow) }
@@ -1157,6 +1153,17 @@ class PlaybackManager private constructor(
     if (remoteMode) return remoteIsPlaying
     if (!onPlaybackLooper()) return cachedIsPlaying
     return player?.isPlaying == true
+  }
+
+  /**
+   * 播放意图：`playWhenReady` 在缓冲/重建音源期间保持为 true，不像 `isPlaying` 会瞬间抖动。
+   * 元数据里是否用歌词行替换歌名必须基于它，否则替换音源触发的 isPlaying 抖动会反过来
+   * 改变元数据，形成「替换 → 抖动 → 再次替换」的自激循环（播放/暂停按钮快速闪烁）。
+   */
+  private fun isPlaybackIntentPlaying(): Boolean {
+    if (remoteMode) return remoteIsPlaying
+    if (!onPlaybackLooper()) return cachedIsPlaying
+    return player?.playWhenReady == true
   }
 
   private fun isEffectivelyBuffering(): Boolean {
@@ -1739,29 +1746,42 @@ class PlaybackManager private constructor(
   }
 
   /**
-   * 车载蓝牙歌词：播放中且歌词行非空时抑制队列当前项索引。
+   * 车载蓝牙歌词：只要开关打开就抑制队列当前项索引。
    *
    * AOSP `MediaPlayerWrapper.isMetadataSynced()` 要求队列当前项 title/artist
    * 与会话 metadata 完全一致才放行更新，否则只调度 2s 兜底超时；播放中进度
-   * 高频刷新会不断重置该超时，歌词 metadata 永远到不了车机。歌词行与静态
-   * 队列项必然不一致，故通过 sessionPlayer 移除 COMMAND_GET_TIMELINE，使
-   * Media3 legacy 桥接层发布 activeQueueItemId=-1（`queueIndex=null`），
-   * AOSP 该场景下直接放行。暂停时恢复真实索引与真实歌名，两个稳态都满足
-   * 一致性检查（对齐 FeiNiuMusic PR #110）。
+   * 高频刷新会不断重置该超时，元数据永远到不了车机。
+   *
+   * 抑制条件不能叠加「有歌词行」与「播放中」：锁屏切歌那一瞬歌词行已被清空、
+   * 且新曲还在缓冲（`isPlaying=false`），此时若恢复真实索引，新歌名更新会被
+   * 上面的一致性校验丢弃，车机就永远停在上一首、歌词也冻住，直到 App 回到前台
+   * 重新推送才恢复。因此只要车机歌词开关打开，索引一律抑制（queueIndex=null
+   * 时 AOSP 直接放行）。
+   */
+  /**
+   * 车机队列索引：只有车载歌词真正生效（播放中且有歌词行）时才置空，
+   * 暂停态保留真实索引，车机列表高亮与歌名可即时恢复。
    */
   private fun shouldSuppressCarQueueIndex(): Boolean =
-    carBluetoothLyricsEnabled && carBluetoothLyricLine.isNotEmpty() && isEffectivelyPlaying()
+    carLyricState.enabled && isPlaybackIntentPlaying() && currentMetadata != null
 
-  private fun effectiveMediaTitle(metadata: TrackMetadata): String {
-    if (!shouldSuppressCarQueueIndex()) return metadata.title
-    return carBluetoothLyricLine
-  }
+  /** 车机标题：播放意图为播放且已有歌词行时用歌词行替换歌名，暂停时保留真实歌名 */
+  private fun effectiveMediaTitle(metadata: TrackMetadata): String =
+    carLyricState.titleFor(isPlaybackIntentPlaying()) ?: metadata.title
 
   private fun buildMediaMetadata(metadata: TrackMetadata): MediaMetadata {
     val builder = MediaMetadata.Builder()
-    val title = effectiveMediaTitle(metadata)
+    val carLyricLine = carLyricState.titleFor(isPlaybackIntentPlaying())
+    val title = carLyricLine ?: metadata.title
     if (title.isNotEmpty()) builder.setTitle(title)
-    if (metadata.artist.isNotEmpty()) builder.setArtist(metadata.artist)
+    // 车载歌词生效时 AVRCP 的 ARTIST 位改发「歌名 · 歌手」：TITLE 已被歌词占用，
+    // 车机只剩这一行能承载歌名，否则屏幕上只剩歌词与专辑
+    val artist = when {
+      carLyricLine == null -> metadata.artist
+      metadata.artist.isEmpty() -> metadata.title
+      else -> "${metadata.title} · ${metadata.artist}"
+    }
+    if (artist.isNotEmpty()) builder.setArtist(artist)
     if (metadata.album.isNotEmpty()) builder.setAlbumTitle(metadata.album)
 
     val resolvedDurationMs = metadata.durationMs
@@ -1784,7 +1804,10 @@ class PlaybackManager private constructor(
     val p = player ?: return
     val current = p.currentMediaItem ?: return
     try {
-      val updated = current.buildUpon().setMediaMetadata(buildMediaMetadata(currentMetadata)).build()
+      val metadata = buildMediaMetadata(currentMetadata)
+      // 元数据没变就不重建媒体项：replaceMediaItem 会重建音源并让 isPlaying 短暂抖动
+      if (metadata == current.mediaMetadata) return
+      val updated = current.buildUpon().setMediaMetadata(metadata).build()
       val index = p.currentMediaItemIndex
       if (index in 0 until p.mediaItemCount) {
         p.replaceMediaItem(index, updated)
@@ -1988,9 +2011,7 @@ class PlaybackManager private constructor(
     // 正常切曲自带 trackChanged 记录，旧曲的预载待记标记作废
     pendingHistorySongId = 0L
     // WebView 冻结时切歌由原生完成，上一首歌词行/时间轴立即作废
-    carBluetoothLyricLines = emptyList()
-    carBluetoothLyricIndex = -1
-    carBluetoothLyricLine = ""
+    carLyricState.clear()
 
     val metadata = trackToMetadata(track)
     startTrackFromState(track.url, metadata, track.liked, true)
@@ -2490,6 +2511,7 @@ class PlaybackManager private constructor(
       if (autoPlay) player?.play()
     }
     loadCoverBitmapAsync(currentMetadata.coverUrl)
+    requestCarLyricTimeline(currentMetadata)
     updateMediaSessionButtons()
     updateNotification()
     emitPlaybackState(true)
@@ -3327,8 +3349,7 @@ class PlaybackManager private constructor(
     bufferedLrcJson = lrcJson
     bufferedYrcJson = yrcJson
     val activeJson = if (yrcJson.isNullOrEmpty() || yrcJson == "[]") lrcJson else yrcJson
-    carBluetoothLyricLines = parseCarBluetoothLyricLines(activeJson)
-    carBluetoothLyricIndex = -1
+    carLyricState.applyTimeline(parseCarBluetoothLyricLines(activeJson), currentMetadata.songId)
     dynamicIslandService?.pushLyrics(lrcJson, yrcJson)
   }
 
@@ -3397,6 +3418,9 @@ class PlaybackManager private constructor(
     var coverUrl: String = ""
     var url: String = ""
 
+    /** 音源平台标识（netease / qqmusic / kugou 等），原生补词时按平台取源 */
+    var source: String = ""
+
     fun copy(): TrackMetadata {
       val copy = TrackMetadata()
       copy.songId = songId
@@ -3408,6 +3432,7 @@ class PlaybackManager private constructor(
       copy.album = album
       copy.coverUrl = coverUrl
       copy.url = url
+      copy.source = source
       return copy
     }
   }
