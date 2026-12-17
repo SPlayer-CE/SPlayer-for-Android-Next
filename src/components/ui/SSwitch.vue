@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useSettingsStore } from "@/stores/settings";
+import GlassSwitch from "./GlassSwitch.vue";
+
 export interface SSwitchProps {
   modelValue?: boolean;
   disabled?: boolean;
@@ -6,7 +9,7 @@ export interface SSwitchProps {
   round?: boolean;
 }
 
-withDefaults(defineProps<SSwitchProps>(), {
+const props = withDefaults(defineProps<SSwitchProps>(), {
   modelValue: false,
   disabled: false,
   round: true,
@@ -15,11 +18,21 @@ withDefaults(defineProps<SSwitchProps>(), {
 const emit = defineEmits<{
   "update:modelValue": [value: boolean];
 }>();
+
+const settings = useSettingsStore();
+const useLiquidGlass = computed(() => props.round && settings.appearance.advancedEffects);
 </script>
 
 <template>
   <div class="inline-flex min-h-11 min-w-11 items-center justify-center">
+    <GlassSwitch
+      v-if="useLiquidGlass"
+      :model-value="modelValue"
+      :disabled="disabled"
+      @update:model-value="emit('update:modelValue', $event)"
+    />
     <SwitchRoot
+      v-else
       :model-value="modelValue"
       :disabled="disabled"
       class="group relative inline-flex !h-6 !min-h-6 !w-11 !min-w-11 shrink-0 items-center border-none p-0 cursor-pointer outline-none transition-[background-color] duration-300 disabled:opacity-40 disabled:cursor-not-allowed"

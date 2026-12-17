@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { vRipple } from "@/directives/ripple";
+import { useSettingsStore } from "@/stores/settings";
 
 export interface SButtonProps {
   /** 按钮类型 */
@@ -36,11 +37,19 @@ const props = withDefaults(defineProps<SButtonProps>(), {
   size: "medium",
 });
 
+const settings = useSettingsStore();
+const liquidGlassEnabled = computed(() => settings.appearance.advancedEffects);
+
 const isDisabled = computed(() => props.disabled || props.loading);
 
 const enableRipple = computed(() => props.ripple === true && !props.disabled && !props.loading);
 
-const pressScale = computed(() => (props.static ? undefined : "not-disabled:active:scale-96"));
+const pressScale = computed(() => {
+  if (props.static) return undefined;
+  return liquidGlassEnabled.value
+    ? "not-disabled:active:scale-105 liquid-glass-spring"
+    : "not-disabled:active:scale-96";
+});
 
 /** 预设尺寸名称 */
 type SizePreset = "tiny" | "small" | "medium" | "large";
@@ -248,5 +257,9 @@ const variantClass = computed(() => {
 
 :where(.s-button.has-border) {
   border: 1px solid;
+}
+
+.liquid-glass-spring {
+  transition-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 </style>

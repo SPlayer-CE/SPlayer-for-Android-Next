@@ -136,6 +136,12 @@ const appearanceCategory: SettingCategory = {
           binding: { store: "settings", path: "appearance.wavyProgressBar" },
           defaultValue: true,
         },
+        {
+          key: "advancedEffects",
+          type: "switch",
+          binding: { store: "settings", path: "appearance.advancedEffects" },
+          defaultValue: false,
+        },
       ],
     },
     {

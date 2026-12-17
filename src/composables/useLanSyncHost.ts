@@ -45,6 +45,7 @@ export const initLanSyncHost = async (): Promise<void> => {
   const syncHost = useLanSyncHost();
   try {
     const status = await bridge.lanShare.getStatus();
+    syncHost.setLanShareEnabled(status.enabled);
     if (status.collabEnabled && status.enabled && !isLanSyncReceiver()) {
       syncHost.start();
     }
@@ -58,6 +59,8 @@ function createLanSyncHost() {
 
   let lastPushTs = 0;
   let enabled = false;
+  /** 局域网共享总开关：关闭时没有网页端能读到快照，无需序列化过桥 */
+  let lanShareEnabled = false;
   let starting = false;
   let lastTrackId: string | null = null;
 
@@ -131,7 +134,7 @@ function createLanSyncHost() {
   /** 推送队列快照到 Kotlin 缓存（内容去重；Kotlin 侧每次接收自增 queueRevision） */
   const pushQueue = (): void => {
     // 快照属 LAN 共享语义，不依赖协同开关：推送给 Kotlin 缓存即可，getQueue 路由按共享开关鉴权
-    if (!isAndroidNative || isLanSyncReceiver()) return;
+    if (!lanShareEnabled || !isAndroidNative || isLanSyncReceiver()) return;
     const json = buildQueueJson();
     if (json === lastQueuePushJson) return;
     lastQueuePushJson = json;
@@ -142,7 +145,7 @@ function createLanSyncHost() {
   /** 推送当前歌词快照到 Kotlin 缓存（引用变化即推；Kotlin 侧每次接收自增 lyricRevision） */
   const pushLyric = (): void => {
     // 歌词快照属 LAN 共享语义：推送给 Kotlin 缓存即可，getLyric 路由按共享开关鉴权
-    if (!isAndroidNative || isLanSyncReceiver()) return;
+    if (!lanShareEnabled || !isAndroidNative || isLanSyncReceiver()) return;
     const json = JSON.stringify({ source: media.activeLyric, input: media.lyricContent });
     if (json === lastLyricPushJson) return;
     lastLyricPushJson = json;
@@ -350,6 +353,7 @@ function createLanSyncHost() {
     try {
       const status = await bridge.lanShare.getStatus();
       wsToken = status.wsToken || "";
+      lanShareEnabled = status.enabled;
     } catch {
       wsToken = "";
     }
@@ -390,5 +394,16 @@ function createLanSyncHost() {
     }
   });
 
-  return { start, stop };
+  /** 同步局域网共享总开关；开启时补推一次当前快照，关闭时停止后续序列化 */
+  const setLanShareEnabled = (value: boolean): void => {
+    if (value === lanShareEnabled) return;
+    lanShareEnabled = value;
+    if (!value) return;
+    lastQueuePushJson = "";
+    lastLyricPushJson = null;
+    pushQueue();
+    pushLyric();
+  };
+
+  return { start, stop, setLanShareEnabled };
 }

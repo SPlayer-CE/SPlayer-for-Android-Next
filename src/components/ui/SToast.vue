@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { useToast, setMaxToasts, type ToastType } from "@/composables/useToast";
+import { useSettingsStore } from "@/stores/settings";
 
 const props = withDefaults(defineProps<{ max?: number }>(), { max: 5 });
 
 setMaxToasts(props.max);
 
 const { toasts, remove } = useToast();
+const settings = useSettingsStore();
+const liquidGlassEnabled = computed(() => settings.appearance.advancedEffects);
 
 /** 图标色 */
 const iconStyles: Record<ToastType, string> = {
@@ -44,7 +47,12 @@ const onBeforeLeave = (el: Element): void => {
         <div
           v-for="item in toasts"
           :key="item.id"
-          class="pointer-events-auto border border-solid border-outline-variant/30 rounded-lg px-3.5 py-2.5 flex items-center gap-2.5 text-sm bg-surface-bright text-on-surface shadow-lg whitespace-nowrap will-change-transform"
+          class="pointer-events-auto border border-solid px-3.5 py-2.5 flex items-center gap-2.5 text-sm text-on-surface shadow-lg whitespace-nowrap will-change-transform"
+          :class="
+            liquidGlassEnabled
+              ? 'rounded-full liquid-glass-toast'
+              : 'rounded-lg border border-solid bg-surface-bright border-outline-variant/30'
+          "
         >
           <!-- 图标 -->
           <template v-if="item.icon !== false">
@@ -96,3 +104,12 @@ const onBeforeLeave = (el: Element): void => {
     </div>
   </Teleport>
 </template>
+
+<style scoped>
+.liquid-glass-toast {
+  background-color: rgb(var(--s-surface-bright) / 0.56);
+  backdrop-filter: blur(20px) saturate(1.8);
+  -webkit-backdrop-filter: blur(20px) saturate(1.8);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.24);
+}
+</style>

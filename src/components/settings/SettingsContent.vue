@@ -19,8 +19,9 @@ const { useMobileLayout, isPhoneLandscape } = useResponsiveLayout();
  */
 const useDrawerMenu = computed(() => useMobileLayout.value && !isPhoneLandscape.value);
 
-// 同步后端配置
-useSettingsStore().syncSystem();
+const settings = useSettingsStore();
+settings.syncSystem();
+const liquidGlassEnabled = computed(() => settings.appearance.advancedEffects);
 const { t } = useI18n();
 
 const activeId = ref(initialCategory.value);
@@ -99,14 +100,19 @@ onMounted(() => {
     <!-- 左侧 -->
     <div
       v-show="!useDrawerMenu || showMobileMenu"
-      class="shrink-0 flex flex-col bg-surface-panel"
-      :class="
+      class="shrink-0 flex flex-col"
+      :class="[
+        liquidGlassEnabled
+          ? useDrawerMenu
+            ? 'bg-transparent'
+            : 'bg-on-surface/4 border-r border-r-solid border-r-on-surface/6'
+          : 'bg-surface-panel',
         useDrawerMenu
           ? 'absolute left-0 top-0 bottom-0 z-2 w-full p-5 shadow-lg'
           : isPhoneLandscape
             ? 'w-56 p-4'
-            : 'w-70 p-5'
-      "
+            : 'w-70 p-5',
+      ]"
     >
       <div class="mb-5 px-1">
         <h2 class="text-[22px] leading-tight font-bold mb-1">
@@ -150,8 +156,11 @@ onMounted(() => {
     <div
       v-show="!useDrawerMenu || !showMobileMenu"
       ref="scrollRef"
-      class="min-w-0 flex-1 overflow-y-auto bg-surface relative"
-      :class="useDrawerMenu ? 'p-4' : isPhoneLandscape ? 'py-4 px-6' : 'py-6 px-8'"
+      class="min-w-0 flex-1 overflow-y-auto relative"
+      :class="[
+        liquidGlassEnabled ? 'bg-transparent' : 'bg-surface',
+        useDrawerMenu ? 'p-4' : isPhoneLandscape ? 'py-4 px-6' : 'py-6 px-8',
+      ]"
     >
       <div v-if="useDrawerMenu" class="mb-4">
         <SButton variant="text" size="small" @click="showMobileMenu = true">

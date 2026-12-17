@@ -111,7 +111,7 @@ export const DEFAULT_SIDEBAR_NAV_GROUPS: SidebarNavGroup[] = [
   {
     name: "",
     showName: false,
-    keys: ["/liked", "/favorites", "/cloud", "/download", "/streaming", "/history"],
+    keys: ["/liked", "/favorites", "/cloud", "/download", "/streaming", "/history", "/messages"],
   },
 ];
 
@@ -294,6 +294,10 @@ export interface PlayerSettings {
   snapToLyric: boolean;
   /** 播放时底部显示歌词而非歌手名 */
   showLyricInBar: boolean;
+  /** 一起听时以成员头像替换播放栏小封面 */
+  togetherAvatarsInBar: boolean;
+  /** 一起听时在全屏播放页封面旁显示成员头像 */
+  togetherAvatarsInFullPlayer: boolean;
   /** 播放时提前获取下一首的播放数据 */
   preloadNextTrack: boolean;
   /** 搜索页播放行为 */
@@ -338,6 +342,8 @@ export interface AppearanceSettings {
   showPerformanceMonitor: boolean;
   /** 波浪进度条（类 Android 13 原生风格） */
   wavyProgressBar: boolean;
+  /** 高级视觉效果（高性能）（Beta）：开启后启用 Liquid Glass 等实验性效果 */
+  advancedEffects: boolean;
   /** 页面缩放百分比（50-200，默认 100，仅 Android CSS 缩放生效） */
   pageZoom: number;
   /** Android 设备形态强制覆盖：auto 跟随自动识别；phone 强制走手机 UI；pad 强制走平板 UI */

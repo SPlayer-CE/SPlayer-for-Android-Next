@@ -35,6 +35,7 @@ class AndroidMediaSessionManager(
       payload.optInt("currentIndex", -1),
       normalizeRepeatMode(safeOptString(payload, "repeatMode", "off")),
       readLongArray(payload, "fmRecentSongIds"),
+      payload.optBoolean("togetherRoomMode", false),
     )
   }
 

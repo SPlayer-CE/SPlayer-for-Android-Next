@@ -2,10 +2,13 @@
 import { useStatusStore } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
 import { useSettingsStore } from "@/stores/settings";
+import { useThemeStore } from "@/stores/theme";
 import { useOrpheusProtocol } from "@/composables/useOrpheusProtocol";
 import { useExternalFileHandler } from "@/composables/useExternalFileHandler";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import { useSettingsDialog } from "@/settings/useSettingsDialog";
+import { useMobileSidebar } from "@/composables/useMobileSidebar";
+import { useBackClosable } from "@/composables/useAndroidBack";
 import MobileFloatingNav from "@/components/layout/MobileFloatingNav.vue";
 import MobileQueueOverlay from "@/components/player/MobileQueueOverlay.vue";
 import LanSyncReceiver from "@/components/layout/LanSyncReceiver.vue";
@@ -22,6 +25,7 @@ import {
 const route = useRoute();
 const status = useStatusStore();
 const settings = useSettingsStore();
+const themeStore = useThemeStore();
 
 // 接入 orpheus 协议唤起与外部音频文件播放
 useOrpheusProtocol();
@@ -71,8 +75,17 @@ const chooseLanRole = (role: "receiver" | "host"): void => {
 const showPlayerBar = computed(() => !!useMediaStore().track);
 const { isPlayerExpanded } = storeToRefs(status);
 const { appearance } = settings;
+const liquidGlassEnabled = computed(() => settings.appearance.advancedEffects);
 const { usePcLayout, useMobileLayout, isPadLayout, isPhoneLayout } = useResponsiveLayout();
 const { open: settingsOpen } = useSettingsDialog();
+const { open: mobileSidebarOpen, hide: closeMobileSidebar } = useMobileSidebar();
+useBackClosable(mobileSidebarOpen);
+
+// 路由切换、全屏播放器或设置弹窗打开时收起抽屉
+watch(() => route.fullPath, closeMobileSidebar);
+watch([isPlayerExpanded, settingsOpen], ([expanded, settings]) => {
+  if (expanded || settings) closeMobileSidebar();
+});
 
 /** 悬浮底栏显隐：仅移动端竖屏布局、且无全屏歌曲 / 设置弹窗 / 队列浮层时显示 */
 const showFloatingNav = computed(
@@ -139,26 +152,25 @@ const sidebarClass = computed(() => {
   const classes: string[] = [];
   if (appearance.layoutMode === "floating") {
     classes.push("ml-3 mt-3 mb-3 rounded-xl border border-solid border-primary/10");
+    classes.push(liquidGlassEnabled.value ? "liquid-glass-popup" : "bg-surface-panel");
   } else {
     classes.push("border-r border-r-solid border-r-primary/10");
+    classes.push(liquidGlassEnabled.value ? "liquid-glass-pc-sidebar" : "bg-surface-panel");
     if (showPlayerBar.value && appearance.layoutMode === "default") classes.push("mb-20");
   }
   return classes.join(" ");
 });
 
-const phoneNavTotal = "var(--phone-nav-total-height)";
-const phonePlayerExtra =
-  "calc(var(--phone-player-height)+var(--phone-player-gap)+var(--phone-content-gap))";
-
-/** 主内容区底部 padding：为浮岛 + 底栏 + 安全区让出空间 */
+/**
+ * 主内容区底部 padding：为浮岛 + 底栏 + 安全区让出空间。
+ * 仅对随 main 滚动的页面生效；全高独立滚动页面（h-full）由内部列表自行留白，避免底部出现空色块。
+ */
 const mainPaddingClass = computed(() => {
-  // PC 布局沿用原 mb-20 语义（底栏 80px），改用 padding 表达
   if (!useMobileLayout.value) {
-    return showPlayerBar.value && appearance.layoutMode !== "floating" ? "pb-20" : "";
+    return showPlayerBar.value && appearance.layoutMode !== "floating" ? "main-pad-pc" : "";
   }
-  // 移动端：底栏总高 + 安全区；有浮岛时再叠加浮岛空间
-  if (!showPlayerBar.value) return `pb-[calc(${phoneNavTotal}+8px)]`;
-  return `pb-[calc(${phoneNavTotal}+${phonePlayerExtra})]`;
+  if (!showPlayerBar.value) return "main-pad-mobile-nav";
+  return "main-pad-mobile-player";
 });
 
 /** 外层播放条样式 */
@@ -196,10 +208,24 @@ const playerBarInnerClass = computed(() => {
   }
   switch (appearance.layoutMode) {
     case "floating":
-      return `${base} mx-auto max-w-4xl glass-panel rounded-full shadow-xl border border-solid border-primary/10`;
+      return liquidGlassEnabled.value
+        ? `${base} mx-auto max-w-4xl rounded-full shadow-xl liquid-glass-pc-floating-bar`
+        : `${base} mx-auto max-w-4xl glass-panel rounded-full shadow-xl border border-solid border-primary/10`;
     default:
-      return `${base} h-20 bg-surface-panel border-t border-t-solid border-t-primary/10`;
+      return liquidGlassEnabled.value
+        ? `${base} h-20 liquid-glass-pc-bar`
+        : `${base} h-20 bg-surface-panel border-t border-t-solid border-t-primary/10`;
   }
+});
+
+/** 平板 / 桌面玻璃播放条叠加当前封面主色氛围 */
+const pcPlayerBarStyle = computed(() => {
+  if (useMobileLayout.value || !liquidGlassEnabled.value) return undefined;
+  const coverHex = themeStore.coverColor;
+  if (!coverHex) return undefined;
+  return {
+    backgroundImage: `linear-gradient(100deg, ${coverHex}24 0%, ${coverHex}0a 45%, transparent 100%)`,
+  };
 });
 
 watch(isPlayerExpanded, (expanded) => {
@@ -231,11 +257,40 @@ watch(isPlayerExpanded, (expanded) => {
     <!-- 侧边栏（PC / Android 平板显示） -->
     <aside
       v-if="usePcLayout"
-      class="shrink-0 bg-surface-panel overflow-y-auto z-10 transition-[width,margin] duration-300"
+      class="shrink-0 overflow-y-auto z-10 transition-[width,margin] duration-300"
       :class="[appearance.sidebarCollapsed ? 'w-16' : 'w-60', sidebarClass]"
     >
       <SideBar />
     </aside>
+
+    <!-- 手机：悬浮圆角导航面板（替代全高贴边侧边栏） -->
+    <template v-if="useMobileLayout">
+      <Transition name="fade">
+        <div
+          v-if="mobileSidebarOpen"
+          class="fixed inset-0 z-60"
+          :class="liquidGlassEnabled ? 'bg-black/22' : 'bg-black/40'"
+          @click="closeMobileSidebar"
+        />
+      </Transition>
+      <Transition name="mobile-menu-pop">
+        <aside
+          v-if="mobileSidebarOpen"
+          class="fixed left-3 z-70 w-[min(320px,calc(var(--page-zoom-100vw,100vw)-24px))] rounded-[20px] overflow-hidden flex flex-col origin-top-left"
+          :class="
+            liquidGlassEnabled
+              ? 'liquid-glass-popup'
+              : 'bg-surface-bright border border-solid border-outline-variant/20 shadow-2xl'
+          "
+          :style="{
+            top: 'calc(env(safe-area-inset-top, 0px) + 64px)',
+            maxHeight: 'calc(var(--page-zoom-100dvh, 100dvh) - env(safe-area-inset-top, 0px) - 96px)',
+          }"
+        >
+          <SideBar class="min-h-0 flex-1" />
+        </aside>
+      </Transition>
+    </template>
 
     <!-- 右侧主区域 -->
     <div class="flex-1 flex flex-col min-w-0">
@@ -269,7 +324,7 @@ watch(isPlayerExpanded, (expanded) => {
     leave-to-class="translate-y-full"
   >
     <div v-if="showPlayerBar" :class="playerBarWrapperClass" :style="mobilePlayerBarStyle">
-      <footer :class="playerBarInnerClass">
+      <footer :class="playerBarInnerClass" :style="pcPlayerBarStyle">
         <PlayerBar />
       </footer>
     </div>
@@ -307,4 +362,57 @@ watch(isPlayerExpanded, (expanded) => {
   <MusicCommentsDialog />
 </template>
 
-<style scoped></style>
+<style scoped>
+.main-pad-pc:not(:has(> .h-full)) {
+  padding-bottom: 80px;
+}
+.main-pad-mobile-nav:not(:has(> .h-full)) {
+  padding-bottom: calc(var(--phone-nav-total-height) + 8px);
+}
+.main-pad-mobile-player:not(:has(> .h-full)) {
+  padding-bottom: calc(
+    var(--phone-nav-total-height) + var(--phone-player-height) + var(--phone-player-gap) +
+      var(--phone-content-gap)
+  );
+}
+.liquid-glass-pc-sidebar {
+  background-color: rgb(var(--s-surface-panel) / 0.56);
+  backdrop-filter: blur(20px) saturate(1.75);
+  -webkit-backdrop-filter: blur(20px) saturate(1.75);
+  border-right-color: transparent;
+}
+.liquid-glass-pc-bar {
+  background-color: rgb(var(--s-surface-panel) / 0.5);
+  backdrop-filter: blur(20px) saturate(1.8);
+  -webkit-backdrop-filter: blur(20px) saturate(1.8);
+}
+.liquid-glass-pc-floating-bar {
+  background-color: rgb(var(--s-surface-panel) / 0.5);
+  backdrop-filter: blur(20px) saturate(1.8);
+  -webkit-backdrop-filter: blur(20px) saturate(1.8);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.26);
+}
+.mobile-menu-pop-enter-active {
+  transition:
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease-out;
+}
+.mobile-menu-pop-leave-active {
+  transition:
+    transform 0.18s cubic-bezier(0.4, 0, 1, 1),
+    opacity 0.16s ease-in;
+}
+.mobile-menu-pop-enter-from,
+.mobile-menu-pop-leave-to {
+  opacity: 0;
+  transform: translateY(-8px) scale(0.92);
+}
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.24s ease;
+}
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+</style>

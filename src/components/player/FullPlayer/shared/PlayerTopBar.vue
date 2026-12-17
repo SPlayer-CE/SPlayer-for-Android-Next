@@ -7,6 +7,8 @@ import { useFullPlayer } from "../context";
 import { PLAYER_LAYOUT_OPTIONS } from "./playerLayouts";
 import { useOrientationTransition } from "@/composables/useOrientationTransition";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
+import { useTogetherEnabled } from "@/composables/useTogetherDialog";
+import { useTogetherPresence } from "@/composables/useTogetherPresence";
 
 const { t } = useI18n();
 const settings = useSettingsStore();
@@ -14,6 +16,18 @@ const { immersive, onBarEnter, onBarLeave } = useFullPlayer();
 const { isFullscreen, toggleFullscreen } = useWindowControls();
 const { isPhoneLandscape } = useResponsiveLayout();
 const { exit: exitImmersiveLandscape } = useOrientationTransition();
+const togetherEnabled = useTogetherEnabled();
+const { active: togetherActive, joined, participants, caption } = useTogetherPresence();
+const showTogether = computed(
+  () =>
+    togetherEnabled.value && togetherActive.value && settings.player.togetherAvatarsInFullPlayer,
+);
+/** 顶栏头像按成员数占位：未加入时间隔排开，加入后叠合 */
+const audienceWidth = computed(() => {
+  const count = Math.min(participants.value.length, 3);
+  const size = 32;
+  return `${size * (1 + (count - 1) * (joined.value ? 0.72 : 1)) + (joined.value ? 0 : (count - 1) * 6)}px`;
+});
 
 /**
  * 手机横屏下退出到竖屏。
@@ -49,6 +63,17 @@ const selectLayout = (layout: PlayerLayout): void => {
     <div class="app-no-drag flex items-center gap-2">
       <!-- 左侧内容 -->
       <slot name="left" />
+      <!-- 一起听成员头像：四套布局共用的顶栏 -->
+      <div
+        v-if="showTogether"
+        class="topbar-audience flex items-center gap-2"
+        :style="{ '--together-avatar-size': '32px', width: audienceWidth }"
+      >
+        <TogetherAvatars :participants="participants" :joined="joined" :visible="showTogether" />
+      </div>
+      <span v-if="showTogether" class="text-xs text-cover/60 truncate max-w-40">
+        {{ caption }}
+      </span>
     </div>
     <div class="app-no-drag flex items-center gap-3">
       <SPopover

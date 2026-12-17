@@ -1,6 +1,7 @@
 @import "/fonts/font.css";
 @import "./markdown.css";
 @import "./reduced-motion.css";
+@import "./together.css";
 
 * {
   margin: 0;
@@ -334,4 +335,18 @@ html[data-appearance-style="image"] [role="alertdialog"] .bg-field {
 .route-zoom-leave-to {
   opacity: 0;
   transform: scale(1.02);
+}
+
+/* 高级视觉效果开启时，弹出层使用的玻璃质感（无亮边、柔化透色防文字打架） */
+.liquid-glass-popup {
+  background-color: rgb(var(--s-surface-bright) / 0.68) !important;
+  backdrop-filter: blur(22px) saturate(1.75) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(1.75) !important;
+  border: none !important;
+  box-shadow: 0 16px 40px rgb(0 0 0 / 0.34) !important;
+}
+
+.liquid-glass-popup .bg-surface-panel {
+  background-color: rgb(var(--s-surface-panel) / 0.52);
+  border-color: transparent;
 }

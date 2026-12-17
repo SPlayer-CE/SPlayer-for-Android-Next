@@ -1,6 +1,8 @@
 // 过滤 Capacitor 桥接层高频日志（必须在所有其他 import 之前执行，避免 Capacitor 运行时早于 patch 输出）
 import { installBridgeLogFilter } from "@/utils/bridgeLogFilter";
+import { installDiagnosticLogCapture } from "@/utils/diagnosticLog";
 installBridgeLogFilter();
+installDiagnosticLogCapture();
 
 import "virtual:uno.css";
 import "@/styles/global.css";

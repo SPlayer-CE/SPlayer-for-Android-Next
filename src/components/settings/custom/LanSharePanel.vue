@@ -90,6 +90,7 @@ const refresh = async (): Promise<void> => {
     devices.value = devs.devices;
     localIPs.value = ips.ips;
     apiPort.value = ips.port ?? 18098;
+    syncHost.setLanShareEnabled(enabled.value);
     if (collabEnabled.value && enabled.value && !isLanSyncReceiver()) syncHost.start();
   } catch {}
 };
@@ -109,6 +110,7 @@ const toggleEnabled = async (): Promise<void> => {
   try {
     const result = await bridge.lanShare.setEnabled(!enabled.value);
     enabled.value = result.enabled;
+    syncHost.setLanShareEnabled(result.enabled);
     if (!enabled.value) {
       collabEnabled.value = false;
       syncHost.stop();

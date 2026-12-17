@@ -43,6 +43,11 @@ const router = createRouter({
           component: () => import("@/pages/History.vue"),
         },
         {
+          path: "messages",
+          name: "messages",
+          component: () => import("@/pages/Messages.vue"),
+        },
+        {
           path: "download",
           name: "download",
           component: () => import("@/pages/Download.vue"),

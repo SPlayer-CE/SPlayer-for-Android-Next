@@ -38,6 +38,12 @@ export interface EqualizerSettings {
 
 /** 播放器配置 */
 export interface PlayerSettings {
+  /** 启用一起听（Beta）：关闭时不提供任何一起听入口与房间请求 */
+  togetherEnabled: boolean;
+  /** 普通一起听队列播放到末尾时补充推荐歌曲 */
+  togetherAutoRecommend: boolean;
+  /** 普通一起听队列自动补歌来源 */
+  togetherSongSource: "recommended" | "room" | "history";
   /** 加载后自动播放 */
   autoPlay: boolean;
   /** 记忆上次播放的歌曲 */

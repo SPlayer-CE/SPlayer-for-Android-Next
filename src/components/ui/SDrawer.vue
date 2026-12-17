@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { usePopupZIndex } from "@/composables/useZIndex";
 import { useBackClosable } from "@/composables/useAndroidBack";
+import { useSettingsStore } from "@/stores/settings";
+
+const settings = useSettingsStore();
+const liquidGlassEnabled = computed(() => settings.appearance.advancedEffects);
 
 export interface SDrawerProps {
   /** 控制打开状态（v-model:open） */
@@ -64,7 +68,9 @@ const contentClass = computed(() => {
     "fixed top-0 bottom-0 flex flex-col focus:outline-none",
     props.cover
       ? "bg-transparent text-cover shadow-none"
-      : "bg-surface-bright text-on-surface shadow-xl",
+      : liquidGlassEnabled.value
+        ? "liquid-glass-popup text-on-surface"
+        : "bg-surface-bright text-on-surface shadow-xl",
   ];
 
   if (props.side === "left") {
@@ -98,7 +104,7 @@ const contentClass = computed(() => {
         :class="[
           'fixed inset-0',
           'data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out',
-          cover ? 'bg-black/30 backdrop-blur-xl' : 'bg-black/40',
+          cover ? 'bg-black/30 backdrop-blur-xl' : liquidGlassEnabled ? 'bg-black/22' : 'bg-black/40',
         ]"
       />
 

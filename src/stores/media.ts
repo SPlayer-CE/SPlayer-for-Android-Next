@@ -17,6 +17,16 @@ import { isAndroid, pushDynamicIslandData, pushDynamicIslandSongInfo } from "@/s
 export const useMediaStore = defineStore("media", () => {
   watchLyricPreference();
 
+  // 灵动岛从关闭到开启时补推一次当前歌词，否则关闭期间跳过的推送会让悬浮歌词空着
+  watch(
+    () => useSettingsStore().isDynamicIslandOpen,
+    (open) => {
+      if (!open || !isAndroid) return;
+      lastIslandSignature = "";
+      pushDynamicIslandFromMedia();
+    },
+  );
+
   /** 当前歌曲轻量信息 */
   const track = shallowRef<Track | null>(null);
 
@@ -44,6 +54,9 @@ export const useMediaStore = defineStore("media", () => {
   /** 当前歌词解析结果 */
   const parsedLyric = shallowRef<LyricLine[]>([]);
 
+  /** 上一次推给灵动岛的内容签名，避免同一次切歌内重复序列化整份歌词 */
+  let lastIslandSignature = "";
+
   /** 当前歌词文件制作者列表 */
   const lyricAuthors = ref<string[]>([]);
 
@@ -69,13 +82,22 @@ export const useMediaStore = defineStore("media", () => {
    * 将当前歌词与歌曲信息推送到原生灵动岛。
    * 逐字歌词（任一行 words 长度 > 1）走 yrcJson，行级歌词走 lrcJson，
    * 与 DynamicIslandService.activeLines 的 wordMode && yrcLines 非空判断对齐。
+   *
+   * 每次切歌会连续触发 resetLyricState / setLyric / 简繁转换多次 syncToMain，
+   * 未变化时整份歌词重复序列化过桥会挤占主线程；这里按内容去重并跳过未开启灵动岛的情况。
    */
   const pushDynamicIslandFromMedia = (): void => {
+    if (!useSettingsStore().isDynamicIslandOpen) return;
     const lines = toRaw(parsedLyric.value);
+    const t = track.value;
+    const signature = `${t?.id ?? ""}|${lines.length}|${lines[0]?.startTime ?? -1}|${
+      lines[lines.length - 1]?.startTime ?? -1
+    }|${t?.title ?? ""}`;
+    if (signature === lastIslandSignature) return;
+    lastIslandSignature = signature;
     const hasWordLyric = lines.some((line) => line.words.length > 1);
     const json = JSON.stringify(lines);
     pushDynamicIslandData(hasWordLyric ? "[]" : json, hasWordLyric ? json : "[]");
-    const t = track.value;
     pushDynamicIslandSongInfo(
       t?.title ?? "",
       t?.artists

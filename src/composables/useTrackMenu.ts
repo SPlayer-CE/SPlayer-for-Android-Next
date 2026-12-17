@@ -12,6 +12,8 @@ import { toast } from "@/composables/useToast";
 import { buildDownloadQualityItems } from "@/composables/useDownload";
 import { getTrackShareUrl } from "@/utils/format/shareUrl";
 import { openExternal } from "@/utils/url";
+import { useTogetherStore } from "@/stores/together";
+import IconHeadphones from "~icons/lucide/headphones";
 import IconPlay from "~icons/lucide/play";
 import IconListEnd from "~icons/lucide/list-end";
 import IconListPlus from "~icons/lucide/list-plus";
@@ -66,6 +68,7 @@ export const useTrackMenu = (
   const status = useStatusStore();
   const settings = useSettingsStore();
   const plugins = usePluginsStore();
+  const together = useTogetherStore();
   const { copy } = useCopyText();
   const isPlaylist = options.collectionType === "playlist";
   const isCloudView = options.collectionType === "cloud";
@@ -79,13 +82,22 @@ export const useTrackMenu = (
     const showCloudRemove = isCloudView && track.value?.cloud === true;
     const canAddToPlaylist = source === "local" || source === "netease";
     const isOnline = source !== "local" && source !== "streaming";
+    const inTogether = together.snapshot.playbackOwned === true;
     const base: DropdownMenuItem[] = [
       { key: "play", label: t("songList.context.play"), icon: markRaw(IconPlay), show: showPlay },
       {
         key: "playNext",
         label: t("songList.context.playNext"),
         icon: markRaw(IconListEnd),
-        show: showPlay,
+        show: showPlay && !inTogether,
+      },
+      {
+        key: "addToTogether",
+        label: t("together.addToRoom"),
+        icon: markRaw(IconHeadphones),
+        show: inTogether && source === "netease" && !track.value?.cloud,
+        disabled:
+          together.busy || together.snapshot.songs.some((song) => song.id === track.value?.id),
       },
       {
         key: "addToPlaylist",
@@ -233,6 +245,16 @@ export const useTrackMenu = (
       return;
     }
     switch (key) {
+      case "addToTogether": {
+        if (
+          current.source !== "netease" ||
+          current.cloud ||
+          together.snapshot.playbackOwned !== true
+        )
+          return;
+        await together.add(current.id);
+        break;
+      }
       case "play":
         player.playNow(current, options.playbackContext?.value);
         break;

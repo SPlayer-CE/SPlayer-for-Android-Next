@@ -15,6 +15,7 @@ import { EMBEDDED_API_ORIGIN } from "@/utils/embeddedApi";
 import bridge, { isAndroidNative } from "@/services/bridge";
 import { isLanSyncReceiver } from "@/composables/useLanSyncRole";
 import { isApplyingRemoteState } from "@/composables/lanSyncRemote";
+import { ownsTogetherPlayback } from "@/services/togetherSession";
 
 /** 平台 → 插件源名（对齐 audioSource.PLATFORM_TO_PLUGIN_SOURCE） */
 const PLUGIN_SOURCE_BY_PLATFORM: Record<string, string> = {
@@ -57,6 +58,7 @@ export interface AndroidNativeCustomActionEvent {
     | "previous"
     | "play"
     | "pause"
+    | "seek"
     | "favorite"
     | "desktopLyric"
     | "desktopLyricReady"
@@ -70,6 +72,8 @@ export interface AndroidNativeCustomActionEvent {
   collapsed?: boolean;
   success?: boolean;
   message?: string;
+  /** 房间模式下的系统进度跳转（毫秒） */
+  positionMs?: number;
   playListIndex?: number;
   source?: "auto" | "next" | "previous" | "index" | "fm";
   /** trackChanged 为预载（只装载未发声）：不计入播放历史 */
@@ -105,6 +109,8 @@ interface AndroidNativeQueueContextPayload {
   desktopLyricButtonEnabled: boolean;
   desktopLyricEnabled: boolean;
   repeatMode: RepeatMode;
+  /** 一起听房间模式：续播与播放控制交由房间状态机 */
+  togetherRoomMode: boolean;
   tracks: AndroidNativeQueueTrack[];
   currentIndex: number;
   fmRecentSongIds?: number[];
@@ -199,6 +205,10 @@ class MediaSessionManager {
       case "pause":
         void player.pause();
         break;
+      case "seek":
+        // 房间模式下系统媒体控件的进度跳转：先同步房间，再由房间指令回到本机
+        if (typeof event.positionMs === "number") void player.seek(event.positionMs);
+        break;
       case "trackChanged":
         if (typeof event.playListIndex === "number" && event.playListIndex >= 0) {
           void this.applyNativeTrackChanged(
@@ -258,15 +268,17 @@ class MediaSessionManager {
     const cookie = userStore.cookie || "";
     const rawLevel = settings.player.songLevel || "hq";
     const apiBaseUrl = `${EMBEDDED_API_ORIGIN}/api/netease`;
+    // 房间只使用官方完整音源：不走插件兜底、歌曲缓存与试听片段
+    const together = ownsTogetherPlayback();
 
     try {
       await bridge.android.syncApiContext({
         apiBaseUrl,
         cookie,
         songLevel: rawLevel,
-        playSongDemo: settings.player.allowTrialPlay === true,
-        songCacheEnabled: settings.system.cache?.songCache?.enabled === true,
-        pluginSources: buildPluginSourceCandidates(),
+        playSongDemo: !together && settings.player.allowTrialPlay === true,
+        songCacheEnabled: !together && settings.system.cache?.songCache?.enabled === true,
+        pluginSources: together ? {} : buildPluginSourceCandidates(),
         force,
       });
     } catch (error) {
@@ -330,6 +342,8 @@ class MediaSessionManager {
         controllerEnabled: settings.androidMediaControllerEnabled,
         desktopLyricButtonEnabled: settings.androidMediaControllerDesktopLyricEnabled,
         desktopLyricEnabled: false,
+        // 房间模式：播完不自治切歌，播放控制一律上送房间
+        togetherRoomMode: ownsTogetherPlayback(),
         ...queueResult,
       };
       await Promise.all([
@@ -342,6 +356,34 @@ class MediaSessionManager {
       ]);
     } catch (error) {
       console.warn("[MediaSession] sync playback context failed:", error);
+    }
+  }
+
+  /**
+   * 解除原生房间模式。
+   * 一起听结束后若没有可恢复的普通曲目，常规队列推送会因缺少当前曲目而跳过，这里单独兜底。
+   */
+  public async releaseTogetherRoomMode(): Promise<void> {
+    if (!isAndroidNative) return;
+    const status = useStatusStore();
+    const settings = useSettingsStore();
+    const payload: AndroidNativeQueueContextPayload = {
+      liked: false,
+      canSkipPrevious: true,
+      personalFmMode: false,
+      controllerEnabled: settings.androidMediaControllerEnabled,
+      desktopLyricButtonEnabled: settings.androidMediaControllerDesktopLyricEnabled,
+      desktopLyricEnabled: false,
+      togetherRoomMode: false,
+      tracks: [],
+      currentIndex: -1,
+      repeatMode: status.repeatMode,
+    };
+    try {
+      await this.syncAndroidApiContext();
+      await bridge.android.updateQueueContext(payload as unknown as Record<string, unknown>);
+    } catch (error) {
+      console.warn("[MediaSession] release together room mode failed:", error);
     }
   }
 

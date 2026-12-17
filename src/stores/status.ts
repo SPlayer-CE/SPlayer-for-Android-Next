@@ -189,6 +189,21 @@ export const useStatusStore = defineStore(
   {
     persist: {
       storage: localStorage,
+      serializer: {
+        serialize: (state) => {
+          // 一起听期间临时队列不落盘，持久化的索引与模式必须对应普通队列
+          const backup = queue.getPersistentQueuePlaybackState();
+          return JSON.stringify(
+            Object.fromEntries(
+              Object.entries(state).map(([key, value]) => [
+                key,
+                backup && key in backup ? backup[key as keyof typeof backup] : value,
+              ]),
+            ),
+          );
+        },
+        deserialize: JSON.parse,
+      },
       pick: [
         "playIndex",
         "repeatMode",

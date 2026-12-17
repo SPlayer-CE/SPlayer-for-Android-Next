@@ -2,7 +2,6 @@ package top.imsyy.splayer_next.android
 
 import android.app.Activity
 import android.content.Intent
-import android.os.Build
 import android.os.Process
 import android.util.Log
 import androidx.activity.result.ActivityResult
@@ -17,11 +16,12 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import top.imsyy.splayer_next.android.playback.PlaybackManager
 
 /**
- * 最近日志导出插件。
+ * 诊断日志导出插件。
  *
- * 收集本进程最近的 logcat 输出与设备/版本信息，落盘到缓存目录后走系统分享；
+ * 收集设备环境、播放状态、前端 WebView 日志与本进程最近的 logcat 输出，落盘到缓存目录后走系统分享；
  * 设备上没有可接收分享的应用时，退化为系统「保存到文件」选择器。
  *
  * 注：Android 4.1+ 起应用只能读取自身的日志，无需 READ_LOGS 权限。
@@ -32,8 +32,9 @@ class AndroidLogExportPlugin : Plugin() {
     const val TAG = "AndroidLogExport"
     const val LOG_DIR = "logs"
     const val AUTHORITY_SUFFIX = ".fileprovider"
-    const val LOGCAT_LINE_LIMIT = "3000"
+    const val LOGCAT_LINE_LIMIT = "5000"
     const val SAVE_CALLBACK = "onSaveLogResult"
+    const val FRONTEND_LOG_KEY = "frontendLogs"
   }
 
   /** 走「保存到文件」分支时暂存的日志文件，供结果回调读取 */
@@ -41,10 +42,11 @@ class AndroidLogExportPlugin : Plugin() {
 
   @PluginMethod
   fun exportRecentLogs(call: PluginCall) {
-    // 读取 logcat 属于阻塞 IO，放到后台线程避免占用桥接线程
+    val frontendLogs = call.getString(FRONTEND_LOG_KEY).orEmpty()
+    // 读取 logcat 与系统状态属于阻塞操作，放到后台线程避免占用桥接线程
     Thread {
       try {
-        val file = buildLogFile()
+        val file = buildLogFile(frontendLogs)
         runOnUiThread { presentLogFile(call, file) }
       } catch (error: Exception) {
         Log.w(TAG, "export recent logs failed", error)
@@ -150,28 +152,76 @@ class AndroidLogExportPlugin : Plugin() {
     }
   }
 
-  /** 组装日志文件：环境信息 + 最近 logcat 输出 */
-  private fun buildLogFile(): File {
+  /** 组装日志文件：头部信息 + 环境 + 播放状态 + 前端日志 + 最近 logcat 输出 */
+  private fun buildLogFile(frontendLogs: String): File {
     val dir = File(context.cacheDir, LOG_DIR)
     if (!dir.exists()) dir.mkdirs()
-    val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+    val now = Date()
+    val stamp = formatDate(now.time, "yyyyMMdd-HHmmss")
     val file = File(dir, "splayer-log-$stamp.txt")
 
-    val timeText = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
     val builder = StringBuilder()
     builder.append("=== SPlayer 诊断日志 ===\n")
-    builder.append("时间: $timeText\n")
-    builder.append("版本: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n")
-    builder.append("设备: ${Build.MANUFACTURER} ${Build.MODEL}\n")
-    builder.append("系统: Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n")
-    builder.append("ABI: ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}\n")
-    builder.append("进程: ${Process.myPid()}\n")
-    builder.append("\n=== logcat ===\n")
+    builder.append("生成时间: ${formatDate(now.time, "yyyy-MM-dd HH:mm:ss")}\n")
+    builder.append(
+      "应用版本: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})" +
+        "${if (BuildConfig.DEBUG) " debug" else ""}\n",
+    )
+    builder.append("包名: ${context.packageName}\n")
+    builder.append("进程: pid=${Process.myPid()}\n")
+    appendPackageInfo(builder)
+    DiagnosticLogInfo.appendDeviceInfo(context, builder)
+    DiagnosticLogInfo.appendRuntimeInfo(context, builder)
+    appendPlaybackState(builder)
+    appendFrontendLogs(builder, frontendLogs)
+    builder.append("\n=== logcat (最近 $LOGCAT_LINE_LIMIT 行) ===\n")
     builder.append(readLogcat())
 
     file.writeText(builder.toString())
     return file
   }
+
+  private fun appendPackageInfo(builder: StringBuilder) {
+    try {
+      val info = context.packageManager.getPackageInfo(context.packageName, 0)
+      builder.append("首次安装: ${formatDate(info.firstInstallTime, "yyyy-MM-dd HH:mm")}\n")
+      builder.append("最近更新: ${formatDate(info.lastUpdateTime, "yyyy-MM-dd HH:mm")}\n")
+    } catch (error: Exception) {
+      builder.append("安装时间: 读取失败(${error.javaClass.simpleName})\n")
+    }
+  }
+
+  private fun appendPlaybackState(builder: StringBuilder) {
+    builder.append("\n=== 播放状态 ===\n")
+    val manager = PlaybackManager.getExistingInstance()
+    if (manager == null) {
+      builder.append("播放引擎尚未初始化\n")
+      return
+    }
+    try {
+      builder.append(manager.describeDiagnostics())
+    } catch (error: Exception) {
+      builder.append("播放状态读取失败: ${error.javaClass.simpleName}: ${error.message ?: ""}\n")
+    }
+  }
+
+  private fun appendFrontendLogs(
+    builder: StringBuilder,
+    frontendLogs: String,
+  ) {
+    builder.append("\n=== WebView 前端日志 ===\n")
+    if (frontendLogs.isBlank()) {
+      builder.append("(无)\n")
+      return
+    }
+    builder.append(frontendLogs)
+    if (!frontendLogs.endsWith("\n")) builder.append('\n')
+  }
+
+  private fun formatDate(
+    timeMs: Long,
+    pattern: String,
+  ): String = SimpleDateFormat(pattern, Locale.US).format(Date(timeMs))
 
   /** 依次降级尝试带 pid / 行数限制的 logcat，全部失败时返回说明文本 */
   private fun readLogcat(): String {

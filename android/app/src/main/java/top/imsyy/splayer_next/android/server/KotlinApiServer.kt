@@ -395,6 +395,17 @@ class KotlinApiServer(
         return addCorsHeaders(handleLanShare(session), session)
       }
 
+      // 本机通知：仅内嵌 Node 服务可调用（后台收到一起听邀请时提醒）
+      if (uri == "/api/notify/local") {
+        if (!isLocal) {
+          return addCorsHeaders(
+            jsonResponse(Response.Status.FORBIDDEN, "FORBIDDEN", "notify requires local access"),
+            session,
+          )
+        }
+        return addCorsHeaders(handleLocalNotify(session), session)
+      }
+
       // db 缓存路由：供 Node.js mobile-server 通过 HTTP 访问 SQLite 持久化缓存
       if (uri.startsWith("/api/cache/db/")) {
         if (!isLocal) {
@@ -1124,6 +1135,26 @@ class KotlinApiServer(
    * 直接在 Kotlin 层抓取远程 URL 字节，使用 Android 原生 HttpURLConnection（含系统 CA 证书）。
    * 避免代理到 Node.js Mobile 时因 TLS/SSL 证书问题返回 500。
    */
+  private fun handleLocalNotify(session: IHTTPSession): Response {
+    if (session.method != Method.POST) {
+      return jsonResponseObj(
+        Response.Status.METHOD_NOT_ALLOWED,
+        JSONObject().put("success", false).put("error", "METHOD_NOT_ALLOWED"),
+      )
+    }
+    val body = readBody(session)
+    val title = body.optString("title").trim().take(64)
+    val text = body.optString("body").trim().take(200)
+    if (title.isEmpty()) {
+      return jsonResponseObj(
+        Response.Status.BAD_REQUEST,
+        JSONObject().put("success", false).put("error", "MISSING_TITLE"),
+      )
+    }
+    val shown = LocalNotifier.show(context, title, text)
+    return jsonResponseObj(Response.Status.OK, JSONObject().put("success", true).put("shown", shown))
+  }
+
   private fun handleFetchRemoteBytes(session: IHTTPSession): Response {
     val targetUrl = session.parameters["url"]?.firstOrNull()
     if (targetUrl.isNullOrBlank()) {

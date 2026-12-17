@@ -6,8 +6,10 @@ import { useSettingsStore } from "@/stores/settings";
 import { navigateToArtist } from "@/utils/navigate";
 import { getValidArtists } from "@shared/utils/track";
 import { setPlayerExpanded } from "@/services/playerTransition";
+import { useTogetherEnabled } from "@/composables/useTogetherDialog";
+import { useTogetherPresence } from "@/composables/useTogetherPresence";
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     /** 紧凑模式 */
     compact?: boolean;
@@ -19,6 +21,19 @@ const status = useStatusStore();
 const media = useMediaStore();
 const settings = useSettingsStore();
 const { isPlaying } = storeToRefs(status);
+const togetherEnabled = useTogetherEnabled();
+const { active: togetherActive, joined, participants } = useTogetherPresence();
+const showTogether = computed(
+  () => togetherEnabled.value && togetherActive.value && settings.player.togetherAvatarsInBar,
+);
+/** 宽度和头像位移共享曲线，文字随同一容器移动；中途状态变化直接重定向。 */
+const avatarWidth = computed(() => {
+  const count = Math.min(participants.value.length, 3);
+  const size = props.compact ? 40 : 56;
+  return showTogether.value
+    ? `${size * (1 + (count - 1) * (joined.value ? 0.72 : 1)) + (joined.value ? 0 : (count - 1) * 6)}px`
+    : `${size}px`;
+});
 
 /** 展开全屏播放器（开启无缝过渡时走封面共享过渡） */
 const expandPlayer = (): void => {
@@ -61,22 +76,33 @@ const isArtistLinkable = (artist: Artist): boolean => {
 <template>
   <div class="flex items-center min-w-0" :class="compact ? 'gap-2' : 'gap-3'">
     <!-- 封面 -->
-    <div
+    <button
       data-player-cover="bar"
-      class="relative shrink-0 rounded-lg overflow-hidden cursor-pointer group"
-      :class="compact ? 'size-10 shadow-sm' : 'size-14'"
+      class="together-cover-button relative shrink-0 cursor-pointer group border-none bg-transparent p-0 focus-visible:outline-primary"
+      :class="{ 'has-together': showTogether }"
+      :style="{ '--together-avatar-size': compact ? '40px' : '56px', width: avatarWidth }"
+      :aria-label="$t('hotkey.a11y.openPlayer')"
       @click="expandPlayer"
     >
-      <SImg :src="media.track?.cover" class="size-full" />
-      <div
-        class="absolute inset-0 z-10 flex items-center justify-center bg-black/0 group-hover:bg-black/40 transition-colors duration-200"
-      >
+      <div class="bar-cover-image absolute inset-y-0 left-0 rounded-lg overflow-hidden">
+        <SImg :src="media.track?.cover" class="size-full" />
+        <div
+          class="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-colors duration-200"
+        />
+      </div>
+      <TogetherAvatars
+        class="bar-audience"
+        :participants="participants"
+        :joined="joined"
+        :visible="showTogether"
+      />
+      <div class="absolute inset-0 z-10 flex items-center justify-center pointer-events-none">
         <IconLucideChevronUp
           class="text-white opacity-0 group-hover:opacity-100 transition-opacity duration-200"
           :class="compact ? 'size-4.5' : 'size-6'"
         />
       </div>
-    </div>
+    </button>
     <!-- 歌曲信息 -->
     <Transition name="slide-left" mode="out-in">
       <div v-if="media.track" :key="media.track.id" class="min-w-0 flex-1">
@@ -135,3 +161,45 @@ const isArtistLinkable = (artist: Artist): boolean => {
     </Transition>
   </div>
 </template>
+
+<style scoped>
+.together-cover-button {
+  height: var(--together-avatar-size);
+  transition: width var(--together-duration) var(--together-easing);
+}
+.bar-cover-image {
+  width: var(--together-avatar-size);
+  transition:
+    opacity var(--together-duration) var(--together-easing),
+    transform var(--together-duration) var(--together-easing),
+    filter var(--together-duration) var(--together-easing);
+}
+.bar-audience {
+  opacity: 0;
+  transform: scale(0.82);
+  filter: blur(4px);
+  transform-origin: left center;
+  pointer-events: none;
+  transition:
+    opacity var(--together-duration) var(--together-easing),
+    transform var(--together-duration) var(--together-easing),
+    filter var(--together-duration) var(--together-easing);
+}
+.has-together .bar-cover-image {
+  opacity: 0;
+  transform: scale(0.82);
+  filter: blur(4px);
+}
+.has-together .bar-audience {
+  opacity: 1;
+  transform: scale(1);
+  filter: blur(0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .together-cover-button,
+  .bar-cover-image,
+  .bar-audience {
+    transition: none;
+  }
+}
+</style>

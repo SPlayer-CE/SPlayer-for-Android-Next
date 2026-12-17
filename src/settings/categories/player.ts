@@ -100,6 +100,49 @@ const playerCategory: SettingCategory = {
       ],
     },
     {
+      id: "listenTogether",
+      tag: { text: "Beta" },
+      items: [
+        {
+          key: "togetherEnabled",
+          type: "switch",
+          binding: { store: "settings", path: "system.player.togetherEnabled" },
+          defaultValue: false,
+          children: [
+            {
+              key: "togetherAutoRecommend",
+              type: "switch",
+              binding: { store: "settings", path: "system.player.togetherAutoRecommend" },
+              defaultValue: true,
+            },
+            {
+              key: "togetherSongSource",
+              type: "select",
+              binding: { store: "settings", path: "system.player.togetherSongSource" },
+              options: [
+                { value: "recommended", labelKey: "settings.togetherSongSource.recommended" },
+                { value: "room", labelKey: "settings.togetherSongSource.room" },
+                { value: "history", labelKey: "settings.togetherSongSource.history" },
+              ],
+              defaultValue: "recommended",
+            },
+            {
+              key: "togetherAvatarsInBar",
+              type: "switch",
+              binding: { store: "settings", path: "player.togetherAvatarsInBar" },
+              defaultValue: true,
+            },
+            {
+              key: "togetherAvatarsInFullPlayer",
+              type: "switch",
+              binding: { store: "settings", path: "player.togetherAvatarsInFullPlayer" },
+              defaultValue: true,
+            },
+          ],
+        },
+      ],
+    },
+    {
       id: "scrobble",
       tag: { text: "Beta" },
       items: [

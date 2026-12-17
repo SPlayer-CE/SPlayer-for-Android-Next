@@ -8,6 +8,7 @@ import * as abLoop from "@/services/abLoop";
 import * as cacheScheduler from "@/services/cacheScheduler";
 import { isAndroidNative } from "@/services/bridge";
 import * as playStats from "./stats";
+import { ownsTogetherPlayback, notifyTogetherTrackEnded } from "@/services/togetherSession";
 import {
   hasReachedSeekTarget,
   insertManyToQueue,
@@ -83,11 +84,23 @@ export const handleEvent = async (event: PlayerEvent): Promise<void> => {
     case "seek":
       markSeek(event.data.position);
       break;
-    case "error":
+    case "error": {
+      // 播放中途（播放中 / 缓冲中）出错才算「放到一半停住」，起播阶段的终局失败不自动重试
+      const wasActive = status.state === "playing" || status.state === "loading";
       // 原生播放终局失败（解析重试耗尽 / playIndex 越界）：复位加载态避免 UI 永久转圈
       status.trackLoading = false;
       status.state = "idle";
+      // 房间歌曲不可播放时暂停并提示，不自动向对方切歌
+      if (ownsTogetherPlayback()) {
+        const { notifyTogetherAudioUnavailable } = await import("@/services/togetherPlayback");
+        notifyTogetherAudioUnavailable();
+        break;
+      }
+      // 原生三层自救（URL 过期重试 / 僵死缓冲重建 / 错误后重解析）耗尽后上抛：
+      // 自动重载当前曲一次，仍失败再跳下一首，效果等同手动切换音质
+      if (wasActive) void recoverFromSourceFailure();
       break;
+    }
     case "position": {
       // 歌曲加载中不更新进度
       if (status.trackLoading) break;
@@ -134,6 +147,12 @@ export const handleEvent = async (event: PlayerEvent): Promise<void> => {
         playStats.onTrackEnded(repeatOne && !stopByTimer);
         // 定时关闭"等本曲结束"模式
         if (stopByTimer) break;
+
+        // 一起听：播完由房间状态机决定下一首（房主优先、房员等待），本地不续播
+        if (ownsTogetherPlayback()) {
+          await notifyTogetherTrackEnded();
+          break;
+        }
 
         // Android：自动续播由原生闭环（ended 到达即原生已放弃推进），不再触发切歌
         if (isAndroidNative) break;

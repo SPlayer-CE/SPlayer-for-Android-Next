@@ -10,6 +10,7 @@ import { useStatusStore } from "@/stores/status";
 import { usePlaylistStore } from "@/stores/playlist";
 import { useUserStore } from "@/stores/user";
 import { useDownloadStore } from "@/stores/download";
+import { useTogetherStore } from "@/stores/together";
 import { useHeartMode } from "@/composables/useHeartMode";
 import { useSettingsDialog } from "@/settings/useSettingsDialog";
 import * as player from "@/core/player";
@@ -30,6 +31,7 @@ const status = useStatusStore();
 const playlistStore = usePlaylistStore();
 const userStore = useUserStore();
 const downloadStore = useDownloadStore();
+const together = useTogetherStore();
 const { enterHeartMode } = useHeartMode();
 const settingsDialog = useSettingsDialog();
 
@@ -173,6 +175,17 @@ const renderDownloadTrailing = () =>
     String(downloadStore.activeCount),
   );
 
+/** 好友消息未读角标 */
+const renderMessagesTrailing = () =>
+  h(
+    "span",
+    {
+      class:
+        "inline-flex items-center justify-center h-6 min-w-6 px-1.5 rounded-full bg-primary text-on-primary text-xs font-medium tabular-nums leading-none",
+    },
+    together.socialUnread > 99 ? "99+" : String(together.socialUnread),
+  );
+
 /** 固定导航区：按分组生成，组间以分隔线或分组名标题区分 */
 const navItems = computed<SMenuItem[]>(() => {
   const hidden = hiddenKeys.value;
@@ -186,10 +199,13 @@ const navItems = computed<SMenuItem[]>(() => {
       if (key === "/download" && !systemSettings.download.enabled) continue;
       if (key === "/streaming" && !systemSettings.streaming.enabled) continue;
       if (key === "/stats" && !appearance.showStatsInSidebar) continue;
+      // 好友消息随一起听开关出现
+      if (key === "/messages" && !systemSettings.player.togetherEnabled) continue;
       const item: SMenuItem = { key, label: t(entry.labelKey), icon: markRaw(entry.icon) };
       if (key === "/liked") item.trailing = renderHeartModeTrailing;
       if (key === "/download" && downloadStore.activeCount > 0)
         item.trailing = renderDownloadTrailing;
+      if (key === "/messages" && together.socialUnread > 0) item.trailing = renderMessagesTrailing;
       items.push(item);
     }
     if (items.length === 0 && !appearance.sidebarKeepEmptyDivider) continue;
