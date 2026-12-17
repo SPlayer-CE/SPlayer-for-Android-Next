@@ -777,7 +777,9 @@ export const playFrom = async (
   if (isLanSyncReceiver() && !isApplyingRemoteState()) return;
   const status = useStatusStore();
   const media = useMediaStore();
-  // 退出特殊模?  status.heartMode = false;
+  // 退出特殊模式
+  status.heartMode = false;
+  status.heartModeGeneration = 0;
   status.fmMode = false;
   const idx = Math.max(0, Math.min(startIndex, items.length - 1));
   const isSameTrack = media.track?.id === items[idx]?.id;
@@ -863,6 +865,8 @@ export const playHeartMode = async (tracks: readonly Track[]): Promise<void> => 
   status.playIndex = 0;
   status.shuffleMode = "off";
   status.heartMode = true;
+  // 记住本模式队列的代际，启动时据此判断标记是否仍然有效
+  status.heartModeGeneration = queue.queueGeneration.value;
   // 心动 / FM 互斥
   status.fmMode = false;
   syncPlayMode();
@@ -871,7 +875,38 @@ export const playHeartMode = async (tracks: readonly Track[]): Promise<void> => 
 
 /** 退出心动模式，保留当前队列继续播放 */
 export const exitHeartMode = (): void => {
-  useStatusStore().heartMode = false;
+  const status = useStatusStore();
+  status.heartMode = false;
+  status.heartModeGeneration = 0;
+};
+
+/**
+ * 校正持久化的心动模式标记。
+ *
+ * heartMode 存 status store（localStorage），播放队列存 localforage，两份数据分开持久化。
+ * 按队列代际温和判断：
+ * - 标记未开启 → 无需处理
+ * - 队列为空 → 清掉标记
+ * - 记录代际 == 当前队列代际 → 队列就是心动模式那份，保留
+ * - 记录代际为 0（旧版本数据没有该字段）→ 认领当前队列代际并保留，避免升级吃掉状态
+ * - 代际不等 → 队列已被换过，清掉脱节标记
+ */
+const reconcileHeartModeOnStartup = (): void => {
+  const status = useStatusStore();
+  if (!status.heartMode) return;
+  if (queue.queueLength.value === 0) {
+    status.heartMode = false;
+    status.heartModeGeneration = 0;
+    return;
+  }
+  if (status.heartModeGeneration === queue.queueGeneration.value) return;
+  if (status.heartModeGeneration === 0) {
+    status.heartModeGeneration = queue.queueGeneration.value;
+    return;
+  }
+  console.warn("[heartMode] 标记与队列不一致，自动退出心动模式");
+  status.heartMode = false;
+  status.heartModeGeneration = 0;
 };
 
 /**
@@ -886,6 +921,7 @@ export const playPersonalFm = async (options?: PersonalFmOptions): Promise<boole
   status.fmMode = true;
   // 心动 / FM 互斥
   status.heartMode = false;
+  status.heartModeGeneration = 0;
   await loadTrack(track);
   return true;
 };
@@ -1312,6 +1348,8 @@ export const initPlayer = async (): Promise<void> => {
   void usePluginsStore().load();
   await queue.restoreQueue();
   const status = useStatusStore();
+  // 心动模式标记与恢复出来的队列可能脱节（两份持久化数据分开存），启动时按代际校正
+  reconcileHeartModeOnStartup();
   // 兼容移除“不循环”前持久化的旧状态
   if ((status.repeatMode as string) === "off") status.repeatMode = "list";
   // 恢复上次的音量和播放模式到主进程
