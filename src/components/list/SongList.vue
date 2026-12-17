@@ -16,6 +16,7 @@ import { formatFileSize } from "@/utils/format";
 import { isLosslessQuality, getQualityLabel } from "@/utils/quality";
 import { navigateToAlbum, navigateToArtist } from "@/utils/navigate";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
+import { useTogetherStore } from "@/stores/together";
 import type { SVirtualListExposed } from "@/components/ui/SVirtualList.vue";
 import * as player from "@/core/player";
 import IconArrowUpDown from "~icons/lucide/arrow-up-down";
@@ -91,6 +92,7 @@ const media = useMediaStore();
 const status = useStatusStore();
 const settings = useSettingsStore();
 const fav = useFavorite();
+const together = useTogetherStore();
 const { useMobileLayout } = useResponsiveLayout();
 
 const { isFloatingBar: isFloatingPlayerBar, PLAYER_BAR_GAP } = useFloatingPlayerBar();
@@ -434,6 +436,21 @@ defineExpose({
         <template #header>
           <!-- 可选信息行 -->
           <slot name="topInfo" />
+          <!-- 一起听：整份列表增量加入房间 -->
+          <div
+            v-if="together.snapshot.playbackOwned && !collectionId && sortedItems.length"
+            class="flex justify-end px-3 pb-2"
+          >
+            <SButton
+              size="small"
+              variant="secondary"
+              :disabled="together.busy || loadingMore"
+              @click="together.addPlaylist(sortedItems)"
+            >
+              <template #icon><IconLucideListPlus /></template>
+              {{ t(hasMore ? "together.addLoadedSongs" : "together.addList") }}
+            </SButton>
+          </div>
           <!-- 补偿滚动条占据的边缘 -->
           <div class="pr-1.5">
             <!-- 批量模式 -->

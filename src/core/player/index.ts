@@ -46,6 +46,14 @@ import {
   reportHostManualAction,
   type LanRemoteAction,
 } from "@/composables/lanSyncRemote";
+import {
+  ownsTogetherPlayback,
+  controlTogetherPlayback,
+  playTogetherTrack,
+  playTogetherTracks,
+  editTogetherQueue,
+  addTogetherTracks,
+} from "@/services/togetherSession";
 
 /**
  * 局域网协同接收端遥控拦截：本机为从设备且非"应用主机状?期间时，
@@ -154,8 +162,7 @@ export const load = async (
   // 切歌即清?AB 循环（per-song 状态）
   abLoop.reset();
   // 清除上一?seek 残留
-  seekTarget = null;
-  playback.setSeeking(false);
+  clearLocalSeek();
   resetForLoad(meta?.duration ?? 0);
   // 非本地并行歌词与取色
   const isOnline = meta?.source !== "local";
@@ -344,6 +351,10 @@ const loadTrackSourceWithFallback = async (
  */
 const loadTrack = async (track: Track | null, context?: PlaybackContext): Promise<void> => {
   if (!track) return;
+  if (ownsTogetherPlayback()) {
+    await playTogetherTrack(track);
+    return;
+  }
   // Fuck DJ Mode
   const settings = useSettingsStore();
   if (settings.preset.fuckDjMode && shouldSkipDjTrack(track)) {
@@ -517,6 +528,11 @@ let sourceRecoveryTrackId: string | null = null;
  * 源失效恢复。? * 重载一次后仍失败则放弃跳曲
  */
 export const recoverFromSourceFailure = async (): Promise<void> => {
+  // 房间歌曲失效时暂停并提示，不自动向对方切歌
+  if (ownsTogetherPlayback()) {
+    await controlTogetherPlayback({ action: "pause" });
+    return;
+  }
   const track = useMediaStore().track;
   if (!track) return;
   // 本地文件源失效（文件被删/磁盘错误）没有重载意义，直接跳曲
@@ -545,6 +561,10 @@ export const recoverFromSourceFailure = async (): Promise<void> => {
 
 /** 恢复播放 */
 export const play = async (): Promise<void> => {
+  if (ownsTogetherPlayback()) {
+    await controlTogetherPlayback({ action: "resume" });
+    return;
+  }
   if (tryRemoteControl("play")) return;
   const status = useStatusStore();
   // idle / stopped：播放器里没有有效曲目，直接调用 play() 是空操作，
@@ -577,6 +597,10 @@ export const togglePlay = (): void => {
 
 /** 暂停播放 */
 export const pause = async (): Promise<void> => {
+  if (ownsTogetherPlayback()) {
+    await controlTogetherPlayback({ action: "pause" });
+    return;
+  }
   if (tryRemoteControl("pause")) return;
   const status = useStatusStore();
   const prev = status.state;
@@ -591,6 +615,10 @@ export const pause = async (): Promise<void> => {
 
 /** 停止播放并重置进度 */
 export const stop = async (): Promise<void> => {
+  if (ownsTogetherPlayback()) {
+    await controlTogetherPlayback({ action: "pause" });
+    return;
+  }
   const status = useStatusStore();
   status.trackLoading = false;
   const result = await bridge.player.stop();
@@ -606,6 +634,12 @@ export const stop = async (): Promise<void> => {
  */
 let seekTarget: number | null = null;
 
+/** 切歌、退出房间或引擎确认时必须清掉 seek 目标，不能永久冻结位置推送。 */
+export const clearLocalSeek = (): void => {
+  seekTarget = null;
+  playback.setSeeking(false);
+};
+
 /**
  * 判断后端推送的 position 是否已到?seek 目标附近
  * @param position - 后端推送的播放位置（毫秒）
@@ -615,8 +649,7 @@ export const hasReachedSeekTarget = (position: number): boolean => {
   if (seekTarget === null) return true;
   // 容差：后端推送的位置?seek 目标 ±1s 内视为已到达
   if (Math.abs(position - seekTarget) < 1000) {
-    seekTarget = null;
-    playback.setSeeking(false);
+    clearLocalSeek();
     return true;
   }
   return false;
@@ -629,6 +662,10 @@ export const isSeeking = (): boolean => seekTarget !== null;
  * 跳转到指定播放位? * @param posMs - 目标位置（毫秒）
  */
 export const seek = async (posMs: number): Promise<void> => {
+  if (ownsTogetherPlayback()) {
+    await controlTogetherPlayback({ action: "seek", positionMs: posMs });
+    return;
+  }
   if (tryRemoteControl("seek", posMs)) return;
   const status = useStatusStore();
   // 歌曲加载?seek 无意义：引擎此刻没有?seek 的解码线程，
@@ -674,6 +711,7 @@ export const setVolume = async (vol: number): Promise<void> => {
  * 设置播放速度
  * @param v - 速度?.5 ~ 2.0? */
 export const setSpeed = async (v: number): Promise<void> => {
+  if (ownsTogetherPlayback()) return;
   const safe = Number.isFinite(v) ? Math.max(0.5, Math.min(2.0, v)) : 1.0;
   // 接收端上送速度变更到主机，由主机统一广播给所有从设备
   if (tryRemoteControl("setSpeed", safe)) return;
@@ -731,6 +769,10 @@ export const playFrom = async (
   context?: PlaybackContext,
 ): Promise<void> => {
   if (items.length === 0) return;
+  if (ownsTogetherPlayback()) {
+    await playTogetherTracks(items, startIndex);
+    return;
+  }
   // 接收端不能自主切队列：交由主机决定播放内容，否则会与主机广播产生冲突
   if (isLanSyncReceiver() && !isApplyingRemoteState()) return;
   const status = useStatusStore();
@@ -869,6 +911,10 @@ export const dislikeFmTrack = async (): Promise<void> => {
  * @param manual - 用户手动点下一首
  */
 export const nextTrack = async (manual = false): Promise<void> => {
+  if (ownsTogetherPlayback()) {
+    await controlTogetherPlayback({ action: "next" });
+    return;
+  }
   // 接收端：手动切歌上送主机；自动续播（ended）抑制——由主机续播并广播，避免双跳
   if (isLanSyncReceiver() && !isApplyingRemoteState()) {
     if (manual) dispatchLanRemoteCommand("next");
@@ -910,6 +956,11 @@ export const nextTrack = async (manual = false): Promise<void> => {
  * 跳到队列指定位置并播? * 同一首则不重新加载，仅在暂停时恢复播? * @param index - 队列位置
  */
 export const playAtIndex = async (index: number): Promise<void> => {
+  if (ownsTogetherPlayback()) {
+    const item = queue.getQueueItem(index);
+    if (item) await playTogetherTrack(item.track);
+    return;
+  }
   // 接收端不能自主选歌：队列索引由主机广播决定
   if (isLanSyncReceiver() && !isApplyingRemoteState()) return;
   const status = useStatusStore();
@@ -926,6 +977,10 @@ export const playAtIndex = async (index: number): Promise<void> => {
 
 /** 播放上一首，首位时回绕到末尾 */
 export const prevTrack = async (): Promise<void> => {
+  if (ownsTogetherPlayback()) {
+    await controlTogetherPlayback({ action: "previous" });
+    return;
+  }
   if (tryRemoteControl("prev")) return;
   const status = useStatusStore();
   // Android：原生队列权威推进（FM 下原生忽略 previous，对齐既有行为）
@@ -965,6 +1020,7 @@ const syncPlayMode = (): void => {
  * @param mode - list（列表循环）、one（单曲循环）
  */
 export const setRepeatMode = (mode: RepeatMode): void => {
+  if (ownsTogetherPlayback()) return;
   const status = useStatusStore();
   if (status.repeatMode === mode) return;
   status.repeatMode = mode;
@@ -994,6 +1050,7 @@ export const toggleShuffleMode = (): void => {
  * @param mode - off（顺序）、on（随机）
  */
 export const setShuffleMode = (mode: ShuffleMode): void => {
+  if (ownsTogetherPlayback()) return;
   const status = useStatusStore();
   // 心动模式下忽?
   if (status.heartMode) return;
@@ -1023,6 +1080,11 @@ export const setShuffleMode = (mode: ShuffleMode): void => {
 export const removeFromQueue = async (index: number): Promise<void> => {
   const status = useStatusStore();
   if (index < 0 || index >= queue.queueLength.value) return;
+  if (ownsTogetherPlayback()) {
+    const track = queue.getQueueItem(index)?.track;
+    if (track) await editTogetherQueue({ action: "remove", songId: track.id });
+    return;
+  }
   const isCurrentPlaying = index === status.playIndex;
   queue.removeFromQueue(index);
   if (index < status.playIndex) {
@@ -1071,6 +1133,10 @@ export const insertToQueue = (
   afterIndex?: number,
   context?: PlaybackContext,
 ): number => {
+  if (ownsTogetherPlayback()) {
+    void addTogetherTracks([item]);
+    return -1;
+  }
   const status = useStatusStore();
   const len = queue.queue.value.length;
   const raw = afterIndex ?? status.playIndex + 1;
@@ -1108,6 +1174,10 @@ export const insertManyToQueue = (
   context?: PlaybackContext,
 ): number => {
   if (items.length === 0) return 0;
+  if (ownsTogetherPlayback()) {
+    void addTogetherTracks(items);
+    return 0;
+  }
   const status = useStatusStore();
   const seen = new Set(queue.queue.value.map((track) => track.id));
   const fresh: Track[] = [];
@@ -1129,6 +1199,10 @@ export const insertManyToQueue = (
  * 如果是当前正在播放的歌曲则继续播放，不重新加载
  */
 export const playNow = async (item: Track, context?: PlaybackContext): Promise<void> => {
+  if (ownsTogetherPlayback()) {
+    await playTogetherTrack(item);
+    return;
+  }
   // 接收端不能自主插歌播放：由主机决定播放内容
   if (isLanSyncReceiver() && !isApplyingRemoteState()) return;
   const status = useStatusStore();
@@ -1194,6 +1268,21 @@ export const playFiles = async (filePaths: string[]): Promise<void> => {
  * @param toIndex - 目标位置
  */
 export const moveInQueue = (fromIndex: number, toIndex: number): void => {
+  if (ownsTogetherPlayback()) {
+    const ids = queue.queue.value.map((track) => track.id);
+    if (
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= ids.length ||
+      toIndex >= ids.length ||
+      fromIndex === toIndex
+    )
+      return;
+    const [songId] = ids.splice(fromIndex, 1);
+    ids.splice(toIndex, 0, songId);
+    void editTogetherQueue({ action: "move", songId, beforeId: ids[toIndex + 1] });
+    return;
+  }
   const status = useStatusStore();
   queue.moveInQueue(fromIndex, toIndex);
   // 根据移动方向调整 playIndex

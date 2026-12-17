@@ -17,6 +17,13 @@ import IconLucideEyeOff from "~icons/lucide/eye-off";
 import IconLucideDroplet from "~icons/lucide/droplet";
 import IconLucideMinus from "~icons/lucide/minus";
 import IconLucidePlus from "~icons/lucide/plus";
+import IconLucideHeadphones from "~icons/lucide/headphones";
+import {
+  useTogetherDialog,
+  useTogetherActive,
+  useTogetherEnabled,
+} from "@/composables/useTogetherDialog";
+import { useTogetherStore } from "@/stores/together";
 
 const props = withDefaults(
   defineProps<{
@@ -41,6 +48,17 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const status = useStatusStore();
 const settings = useSettingsStore();
+const togetherDialog = useTogetherDialog();
+const together = useTogetherStore();
+const togetherEnabled = useTogetherEnabled();
+const togetherActive = useTogetherActive();
+
+/** 打开一起听面板并收起当前弹层；未开启功能时没有入口 */
+const openTogether = (): void => {
+  open.value = false;
+  emit("update:open", false);
+  togetherDialog.show();
+};
 
 const isMobile = computed(() => props.variant === "mobile");
 const isLandscape = computed(() => props.landscape === true);
@@ -285,6 +303,21 @@ const onVolumeChange = (val: number): void => {
     </template>
 
     <div class="qa-panel" :class="popoverCover ? 'qa-panel--cover' : 'qa-panel--plain'">
+      <!-- 一起听入口：各播放器布局共用此菜单 -->
+      <div v-if="togetherEnabled" class="qa-group">
+        <div class="qa-group-title">{{ t("together.title") }}</div>
+        <button type="button" class="qa-row qa-row--action" @click="openTogether">
+          <span class="qa-row-label">
+            <IconLucideHeadphones :size="18" class="qa-row-icon" />
+            <span>{{ t(togetherActive ? "together.viewRoom" : "together.inviteFriend") }}</span>
+          </span>
+          <span v-if="togetherActive" class="qa-row-value">
+            {{ t(`together.status.${together.snapshot.status}`) }}
+          </span>
+        </button>
+      </div>
+      <div v-if="togetherEnabled" class="qa-divider" />
+
       <!-- 快捷开关组 -->
       <div class="qa-group">
         <div class="qa-group-title">{{ t("quickToggle.group.quick") }}</div>
@@ -623,6 +656,16 @@ const onVolumeChange = (val: number): void => {
   gap: 4px;
   height: auto;
   padding: 6px 8px 8px;
+}
+
+.qa-row--action {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 .qa-row-head {

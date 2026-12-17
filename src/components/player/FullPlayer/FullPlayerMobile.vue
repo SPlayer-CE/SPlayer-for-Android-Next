@@ -28,6 +28,8 @@ import QueuePanel from "./QueuePanel.vue";
 import QualityControl from "@/components/player/QualityControl.vue";
 import { usePlaybackTime } from "@/composables/usePlaybackTime";
 import { useOrientationTransition } from "@/composables/useOrientationTransition";
+import { useTogetherEnabled } from "@/composables/useTogetherDialog";
+import { useTogetherPresence } from "@/composables/useTogetherPresence";
 import { getCurrentTime } from "@/services/playback";
 import { queueLength } from "@/stores/queue";
 import IconFavorite from "~icons/material-symbols/favorite-rounded";
@@ -66,6 +68,13 @@ const {
 } = usePlaylistPicker();
 const { isAndroidTablet, isAndroidPhone, isPortrait, isPhoneLandscape, height } =
   useResponsiveLayout();
+const togetherEnabled = useTogetherEnabled();
+const { active: togetherActive } = useTogetherPresence();
+/** 全屏播放页的一起听头像：竖屏与横屏四套布局共用同一开关 */
+const showTogetherFull = computed(
+  () =>
+    togetherEnabled.value && togetherActive.value && settings.player.togetherAvatarsInFullPlayer,
+);
 
 const {
   isPlaying,
@@ -1262,7 +1271,20 @@ watch(
     <!-- 手机横屏：按播放器布局分流四种形态 -->
     <div v-if="isPhoneLandscape" class="landscape-layout" :class="`is-layout-${playerLayout}`">
       <!-- 左：封面 + 歌曲信息 -->
-      <div class="landscape-left">
+      <div class="landscape-left" :class="{ 'has-together': showTogetherFull }">
+        <!-- 全屏封面布局下封面铺满左栏，头像叠在封面顶部 -->
+        <TogetherAudience
+          v-if="playerLayout === 'fullCover'"
+          class="landscape-audience is-overlay"
+          :class="{ 'is-visible': showTogetherFull }"
+          :visible="showTogetherFull"
+        />
+        <TogetherAudience
+          v-else
+          class="landscape-audience"
+          :class="{ 'is-visible': showTogetherFull }"
+          :visible="showTogetherFull"
+        />
         <div ref="landscapeCoverRef" class="landscape-cover" data-stagger="cover">
           <PlayerCover />
         </div>
@@ -1528,7 +1550,12 @@ watch(
       }"
     >
       <div class="mobile-page info-page">
-        <div class="cover-region">
+        <div class="cover-region" :class="{ 'has-together': showTogetherFull }">
+          <TogetherAudience
+            class="portrait-audience"
+            :class="{ 'is-visible': showTogetherFull }"
+            :visible="showTogetherFull"
+          />
           <div ref="infoCoverRef" class="cover-shell">
             <PlayerCover />
           </div>
@@ -1994,6 +2021,7 @@ watch(
 }
 
 .cover-region {
+  position: relative;
   display: flex;
   width: 100%;
   min-height: clamp(220px, calc(var(--page-zoom-100vh, 100vh) * 0.42), 360px);
@@ -2002,11 +2030,44 @@ watch(
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
+  transition:
+    min-height var(--together-duration) var(--together-easing),
+    margin-top var(--together-duration) var(--together-easing);
+}
+
+/* 一起听：封面上方腾出头像行，封面同步缩小，底边位置不变 */
+.cover-region.has-together {
+  min-height: clamp(160px, calc(var(--page-zoom-100vh, 100vh) * 0.42 - 104px), 256px);
+  margin-top: calc(156px + var(--mobile-safe-top, var(--safe-area-top, 0px)));
+}
+
+.portrait-audience {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  right: 0;
+  padding-bottom: 12px;
+  opacity: 0;
+  transform: translateY(12px) scale(0.9);
+  pointer-events: none;
+  transition:
+    opacity var(--together-duration) var(--together-easing),
+    transform var(--together-duration) var(--together-easing);
+}
+
+.portrait-audience.is-visible {
+  opacity: 1;
+  transform: none;
 }
 
 .cover-shell {
   position: relative;
   width: clamp(240px, 72vw, 380px);
+  transition: width var(--together-duration) var(--together-easing);
+}
+
+.cover-region.has-together .cover-shell {
+  width: clamp(180px, 52vw, 256px);
 }
 
 .lyric-sheet-open .cover-shell {
@@ -2839,6 +2900,7 @@ watch(
 }
 
 .landscape-left {
+  position: relative;
   width: 38%;
   height: 100%;
   display: flex;
@@ -2848,6 +2910,43 @@ watch(
   padding: 8px 16px 6px;
   gap: 12px;
   transform: translateX(var(--landscape-cover-offset-x, 52px));
+}
+
+/* 一起听头像行：非全屏封面布局占用左栏顶部，全屏封面布局叠在封面之上 */
+.landscape-audience {
+  --together-avatar-size: clamp(28px, 9vh, 40px);
+  flex-shrink: 0;
+  opacity: 0;
+  transform: translateY(-8px) scale(0.9);
+  pointer-events: none;
+  transition:
+    opacity var(--together-duration) var(--together-easing),
+    transform var(--together-duration) var(--together-easing);
+}
+
+.landscape-audience.is-visible {
+  opacity: 1;
+  transform: none;
+}
+
+.landscape-audience :deep(p) {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.landscape-audience.is-overlay {
+  position: absolute;
+  top: 10px;
+  left: 0;
+  right: 0;
+  z-index: 2;
+}
+
+/* 头像行占位后封面收小，避免矮屏下把歌曲信息挤出左栏 */
+.landscape-layout.is-layout-classic .landscape-left.has-together .landscape-cover,
+.landscape-layout.is-layout-apple .landscape-left.has-together .landscape-cover {
+  max-width: 176px;
 }
 
 .landscape-cover {

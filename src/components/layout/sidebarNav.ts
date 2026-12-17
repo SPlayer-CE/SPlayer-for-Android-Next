@@ -11,6 +11,7 @@ import IconLucideStar from "~icons/lucide/star";
 import IconLucideHistory from "~icons/lucide/history";
 import IconLucideDownload from "~icons/lucide/download";
 import IconLucideCloud from "~icons/lucide/cloud";
+import IconLucideMessageCircle from "~icons/lucide/message-circle";
 
 /** 侧边栏固定导航项元数据 */
 export interface SidebarNavEntry {
@@ -41,6 +42,12 @@ const SIDEBAR_NAV_ENTRIES: SidebarNavEntry[] = [
   { key: "/download", labelKey: "nav.download", icon: IconLucideDownload, hideable: true },
   { key: "/streaming", labelKey: "nav.streaming", icon: IconLucideLibrary, hideable: true },
   { key: "/history", labelKey: "nav.history", icon: IconLucideHistory, hideable: true },
+  {
+    key: "/messages",
+    labelKey: "nav.messages",
+    icon: IconLucideMessageCircle,
+    hideable: true,
+  },
 ];
 
 /** key → 导航项元数据 */

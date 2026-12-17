@@ -153,12 +153,21 @@ object AudioCacheProvider {
         .setCache(cache)
         .setFragmentSize(Long.MAX_VALUE)
 
+    // 限速必须包在上游 HTTP 数据源上：预取链路后续要把 CacheDataSource 交给 CacheWriter，
+    // 若把限速包在 CacheDataSource 外层会导致强转失败，整条预取链路形同虚设
+    val upstreamFactory =
+      if (throttle) {
+        DataSource.Factory { ThrottledDataSource(httpFactory.createDataSource()) }
+      } else {
+        httpFactory
+      }
+
     return DataSource.Factory {
       val cf =
         CacheDataSource
           .Factory()
           .setCache(cache)
-          .setUpstreamDataSourceFactory(httpFactory)
+          .setUpstreamDataSourceFactory(upstreamFactory)
           .setCacheKeyFactory { spec -> resolveCacheKey(spec.uri) }
           .setFlags(
             if (blockOnCache) {
@@ -172,8 +181,7 @@ object AudioCacheProvider {
       } else {
         Log.w(TAG, "low disk: audio cache write disabled (read-only)")
       }
-      val ds = cf.createDataSource()
-      if (throttle) ThrottledDataSource(ds) else ds
+      cf.createDataSource()
     }
   }
 

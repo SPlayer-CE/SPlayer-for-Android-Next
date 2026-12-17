@@ -13,6 +13,9 @@ export const DYNAMIC_ISLAND_BASE_HEIGHT = 40;
 /** 默认配置 */
 export const defaultSystemConfig: SystemConfig = {
   player: {
+    togetherEnabled: false,
+    togetherAutoRecommend: true,
+    togetherSongSource: "recommended",
     autoPlay: false,
     rememberLastTrack: true,
     fadeEnabled: true,

@@ -237,7 +237,9 @@
       "album": "Go to album [{id}]",
       "artist": "Go to artist [{id}]",
       "playlist": "Go to playlist [{id}]"
-    }
+    },
+    "messages": "Friend Messages",
+    "openSidebar": "Open sidebar"
   },
   "recognition": {
     "title": "Music Recognition",
@@ -885,7 +887,8 @@
       "backupReset": "Backup & Reset",
       "debug": "Debug",
       "preset": "OCD Settings",
-      "envInfo": "Environment Info"
+      "envInfo": "Environment Info",
+      "listenTogether": "Listen Together"
     },
     "about": {
       "checkUpdate": "Check for Updates",
@@ -928,9 +931,9 @@
       "description": "Show alias and other subtitle info in song list"
     },
     "exportRecentLogs": {
-      "label": "Export Recent Logs",
-      "description": "Collect this session's logs to attach when reporting an issue",
-      "done": "Logs exported: {{name}}",
+      "label": "Export Diagnostic Logs",
+      "description": "Collect device info, playback state, WebView logs and logcat; upload the exported file to your issue",
+      "done": "Log exported. Attach the file to your issue",
       "failed": "Failed to export logs, please try again"
     },
     "rememberLastTrack": {
@@ -1846,6 +1849,10 @@
       "label": "Wavy Progress Bar",
       "description": "Use Android 13 style wavy animation for the playback progress bar"
     },
+    "advancedEffects": {
+      "label": "Advanced Visual Effects (High Performance) (Beta)",
+      "description": "Enable experimental high-end visual effects such as Liquid Glass, requiring higher GPU performance"
+    },
     "appIcon": {
       "label": "Icon Color",
       "description": "Switch the launcher icon color with automatic dark/light mode support; the home screen icon may take a moment to refresh",
@@ -2340,9 +2347,18 @@
         "homepage": "Homepage"
       },
       "grant": {
-        "network": { "label": "Network", "desc": "Can make network requests" },
-        "control": { "label": "Control", "desc": "Can control the player" },
-        "ui": { "label": "Interface", "desc": "Can extend or modify the app interface" }
+        "network": {
+          "label": "Network",
+          "desc": "Can make network requests"
+        },
+        "control": {
+          "label": "Control",
+          "desc": "Can control the player"
+        },
+        "ui": {
+          "label": "Interface",
+          "desc": "Can extend or modify the app interface"
+        }
       }
     },
     "pluginManager": {
@@ -2491,6 +2507,29 @@
       "button": "Clear All",
       "confirmTitle": "Clear all database caches?",
       "confirmDesc": "All database caches above will be cleared. This cannot be undone."
+    },
+    "togetherEnabled": {
+      "label": "Enable Listen Together",
+      "description": "Adds a Listen Together entry to the player quick actions menu; nothing is available while off"
+    },
+    "togetherAutoRecommend": {
+      "label": "Auto-continue with recommendations",
+      "description": "Appends room or account recommendations when the room queue ends; a member takes over if the host is unresponsive"
+    },
+    "togetherSongSource": {
+      "label": "Auto-continue source",
+      "description": "Prefers candidates returned by the room, then the account daily recommendations",
+      "recommended": "My recommendations",
+      "room": "Room recommendations",
+      "history": "Play history"
+    },
+    "togetherAvatarsInBar": {
+      "label": "Show together avatars in the player bar",
+      "description": "Replaces the small cover with member avatars; avatars overlap once joined"
+    },
+    "togetherAvatarsInFullPlayer": {
+      "label": "Show together avatars in the full player",
+      "description": "Shows members and listening time next to the cover in portrait and all landscape layouts"
     }
   },
   "collection": {
@@ -2638,6 +2677,183 @@
       "trackNumber": "Track No.",
       "discNumber": "Disc No.",
       "lyrics": "Embedded Lyrics"
+    }
+  },
+  "together": {
+    "title": "Listen Together",
+    "viewRoom": "View room",
+    "inviteFriend": "Invite a friend",
+    "waitingFriend": "Waiting for your friend…",
+    "reconnecting": "Reconnecting to the room…",
+    "listening": "Listening together",
+    "duration": "Listened together for {hours} h {minutes} min",
+    "inviteDescription": "Pick a friend to invite, or copy a link to share.",
+    "friendId": "Friend NCM ID",
+    "chooseFriend": "Choose a friend",
+    "loadingFriends": "Loading friends…",
+    "friendsUnavailable": "Friend list unavailable; enter the friend ID instead.",
+    "moreFriends": "Load more friends",
+    "mutualFriends": "Mutual friends",
+    "followingFriends": "Following",
+    "followersFriends": "Followers",
+    "invite": "Invite",
+    "createAndCopy": "Create and copy invite",
+    "copyLink": "Copy invite link",
+    "shareText": "Sharing my headphones, let us listen together!",
+    "pasteLink": "Paste a Listen Together invite link",
+    "joinByLink": "Join by link",
+    "checkInvites": "Check received invites",
+    "noInvites": "No pending invites",
+    "accept": "Accept",
+    "ncmOnly": "Listen Together only plays NCM songs",
+    "retry": "Reconnect",
+    "externalRoom": "This account is already in another room",
+    "externalRoomHint": "Take over playback on this device, or end the original room and invite again.",
+    "takeOver": "Take over room",
+    "takeOverHint": "This app will take over playback and heartbeats for the current room.",
+    "closeExternal": "End original room",
+    "closeExternalHint": "End the current room? Other members will be affected.",
+    "pushMode": "Song source",
+    "recommendedMode": "My recommendations",
+    "roomRecommendedMode": "Room recommendations",
+    "queueMode": "Play history",
+    "heartMode": "Recommend by both tastes",
+    "heartModeActive": "Taste recommendations active",
+    "playlistOnly": "Room playlist only (host)",
+    "playlistOnlyHint": "Auto recommendations are off; only the room playlist plays. You can still add songs manually.",
+    "heartModeHint": "The server updates room songs by both tastes. Pick another source to turn it off and restore the normal room playlist.",
+    "noRoomRecommendations": "The room has no recommendations yet; use your own or play history.",
+    "noAvailableSongs": "No songs to add; try another source.",
+    "recommend": "Load recommendations",
+    "queue": "Room playlist",
+    "availableSongs": "Available songs",
+    "add": "Add",
+    "addToRoom": "Add to Listen Together",
+    "addedToRoom": "Added to the room",
+    "adding": "Adding to the room…",
+    "addList": "Add list to the room",
+    "addLoadedSongs": "Add loaded songs to the room",
+    "useRoomAdd": "During Listen Together, use \"Add to Listen Together\" in the song menu",
+    "nowPlaying": "Now playing",
+    "memberRole": "Member · follows the room",
+    "memberAddingHint": "You can add songs. The host handles auto-continue first; this device follows the room playlist.",
+    "memberWaiting": "Waiting for the next room song; this device takes over if the room stays silent.",
+    "leave": "Leave Listen Together",
+    "login": "Log in to your NCM account to use Listen Together",
+    "openBrowser": "Open the link in a browser",
+    "linkFallback": "This invite could not be resolved. You can continue in a browser.",
+    "previewTitle": "A friend invited you",
+    "previewFrom": "{name} invited you to listen together",
+    "invitationSong": "Song at the time of invite",
+    "previewLoading": "Reading invite details…",
+    "noInvitationSong": "This invite has no readable song info; room songs sync after joining.",
+    "inviteExpired": "This invite has expired or the room cannot be joined.",
+    "viewCurrentRoom": "View current room",
+    "status": {
+      "alone": "Not in a room",
+      "waiting": "Waiting for a friend",
+      "togetherOwner": "Host",
+      "together": "Listening together",
+      "timeout": "Room timed out"
+    },
+    "errors": {
+      "auth-required": "Session expired, please log in again",
+      "offline": "Network unavailable, try again later",
+      "rate-limited": "Too many operations, try again later",
+      "account-changed": "Account changed, reopen Listen Together",
+      "account-mismatch": "This account is not in that room",
+      "invalid-input": "Invalid input",
+      "invalid-response": "The server returned unsupported data",
+      "already-in-room": "Leave the current room first",
+      "invitation-expired": "The invite expired, ask your friend to invite again",
+      "invalid-song": "That song is not available for the room",
+      "already-in-queue": "The song is already in the room playlist",
+      "queue-full": "The room playlist reached the 500-song limit",
+      "cancelled": "Cancelled",
+      "invalid-position": "Position exceeds the song length",
+      "operation-unknown": "Result unknown; refresh to verify instead of retrying",
+      "room-not-owned": "This room is not taken over on this device yet",
+      "room-operation-failed": "The server did not confirm the room operation",
+      "room-add-unconfirmed": "The added songs are not confirmed yet; check the room playlist later. The request was not resent.",
+      "room-expired": "The room or heartbeat expired, please rejoin",
+      "room-changed": "The room changed, confirm and try again",
+      "no-room-song": "No room song available",
+      "room-songs-only": "Only NCM songs in the room queue can play during Listen Together",
+      "room-audio-unavailable": "This account cannot play the room song right now; paused without falling back to other sources",
+      "invalid-room-response": "The room returned unsupported data, refresh later",
+      "room-invite-owner-only": "Only the host can send room invites",
+      "disabled": "Listen Together is turned off",
+      "together-unavailable": "Listen Together is not available in this environment",
+      "busy": "Busy, try again shortly",
+      "room-next-unconfirmed": "The next song is not confirmed; switch manually. Unknown commands are not resent.",
+      "no-new-room-songs": "No new NCM songs to add",
+      "room-current-song": "The current song is kept; switch songs before removing it.",
+      "heart-recommendation-unavailable": "Taste recommendations are unavailable; check membership, room state and permissions.",
+      "heart-change-unconfirmed": "The server accepted the mode change but the room is not confirmed yet; check later, nothing was resent."
+    }
+  },
+  "social": {
+    "title": "Friend Messages",
+    "refresh": "Refresh",
+    "readAll": "Mark all read",
+    "more": "Load more",
+    "older": "Load older messages",
+    "newMessages": "New messages, jump to latest",
+    "back": "Back to conversations",
+    "compose": "Write a message…",
+    "send": "Send",
+    "login": "Log in to your NCM account to see messages",
+    "empty": "No messages yet",
+    "invite": "Listen Together invite",
+    "inviteService": "NCM · Listen Together",
+    "inviteActionHint": "Accept to join the room",
+    "accept": "Accept",
+    "dismiss": "Ignore on this device",
+    "invitationDismissed": "Invite ignored on this device",
+    "unsupported": "Unsupported message",
+    "unsupportedHint": "This card format is not supported yet; check the official client.",
+    "retrySend": "Resend this message",
+    "joined": "Joined the room",
+    "delivery": {
+      "sent": "Sent",
+      "sending": "Sending",
+      "failed": "Failed",
+      "unknown": "Result unknown, refresh history to verify"
+    },
+    "cards": {
+      "song": "Song",
+      "album": "Album",
+      "artist": "Artist",
+      "playlist": "Playlist",
+      "program": "Program",
+      "mv": "MV",
+      "topic": "Topic",
+      "user": "User",
+      "radio": "Radio",
+      "image": "Image",
+      "general": "Card"
+    },
+    "image": {
+      "retry": "Image failed to load, tap to retry",
+      "open": "Open original"
+    },
+    "errors": {
+      "auth-required": "Session expired, please log in again",
+      "offline": "Network unavailable, try again later",
+      "rate-limited": "Sending too fast, try again later",
+      "busy": "Busy, try again shortly",
+      "empty-message": "Enter a non-empty message",
+      "message-too-long": "Messages cannot exceed 500 characters",
+      "send-unknown": "Result unknown; refresh history to verify instead of resending",
+      "send-failed": "Send failed, draft kept",
+      "account-changed": "Account changed, reopen the conversation",
+      "invalid-input": "Invalid input",
+      "invalid-response": "The server returned unsupported data",
+      "duplicate-client-id": "Already submitted, do not resend",
+      "invalid-read-time": "Read time exceeds loaded messages",
+      "unsupported-invitation": "This invite cannot be ignored here",
+      "disabled": "Friend messages are turned off",
+      "social-unavailable": "Friend messages are not available in this environment"
     }
   }
 }

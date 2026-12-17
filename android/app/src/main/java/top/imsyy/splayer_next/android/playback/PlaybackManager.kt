@@ -42,6 +42,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -277,6 +278,15 @@ class PlaybackManager private constructor(
   @Volatile
   private var remoteMode = false
 
+  /**
+   * 一起听房间模式：播放权威在房间状态机。
+   *
+   * 歌曲播完不自治切歌（改为上抛 ended 交由房间决定下一首）；通知栏、耳机与系统媒体控件的
+   * 播放/暂停/切歌/跳转一律上送 JS 走房间指令，避免本机操作绕过房间同步。
+   */
+  @Volatile
+  private var togetherRoomMode = false
+
   @Volatile
   private var remoteIsPlaying = false
 
@@ -383,11 +393,19 @@ class PlaybackManager private constructor(
           KeyEvent.KEYCODE_MEDIA_NEXT -> handleSessionAction(PlaybackConstants.ACTION_NEXT)
           KeyEvent.KEYCODE_MEDIA_PREVIOUS -> handleSessionAction(PlaybackConstants.ACTION_PREVIOUS)
           KeyEvent.KEYCODE_MEDIA_PLAY -> {
-            play()
+            if (togetherRoomMode) {
+              emitCustomAction("play", null, null, null, null, true, null)
+            } else {
+              play()
+            }
             true
           }
           KeyEvent.KEYCODE_MEDIA_PAUSE -> {
-            pause()
+            if (togetherRoomMode) {
+              emitCustomAction("pause", null, null, null, null, true, null)
+            } else {
+              pause()
+            }
             true
           }
           KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> {
@@ -405,6 +423,7 @@ class PlaybackManager private constructor(
    */
   private var lastDiagPositionMs = -1L
   private var lastDiagProgressAt = 0L
+  private var lastStallLogAt = 0L
   private val stallDiagRunnable =
     object : Runnable {
       override fun run() {
@@ -415,19 +434,47 @@ class PlaybackManager private constructor(
           if (lastDiagPositionMs < 0) {
             lastDiagPositionMs = pos
             lastDiagProgressAt = now
+            lastStallLogAt = now
           } else if (pos != lastDiagPositionMs) {
             lastDiagPositionMs = pos
             lastDiagProgressAt = now
-          } else if (now - lastDiagProgressAt >= STALL_DIAG_MS) {
-            val host = sanitizeHostForLog(currentSource)
-            Log.w(
-              TAG,
-              "stall diag: pos=$pos state=${p.playbackState} " +
-                "buffered=${p.bufferedPercentage} loading=${p.totalBufferedDuration} " +
-                "host=$host playWhenReady=${p.playWhenReady} " +
-                "suppressors=${p.playbackSuppressionReason}",
-            )
-            lastDiagProgressAt = now
+            lastStallLogAt = now
+            // 位置真正推进过安全距离后才清空管道重建计数，避免弱网补一点就清零、允许无限重建
+            if (bufferingRecoveryAnchorMs >= 0L &&
+              pos - bufferingRecoveryAnchorMs >= BUFFERING_RECOVERY_RESET_MS
+            ) {
+              bufferingRecoveries = 0
+              bufferingRecoveryAnchorMs = -1L
+              stallErrorEmitted = false
+            }
+          } else {
+            if (now - lastStallLogAt >= STALL_DIAG_MS) {
+              val host = sanitizeHostForLog(currentSource)
+              Log.w(
+                TAG,
+                "stall diag: pos=$pos state=${p.playbackState} " +
+                  "buffered=${p.bufferedPercentage} loading=${p.totalBufferedDuration} " +
+                  "host=$host playWhenReady=${p.playWhenReady} " +
+                  "suppressors=${p.playbackSuppressionReason}",
+              )
+              lastStallLogAt = now
+            }
+            // 播放态（非 BUFFERING）但位置长久不推进：解码/音频输出或连接半死，同样重建管道自救
+            if (now - lastDiagProgressAt >= PLAYBACK_STALL_REBUILD_MS) {
+              if (bufferingRecoveries >= BUFFERING_MAX_RECOVERIES) {
+                if (!stallErrorEmitted) {
+                  stallErrorEmitted = true
+                  clearSecondaryLoadsForRecovery()
+                  Log.w(TAG, "playback stall watchdog exhausted, emit error")
+                  emitError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "playback stalled")
+                  updateNotification()
+                }
+              } else {
+                rebuildPlaybackPipeline("playback stalled")
+              }
+              lastDiagProgressAt = now
+              lastDiagPositionMs = max(0L, p.currentPosition)
+            }
           }
         } else {
           lastDiagPositionMs = -1L
@@ -440,9 +487,16 @@ class PlaybackManager private constructor(
     object : Runnable {
       override fun run() {
         val p = player
-        if (p != null && p.isPlaying) {
-          emitProgressChanged()
-          refreshCarBluetoothLyric()
+        if (p != null) {
+          // 播放缓冲低于安全水位时后台下载/预取同样让路，避免与播放流抢占带宽
+          PlaybackBandwidthLimiter.setPlaybackBuffering(
+            p.playbackState == Player.STATE_BUFFERING ||
+              (p.isPlaying && p.totalBufferedDuration < PREFETCH_BUFFER_GUARD_MS),
+          )
+          if (p.isPlaying) {
+            emitProgressChanged()
+            refreshCarBluetoothLyric()
+          }
         }
         if (p != null && p.currentMediaItem != null) {
           playbackHandler.postDelayed(this, 250L)
@@ -451,37 +505,82 @@ class PlaybackManager private constructor(
     }
 
   /**
-   * BUFFERING 看门狗：涓流/半死连接下 ExoPlayer 永不报错会永久缓冲，这里限时兜底。
-   * 超时先重建播放器管道（不断流时最有效的自救），仍无恢复则上抛 error 走既有恢复链。
+   * BUFFERING / 播放停滞看门狗：涓流、半死连接或输出停摆下 ExoPlayer 永不报错会永久卡住，这里限时兜底。
+   * 超时先按当前 URL 重建播放管道（断开旧连接重新拉流），仍无恢复则上抛 error 走既有恢复链。
    */
   private var bufferingRecoveries = 0
+
+  /** 最近一次管道重建时的位置；位置推进超过重置距离后才清零重建计数。 */
+  private var bufferingRecoveryAnchorMs = -1L
+  private var stallErrorEmitted = false
+
+  /** 清掉非当前播放流的次要加载通道，避免重建/恢复时继续抢占带宽与并发连接。 */
+  private fun clearSecondaryLoadsForRecovery() {
+    cancelPromotion()
+    AudioCacheProvider.cancelFullDownload()
+    cancelSongCacheDownload()
+    releaseNextTrackPreload()
+  }
+
+  /**
+   * 就地按当前 URL 重建播放链并回到原位置。
+   * ExoPlayer 在 STATE_BUFFERING 下 prepare() 是空操作（仅 STATE_IDLE 生效），
+   * 必须重设媒体项才能真正断开僵死连接、重新拉流。
+   * @param reason 触发原因（写入诊断日志）
+   * @return 重建动作是否已下发
+   */
+  private fun rebuildPlaybackPipeline(reason: String): Boolean {
+    val p = player ?: return false
+    val source = currentSource
+    if (source.isEmpty()) return false
+    bufferingRecoveries++
+    val positionMs = max(0L, p.currentPosition)
+    bufferingRecoveryAnchorMs = positionMs
+    Log.w(
+      TAG,
+      "pipeline rebuild($reason) attempt=$bufferingRecoveries pos=$positionMs " +
+        "state=${p.playbackState} buffered=${p.totalBufferedDuration} " +
+        "host=${sanitizeHostForLog(source)}",
+    )
+    clearSecondaryLoadsForRecovery()
+    return try {
+      p.setMediaItem(buildMediaItem(source, currentMetadata))
+      p.prepare()
+      if (positionMs > 0L) {
+        p.seekTo(positionMs)
+        beginPendingSeek(positionMs)
+      }
+      p.play()
+      updateNotification()
+      emitPlaybackState(true)
+      true
+    } catch (e: Exception) {
+      Log.w(TAG, "pipeline rebuild failed", e)
+      false
+    }
+  }
+
   private val bufferingWatchdogRunnable =
     object : Runnable {
       override fun run() {
         val p = player
         if (p == null || p.playbackState != Player.STATE_BUFFERING) return
+        // 暂停后停在 BUFFERING 属正常态，不触发自救；恢复播放后继续计时
+        if (!p.playWhenReady) {
+          startBufferingWatchdog()
+          return
+        }
         if (bufferingRecoveries >= BUFFERING_MAX_RECOVERIES) {
           cancelBufferingWatchdog()
+          clearSecondaryLoadsForRecovery()
           Log.w(TAG, "buffering watchdog exhausted, emit error")
           emitError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "buffering timeout")
           updateNotification()
           return
         }
-        bufferingRecoveries++
-        Log.w(TAG, "buffering watchdog timeout, re-prepare attempt=$bufferingRecoveries")
-        // 自救前先清场：整曲下载 / 离线缓存下载的连接会与重建后的播放流继续抢占
-        cancelPromotion()
-        AudioCacheProvider.cancelFullDownload()
-        cancelSongCacheDownload()
-        try {
-          p.prepare()
-          p.play()
-        } catch (e: Exception) {
-          Log.w(TAG, "buffering watchdog re-prepare failed", e)
+        if (rebuildPlaybackPipeline("buffering timeout")) {
+          startBufferingWatchdog()
         }
-        updateNotification()
-        emitPlaybackState(true)
-        playbackHandler.postDelayed(this, BUFFERING_WATCHDOG_TIMEOUT_MS)
       }
     }
 
@@ -519,11 +618,26 @@ class PlaybackManager private constructor(
     private const val PROMOTE_AFTER_MS = 10_000L
     private const val NATIVE_ERROR_RECOVERY_MAX_ATTEMPTS = 2
 
-    /** 连续 BUFFERING 超过此时长视为 stall，先轻量重建播放器管道自救。 */
-    private const val BUFFERING_WATCHDOG_TIMEOUT_MS = 20_000L
+    /** 连续 BUFFERING 超过此时长视为 stall，重建播放管道自救。 */
+    private const val BUFFERING_WATCHDOG_TIMEOUT_MS = 10_000L
 
     /** 看门狗连续自救上限；耗尽后上抛 error，由前端复位加载态并提示。 */
     private const val BUFFERING_MAX_RECOVERIES = 2
+
+    /** 重建后位置推进达到该距离才清零自救计数，避免弱网下无限重建或误伤后续真正的新卡顿。 */
+    private const val BUFFERING_RECOVERY_RESET_MS = 10_000L
+
+    /** 播放态（非 BUFFERING）位置停滞超过此时长同样按重建管道自救。 */
+    private const val PLAYBACK_STALL_REBUILD_MS = 5_000L
+
+    /** 播放缓冲低于该水位时暂停后台预取/缓存下载，给播放流让出带宽。 */
+    private const val PREFETCH_BUFFER_GUARD_MS = 15_000L
+
+    /** ExoPlayer 默认 LoadControl 参数：弱网下缩短起播与欠流后的无声等待。 */
+    private const val LOAD_CONTROL_MIN_BUFFER_MS = 30_000
+    private const val LOAD_CONTROL_MAX_BUFFER_MS = 50_000
+    private const val LOAD_CONTROL_BUFFER_FOR_PLAYBACK_MS = 1_500
+    private const val LOAD_CONTROL_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 3_000
 
     /** 预加载下一曲开头的时长（微秒；PreloadStatus 参数单位为 us）。 */
     private const val PRELOAD_RANGE_US = 10_000_000L
@@ -542,6 +656,10 @@ class PlaybackManager private constructor(
       instance ?: synchronized(this) {
         instance ?: PlaybackManager(context).also { instance = it }
       }
+
+    /** 已创建的播放引擎实例；未初始化时返回 null，避免日志导出顺手拉起播放线程。 */
+    @JvmStatic
+    fun getExistingInstance(): PlaybackManager? = instance
 
     /** 通知渠道（幂等创建），Service 主线程升级前台与引擎初始化共用。 */
     @JvmStatic
@@ -848,6 +966,10 @@ class PlaybackManager private constructor(
     releaseNextTrackPreload()
     beginPendingSeek(safePositionMs)
     remoteMode = false
+    // 手动 seek 是打断僵死缓冲的恢复手段，给看门狗一轮全新的自救机会
+    bufferingRecoveries = 0
+    bufferingRecoveryAnchorMs = -1L
+    stallErrorEmitted = false
 
     val p = player
     if (p != null) {
@@ -858,6 +980,9 @@ class PlaybackManager private constructor(
         p.playWhenReady = wasPlaying
       } else {
         p.seekTo(safePositionMs)
+      }
+      if (p.playbackState == Player.STATE_BUFFERING && p.playWhenReady) {
+        startBufferingWatchdog()
       }
     }
 
@@ -915,6 +1040,7 @@ class PlaybackManager private constructor(
     queueCurrentIndex: Int,
     repeatMode: String,
     fmRecentSongIds: List<Long>,
+    togetherRoomModeState: Boolean,
   ) = onPlaybackThread {
     updateQueueContextInternal(
       likedState,
@@ -927,6 +1053,7 @@ class PlaybackManager private constructor(
       queueCurrentIndex,
       repeatMode,
       fmRecentSongIds,
+      togetherRoomModeState,
     )
   }
 
@@ -942,6 +1069,7 @@ class PlaybackManager private constructor(
     queueCurrentIndex: Int,
     repeatMode: String,
     fmRecentSongIds: List<Long>,
+    togetherRoomModeState: Boolean,
   ) {
     liked = likedState
     currentMetadata.liked = likedState
@@ -950,6 +1078,7 @@ class PlaybackManager private constructor(
     controllerEnabled = controllerEnabledState
     desktopLyricButtonEnabled = desktopLyricButtonEnabledState
     desktopLyricEnabled = desktopLyricEnabledState
+    togetherRoomMode = togetherRoomModeState
 
     playbackQueue.replace(
       queueTracks,
@@ -1195,6 +1324,67 @@ class PlaybackManager private constructor(
 
   fun buildState(): JSObject = onPlaybackThread { buildStateInternal() }
 
+  /** 收集播放引擎诊断快照，供日志导出定位卡顿、无声与状态异常。 */
+  fun describeDiagnostics(): String =
+    onPlaybackThread {
+      val lines = StringBuilder()
+      val p = player
+      lines.appendLine("引擎已初始化: ${p != null}")
+      if (p != null) {
+        lines.appendLine(
+          "播放状态: ${playerStateName(p.playbackState)} playWhenReady=${p.playWhenReady} " +
+            "isPlaying=${p.isPlaying} suppress=${p.playbackSuppressionReason}",
+        )
+        val durationMs = p.duration.takeIf { it > 0L } ?: getDurationMs()
+        lines.appendLine(
+          "进度: ${p.currentPosition} / $durationMs ms " +
+            "(buffered=${p.totalBufferedDuration}ms, ${p.bufferedPercentage}%)",
+        )
+        lines.appendLine(
+          "音量: ${p.volume} 倍速: ${p.playbackParameters.speed}",
+        )
+        lines.appendLine("播放列表: count=${p.mediaItemCount} index=${p.currentMediaItemIndex}")
+        p.playerError?.let { error ->
+          lines.appendLine(
+            "播放错误: code=${error.errorCode} cause=${error.cause?.javaClass?.simpleName ?: "none"}",
+          )
+        }
+      }
+      lines.appendLine(
+        "当前曲目: songId=${currentMetadata.songId} level=$songLevel " +
+          "host=${sanitizeHostForLog(currentSource)}",
+      )
+      lines.appendLine(
+        "队列: size=${playbackQueue.size()} index=${playbackQueue.getCurrentIndex()} " +
+          "repeat=${playbackQueue.getRepeatMode()} fm=$personalFmMode",
+      )
+      lines.appendLine(
+        "运行模式: remote=$remoteMode together=$togetherRoomMode liked=$liked " +
+          "webViewVisible=$webViewVisible serviceStarted=$serviceStarted",
+      )
+      lines.appendLine(
+        "自愈: bufferingRecoveries=$bufferingRecoveries anchorMs=$bufferingRecoveryAnchorMs " +
+          "stallErrorEmitted=$stallErrorEmitted stuckRebuildDone=$stuckRebuildDone " +
+          "nativeRecoveryAttempts=$nativeRecoveryAttempts urlExpireRetried=$urlExpireRetried",
+      )
+      lines.appendLine(
+        "缓存/预载: songCacheEnabled=$songCacheEnabled disableAiAudio=$disableAiAudio " +
+          "playSongDemo=$playSongDemo preloadedNext=${preloadedNextItem != null}",
+      )
+      val pendingSeek = if (pendingSeekPositionMs == C.TIME_UNSET) "-" else "$pendingSeekPositionMs ms"
+      lines.appendLine("待处理 seek: $pendingSeek; api host=${sanitizeHostForLog(apiBaseUrl)}")
+      lines.toString()
+    }
+
+  private fun playerStateName(state: Int): String =
+    when (state) {
+      Player.STATE_IDLE -> "IDLE"
+      Player.STATE_BUFFERING -> "BUFFERING"
+      Player.STATE_READY -> "READY"
+      Player.STATE_ENDED -> "ENDED"
+      else -> "UNKNOWN($state)"
+    }
+
   @Synchronized
   private fun buildStateInternal(): JSObject {
     ensureInitialized()
@@ -1326,14 +1516,19 @@ class PlaybackManager private constructor(
 
     when (action) {
       PlaybackConstants.ACTION_TOGGLE_PLAYBACK -> {
-        if (remoteMode) {
-          emitCustomAction(if (remoteIsPlaying) "pause" else "play", null, null, null, null, true, null)
+        if (remoteMode || togetherRoomMode) {
+          val playing = if (remoteMode) remoteIsPlaying else player?.isPlaying == true
+          emitCustomAction(if (playing) "pause" else "play", null, null, null, null, true, null)
         } else {
           val p = player ?: return
           if (p.isPlaying) pauseInternal() else playInternal()
         }
       }
       PlaybackConstants.ACTION_NEXT -> {
+        if (togetherRoomMode) {
+          emitCustomAction("next", null, null, null, null, true, null)
+          return
+        }
         val next = playbackQueue.advanceRaw(false)
         if (next != null) {
           resolveAndPlayAsync(next, "next", true, 5)
@@ -1346,6 +1541,10 @@ class PlaybackManager private constructor(
         Log.w(TAG, "advance returned null: queue empty or all skipped")
       }
       PlaybackConstants.ACTION_PREVIOUS -> {
+        if (togetherRoomMode) {
+          emitCustomAction("previous", null, null, null, null, true, null)
+          return
+        }
         if (personalFmMode) {
           // FM 无上一首语义，与 JS prevTrack 的 FM no-op 行为对齐
           Log.d(TAG, "previous ignored in personal fm mode")
@@ -1486,7 +1685,17 @@ class PlaybackManager private constructor(
       preloadManagerBuilder.buildExoPlayer(
         ExoPlayer
           .Builder(appContext, renderersFactory)
-          .setAudioAttributes(
+          .setLoadControl(
+            DefaultLoadControl
+              .Builder()
+              // 起播/欠流重缓冲门槛从默认 2.5s/5s 收敛，缩短弱网下的无声等待；最大缓冲仍保留 50s
+              .setBufferDurationsMs(
+                LOAD_CONTROL_MIN_BUFFER_MS,
+                LOAD_CONTROL_MAX_BUFFER_MS,
+                LOAD_CONTROL_BUFFER_FOR_PLAYBACK_MS,
+                LOAD_CONTROL_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+              ).build(),
+          ).setAudioAttributes(
             AudioAttributes
               .Builder()
               .setUsage(C.USAGE_MEDIA)
@@ -1513,12 +1722,13 @@ class PlaybackManager private constructor(
             // 缓冲期带宽最紧张：后台缓存/预取下载必须完全让路，否则会把播放缓冲抽干
             PlaybackBandwidthLimiter.setPlaybackBuffering(playbackState == Player.STATE_BUFFERING)
             if (playbackState == Player.STATE_READY) {
-              bufferingRecoveries = 0
               cancelBufferingWatchdog()
               calibrateDurationFromPlayer()
               // seek 收敛期间摘下的下一曲预载在缓冲补齐后重建（内部按 URL 判重，无变化即返回）
               scheduleNextTrackPreload()
             } else {
+              // 缓冲期先摘掉下一曲预载，给当前播放流让出带宽与连接；READY 后自动重建
+              releaseNextTrackPreload()
               startBufferingWatchdog()
             }
           }
@@ -1609,6 +1819,31 @@ class PlaybackManager private constructor(
 
         override fun seekToNextMediaItem() {
           handleSessionAction(PlaybackConstants.ACTION_NEXT)
+        }
+
+        // 房间模式下系统媒体控件（锁屏、车载等）不得直接驱动引擎，统一上送 JS 走房间指令
+        override fun play() {
+          if (togetherRoomMode) {
+            emitCustomAction("play", null, null, null, null, true, null)
+            return
+          }
+          super.play()
+        }
+
+        override fun pause() {
+          if (togetherRoomMode) {
+            emitCustomAction("pause", null, null, null, null, true, null)
+            return
+          }
+          super.pause()
+        }
+
+        override fun seekTo(positionMs: Long) {
+          if (togetherRoomMode) {
+            emitRoomSeek(positionMs)
+            return
+          }
+          super.seekTo(positionMs)
         }
       }
 
@@ -1818,6 +2053,8 @@ class PlaybackManager private constructor(
   }
 
   private fun handleAutoAdvanceOnEnded(): Boolean {
+    // 房间模式下续播由房间状态机决定（房主优先、房员等待），原生不得自行切歌
+    if (togetherRoomMode) return false
     val next = playbackQueue.advanceRaw(true)
     if (next != null) {
       resolveAndPlayAsync(next, "auto", true, 5)
@@ -1958,6 +2195,8 @@ class PlaybackManager private constructor(
     resolveTokenCounter.incrementAndGet()
     fmRefillGuard = false
     bufferingRecoveries = 0
+    bufferingRecoveryAnchorMs = -1L
+    stallErrorEmitted = false
     cancelBufferingWatchdog()
     stuckRebuildDone = false
     nativeRecoverySongId = 0L
@@ -2000,6 +2239,8 @@ class PlaybackManager private constructor(
     fmRefillGuard = false
     // 新曲开播：旧缓冲计数与僵死自救标记作废，看门狗由后续 READY/BUFFERING 状态重建
     bufferingRecoveries = 0
+    bufferingRecoveryAnchorMs = -1L
+    stallErrorEmitted = false
     cancelBufferingWatchdog()
     stuckRebuildDone = false
     nativeRecoverySongId = 0L
@@ -2089,6 +2330,12 @@ class PlaybackManager private constructor(
           if (preloadOnly) {
             Log.w(TAG, "preload resolve failed, keep player empty: index=$index")
             emitError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "preload resolve failed: index=$index")
+            return@post
+          }
+          // 房间歌曲不可播放时暂停并提示，不自动向对方切歌
+          if (togetherRoomMode) {
+            Log.w(TAG, "room track resolve failed: index=$index")
+            emitError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "room track resolve failed: index=$index")
             return@post
           }
           // 点击曲目解析失败：跳下一首（复用既有跳曲链路，重试 4 次）
@@ -2376,8 +2623,8 @@ class PlaybackManager private constructor(
         updateNotification()
         emitPlaybackState(true)
         emitProgressChanged()
-        nativeRecoverySongId = 0L
-        nativeRecoveryAttempts = 0
+        // 不再清零 nativeRecoveryAttempts：错误反复出现时保留次数约束，
+        // 防止无限重建循环；新曲开始播放时由 playFromQueue / preloadFromQueue 重置
         prefetchUpcomingUrls()
       }
     }
@@ -2899,6 +3146,8 @@ class PlaybackManager private constructor(
     errorCode: Int,
     message: String?,
   ) {
+    // 终局错误必须留痕：导出日志时才能定位「播放中途停住」的真实原因
+    Log.w(TAG, "emit error code=$errorCode msg=$message songId=${currentMetadata.songId} host=${sanitizeHostForLog(currentSource)}")
     plugin?.let {
       val payload = JSObject()
       payload.put("errorCode", errorCode)
@@ -2925,6 +3174,17 @@ class PlaybackManager private constructor(
       if (desktopLyricEnabledState != null) payload.put("desktopLyricEnabled", desktopLyricEnabledState)
       if (collapsedState != null) payload.put("collapsed", collapsedState)
       if (message != null) payload.put("message", message)
+      it.emitEvent("customAction", payload, true)
+    }
+  }
+
+  /** 房间模式下的系统进度跳转：位置交给 JS，由房间指令同步给其他成员。 */
+  private fun emitRoomSeek(positionMs: Long) {
+    plugin?.let {
+      val payload = JSObject()
+      payload.put("action", "seek")
+      payload.put("success", true)
+      payload.put("positionMs", max(0L, positionMs))
       it.emitEvent("customAction", payload, true)
     }
   }

@@ -5,6 +5,8 @@ import { useSettingsDialog } from "@/settings/useSettingsDialog";
 import { useWindowControls } from "@/composables/useWindowControls";
 import { useThemeStore } from "@/stores/theme";
 import { useUpdateStore } from "@/stores/update";
+import { useTogetherStore } from "@/stores/together";
+import { useMobileSidebar } from "@/composables/useMobileSidebar";
 import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import IconSun from "~icons/lucide/sun";
 import IconMoon from "~icons/lucide/moon";
@@ -13,6 +15,7 @@ import IconRefreshCw from "~icons/lucide/refresh-cw";
 import IconTerminal from "~icons/lucide/terminal";
 import IconSettings from "~icons/lucide/settings";
 import IconScaling from "~icons/lucide/scaling";
+import IconMenu from "~icons/lucide/menu";
 import IconWifi from "~icons/lucide/wifi";
 import LanSharePanel from "@/components/settings/custom/LanSharePanel.vue";
 
@@ -23,6 +26,8 @@ const theme = useThemeStore();
 const update = useUpdateStore();
 const { isBorderless } = useWindowControls();
 const { useMobileLayout } = useResponsiveLayout();
+const together = useTogetherStore();
+const mobileSidebar = useMobileSidebar();
 
 /** 界面缩放弹窗开关 */
 const uiZoomOpen = ref(false);
@@ -94,6 +99,22 @@ const onMenuSelect = (key: string): void => {
       </SButton>
       <NavSearch />
       <template v-if="useMobileLayout">
+        <SButton
+          class="app-no-drag relative"
+          variant="tertiary"
+          circle
+          :size="44"
+          :icon-size="20"
+          :aria-label="t('nav.openSidebar')"
+          @click="mobileSidebar.show()"
+        >
+          <template #icon><IconMenu /></template>
+          <span
+            v-if="together.socialUnread > 0"
+            class="absolute top-1.5 right-1.5 size-2 rounded-full bg-primary"
+            aria-hidden="true"
+          />
+        </SButton>
         <SButton
           class="app-no-drag"
           variant="tertiary"

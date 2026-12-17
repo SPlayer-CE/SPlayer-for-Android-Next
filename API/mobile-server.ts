@@ -38,6 +38,8 @@ import {
 } from "./config-store";
 import { handleAndroidPluginRoute } from "./plugins/android-routes";
 import { androidPluginRegistry } from "./plugins/android-registry";
+import { createSocialApi } from "./social";
+import { createTogetherApi } from "./together";
 
 const DEFAULT_PORT = Number(process.env["SP_API_PORT"] || process.env["VITE_SERVER_PORT"] || 6688);
 // Vite dev 模式下监听 0.0.0.0，局域网设备可访问；真机打包由 nodejs-mobile 自行管理
@@ -1195,6 +1197,20 @@ const setNeteaseSessionCookie = (cookie: string): void => {
   neteaseSessionCookie = cookie;
   persistNeteaseSession(cookie);
 };
+
+/** 一起听房间与私信只读当前登录态；Cookie 变化时由各自服务自行释放。 */
+const socialApi = createSocialApi({
+  getCookie: () => neteaseSessionCookie,
+  notify: (title, body) => {
+    void callKotlinCacheDb("/api/notify/local", { title, body });
+  },
+});
+const togetherApi = createTogetherApi({
+  getCookie: () => neteaseSessionCookie,
+  inbox: () => socialApi.inbox(),
+  visible: (value) => socialApi.setVisible(value),
+  unread: () => socialApi.unread(),
+});
 
 // 模块加载即尝试加载持久化的 cookie，确保任何 callNeteaseApi 在第一次执行前都能拿到
 loadPersistedNeteaseSession();
@@ -2769,12 +2785,33 @@ export const startEmbeddedApiServer = async () => {
         return;
       }
 
+      // ── 一起听房间与私信：凭据路由，仅本机 WebView 可调用 ──
+      if (pathname.startsWith("/api/together/") || pathname.startsWith("/api/social/")) {
+        if (!isAllowedLocalOrigin(getHeaderValue(request.headers.origin))) {
+          sendJson(request, response, 403, { ok: false, error: "forbidden" });
+          return;
+        }
+        if (request.method !== "POST") {
+          sendJson(request, response, 405, { ok: false, error: "method not allowed" });
+          return;
+        }
+        const together = pathname.startsWith("/api/together/");
+        const prefix = together ? "/api/together/" : "/api/social/";
+        const operation = pathname.slice(prefix.length);
+        const payload = together
+          ? await togetherApi.handle(operation, body)
+          : await socialApi.handle(operation, body);
+        sendJson(request, response, 200, payload);
+        return;
+      }
+
       if (pathname === "/api/apis/clearSession") {
         if (!isAllowedLocalOrigin(getHeaderValue(request.headers.origin))) {
           sendJson(request, response, 403, { ok: false, error: "forbidden" });
           return;
         }
         setNeteaseSessionCookie("");
+        socialApi.stop();
         sendJson(request, response, 200, { ok: true });
         return;
       }

@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { useStatusStore } from "@/stores/status";
 import { useBackClosable } from "@/composables/useAndroidBack";
+import { useSettingsStore } from "@/stores/settings";
 import QueuePopover from "@/components/list/QueuePopover.vue";
 
 const status = useStatusStore();
+const settings = useSettingsStore();
+const liquidGlassEnabled = computed(() => settings.appearance.advancedEffects);
 const { mobileQueueOpen } = storeToRefs(status);
 
 /** Android 返回键关闭队列浮层 */
@@ -81,7 +84,12 @@ const onPointerEnd = (event: PointerEvent): void => {
       leave-active-class="transition-opacity duration-220 ease-in"
       leave-to-class="opacity-0"
     >
-      <div v-if="mobileQueueOpen" class="mobile-queue-mask" @click="close" />
+      <div
+        v-if="mobileQueueOpen"
+        class="mobile-queue-mask"
+        :class="liquidGlassEnabled ? 'mobile-queue-mask--glass' : ''"
+        @click="close"
+      />
     </Transition>
 
     <!-- 列表 sheet：从底部滑入 -->
@@ -95,6 +103,7 @@ const onPointerEnd = (event: PointerEvent): void => {
         v-if="mobileQueueOpen"
         ref="sheetRef"
         class="mobile-queue-sheet"
+        :class="liquidGlassEnabled ? 'liquid-glass-popup' : ''"
         :style="sheetStyle"
         @pointerdown.stop="onPointerDown"
         @pointermove.stop="onPointerMove"
@@ -122,6 +131,12 @@ const onPointerEnd = (event: PointerEvent): void => {
   background: rgb(0 0 0 / 0.55);
   backdrop-filter: blur(2px);
   -webkit-backdrop-filter: blur(2px);
+}
+
+.mobile-queue-mask--glass {
+  background: rgb(0 0 0 / 0.24);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .mobile-queue-sheet {

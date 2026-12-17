@@ -18,9 +18,12 @@ import type {
   DynamicIslandSettings,
 } from "@shared/types/settings";
 import type { AiModelState, AiModelSaveInput } from "@shared/types/ai";
+import type { TogetherResult } from "@shared/types/together";
+import type { SocialResult } from "@shared/types/social";
 import type { CloudUploadResult, PickedSong } from "@shared/types/cloudUpload";
 import type { CjkTransformMode } from "@shared/types/opencc";
 import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
+import { getFormattedDiagnosticLogs } from "@/utils/diagnosticLog";
 import { AndroidLibrary, type AndroidLibraryPlugin } from "@/plugins/androidLibrary";
 import { AndroidDownload, type AndroidDownloadPlugin } from "@/plugins/androidDownload";
 import { AndroidLocalLyric, type AndroidLocalLyricPlugin } from "@/plugins/androidLocalLyric";
@@ -299,7 +302,7 @@ function getAndroidClipboard(): AndroidClipboardPlugin {
 }
 
 interface AndroidLogExportPlugin {
-  exportRecentLogs: () => Promise<{
+  exportRecentLogs: (options?: { frontendLogs?: string }) => Promise<{
     path: string;
     name: string;
     /** 走「保存到文件」分支且用户已选定位置 */
@@ -451,7 +454,7 @@ const ensureAndroidEmbeddedApiReady = async (): Promise<void> => {
   throw new Error("[bridge] embedded API is not ready");
 };
 
-async function apiFetch<T = unknown>(path: string, init?: RequestInit): Promise<T> {
+async function apiFetch<T = unknown>(path: string, init?: RequestInit, retry = true): Promise<T> {
   if (!bridgePort) throw new Error("[bridge] API port not set, call setApiPort() first");
   await ensureAndroidEmbeddedApiReady();
   const url = apiUrl(path);
@@ -486,7 +489,7 @@ async function apiFetch<T = unknown>(path: string, init?: RequestInit): Promise<
       // 必须 await：否则 res.json() 的 SyntaxError 会绕过 try-catch 成为未捕获 rejection
       return await res.json();
     } catch (error) {
-      if (shouldRetryApiFetch(error, method, path) && attempt < API_FETCH_RETRIES) {
+      if (retry && shouldRetryApiFetch(error, method, path) && attempt < API_FETCH_RETRIES) {
         await new Promise<void>((resolve) =>
           window.setTimeout(resolve, API_FETCH_RETRY_DELAY_MS * (attempt + 1)),
         );
@@ -551,6 +554,19 @@ async function apiPost<T = unknown>(path: string, body: unknown): Promise<T> {
     headers: { "Content-Type": "application/json; charset=utf-8" },
     body: JSON.stringify(body),
   });
+}
+
+/** 单次 POST：连接失败也不重试，避免一起听写请求在结果未知时被重放。 */
+async function apiPostOnce<T = unknown>(path: string, body: unknown): Promise<T> {
+  return apiFetch<T>(
+    path,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify(body),
+    },
+    false,
+  );
 }
 
 function apiUrl(path: string): string {
@@ -2135,6 +2151,12 @@ const bridge = {
         callback({ type: "error", error: String(payload.message ?? "native error") });
       };
 
+      // 原生诊断（URL 过期重试 / 音频缓存预取中止等）只发事件，接进日志便于导出排查
+      const onDiagnosticLog = (data: unknown) => {
+        const payload = data as Record<string, unknown>;
+        console.warn(`[bridge:android] diagnostic ${String(payload.tag ?? "")}`, payload.message);
+      };
+
       const onVisualizerData = (data: unknown) => {
         const payload = data as Record<string, unknown>;
         const fftB64 = payload.fftB64 as string;
@@ -2163,12 +2185,14 @@ const bridge = {
           const p3 = await plugin.addListener("ended", onEnded);
           const p4 = await plugin.addListener("error", onError);
           const p5 = await plugin.addListener("visualizerData", onVisualizerData);
+          const p6 = await plugin.addListener("diagnosticLog", onDiagnosticLog);
           listeners.push(
             Promise.resolve(p1),
             Promise.resolve(p2),
             Promise.resolve(p3),
             Promise.resolve(p4),
             Promise.resolve(p5),
+            Promise.resolve(p6),
           );
           console.info("[bridge:android] player listeners registered");
         } catch (error) {
@@ -2263,7 +2287,7 @@ const bridge = {
     /** 切换桌面图标颜色变体 */
     setAppIcon: (icon: AndroidAppIconVariant): Promise<void> =>
       isAndroidNative ? getAndroidAppIcon().setIcon({ icon }) : Promise.resolve(),
-    /** 导出最近日志（收集 logcat 后走系统分享，无分享目标时退化为保存到文件） */
+    /** 导出最近日志（环境信息 + 播放状态 + 前端日志 + logcat，走系统分享，无分享目标时退化为保存到文件） */
     exportRecentLogs: (): Promise<{
       path: string;
       name: string;
@@ -2271,7 +2295,7 @@ const bridge = {
       cancelled?: boolean;
     }> =>
       isAndroidNative
-        ? getAndroidLogExport().exportRecentLogs()
+        ? getAndroidLogExport().exportRecentLogs({ frontendLogs: getFormattedDiagnosticLogs() })
         : Promise.reject(new Error("LOG_EXPORT_ANDROID_ONLY")),
   },
 
@@ -3607,6 +3631,30 @@ const bridge = {
     submitPcm: (pcm) => submitRecognitionPcm(pcm),
     onEvent: (callback) => subscribeRecognition(callback),
   } satisfies RecognitionApi,
+
+  // ── together ────────────────────────────────────────────────────────────────
+  together: {
+    /**
+     * 调用内嵌 API 的一起听接口。
+     * 请求只发一次：写操作结果未知时由房间状态机只读对账，绝不在传输层重放。
+     */
+    call: <T>(
+      operation: string,
+      body: Record<string, unknown> = {},
+    ): Promise<TogetherResult<T> & { rev?: number }> =>
+      isAndroid
+        ? apiPostOnce<TogetherResult<T> & { rev?: number }>(`/api/together/${operation}`, body)
+        : Promise.resolve({ ok: false as const, error: "together-unavailable" }),
+  },
+
+  // ── social ──────────────────────────────────────────────────────────────────
+  social: {
+    /** 调用内嵌 API 的私信接口；请求只发一次，写操作不在传输层重放。 */
+    call: <T>(operation: string, body: Record<string, unknown> = {}): Promise<SocialResult<T>> =>
+      isAndroid
+        ? apiPostOnce<SocialResult<T>>(`/api/social/${operation}`, body)
+        : Promise.resolve({ ok: false as const, error: "social-unavailable" }),
+  },
 
   // ── lanShare（局域网分享模式）──────────────────────────────────────────────
   lanShare: {

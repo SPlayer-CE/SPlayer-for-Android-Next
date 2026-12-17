@@ -13,7 +13,7 @@ const exportRecentLogs = async (): Promise<void> => {
   try {
     const result = await bridge.android.exportRecentLogs();
     if (result.cancelled) return;
-    toast.success(i18n.global.t("settings.exportRecentLogs.done", { name: result.name }));
+    toast.success(i18n.global.t("settings.exportRecentLogs.done"));
   } catch (error) {
     console.warn("[settings] export recent logs failed", error);
     toast.error(i18n.global.t("settings.exportRecentLogs.failed"));

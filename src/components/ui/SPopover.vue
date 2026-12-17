@@ -2,6 +2,10 @@
 import { usePopupZIndex } from "@/composables/useZIndex";
 import { isAndroid } from "@/services/bridge";
 import { useBackClosable } from "@/composables/useAndroidBack";
+import { useSettingsStore } from "@/stores/settings";
+
+const settings = useSettingsStore();
+const liquidGlassEnabled = computed(() => settings.appearance.advancedEffects);
 
 export interface SPopoverProps {
   /** 弹出位置 */
@@ -165,7 +169,9 @@ const bridgeClasses = computed(() =>
           'rounded-xl shadow-lg p-3 text-sm data-[state=open]:animate-popover-in data-[state=closed]:animate-popover-out',
           cover
             ? 'bg-black/55 backdrop-blur-xl backdrop-saturate-160 border border-solid border-white/10 text-cover'
-            : 'bg-surface-bright text-on-surface',
+            : liquidGlassEnabled
+              ? 'liquid-glass-popup text-on-surface'
+              : 'bg-surface-bright text-on-surface',
           bridgeClasses,
           contentClass,
         ]"

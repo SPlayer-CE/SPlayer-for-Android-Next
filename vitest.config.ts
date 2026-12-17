@@ -28,7 +28,7 @@ export default defineConfig({
   ],
   test: {
     environment: "happy-dom",
-    include: ["src/**/*.spec.ts", "docs/**/*.spec.ts"],
+    include: ["src/**/*.spec.ts", "docs/**/*.spec.ts", "API/**/*.spec.ts"],
     clearMocks: true,
     restoreMocks: true,
   },

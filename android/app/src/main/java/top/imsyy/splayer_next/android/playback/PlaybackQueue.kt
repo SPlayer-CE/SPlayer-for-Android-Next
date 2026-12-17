@@ -348,6 +348,9 @@ class PlaybackQueue {
   @Synchronized
   fun getRepeatMode(): RepeatMode = repeatMode
 
+  /** 当前播放索引；队列为空时为 -1 */
+  fun getCurrentIndex(): Int = currentIndex
+
   @Synchronized
   fun isEmpty(): Boolean = tracks.isEmpty()
 

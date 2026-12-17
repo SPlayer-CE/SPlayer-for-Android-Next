@@ -237,7 +237,9 @@
       "album": "前往专辑「{id}」",
       "artist": "前往歌手「{id}」",
       "playlist": "前往歌单「{id}」"
-    }
+    },
+    "messages": "好友消息",
+    "openSidebar": "打开侧边栏"
   },
   "recognition": {
     "title": "听歌识曲",
@@ -884,7 +886,8 @@
       "backupReset": "备份与重置",
       "debug": "调试",
       "preset": "强迫症配置",
-      "envInfo": "环境信息"
+      "envInfo": "环境信息",
+      "listenTogether": "一起听歌"
     },
     "about": {
       "checkUpdate": "检查更新",
@@ -927,9 +930,9 @@
       "description": "歌曲列表中显示别名等副标题信息"
     },
     "exportRecentLogs": {
-      "label": "导出最近日志",
-      "description": "收集本次运行的日志，便于反馈问题时一并附上",
-      "done": "日志已导出：{{name}}",
+      "label": "导出诊断日志",
+      "description": "收集设备环境、播放状态、WebView 日志与 logcat，反馈问题时请将导出的文件上传到 Issue",
+      "done": "日志已导出，请将文件附在 Issue 中",
       "failed": "日志导出失败，请重试"
     },
     "rememberLastTrack": {
@@ -1845,6 +1848,10 @@
       "label": "波浪进度条",
       "description": "播放进度条使用 Android 13 风格的波浪动画效果"
     },
+    "advancedEffects": {
+      "label": "高级视觉效果 (高性能) (Beta)",
+      "description": "开启后启用 Liquid Glass 液态玻璃等实验性高级视觉效果，需要较高的 GPU 性能"
+    },
     "appIcon": {
       "label": "图标颜色",
       "description": "切换桌面图标配色，自动适配深浅色模式；更换后桌面图标可能需要片刻刷新",
@@ -2499,6 +2506,29 @@
       "button": "清空全部",
       "confirmTitle": "清空全部数据库缓存？",
       "confirmDesc": "将删除上方全部数据库缓存，操作不可恢复"
+    },
+    "togetherEnabled": {
+      "label": "启用一起听",
+      "description": "开启后在播放器的快捷操作菜单中加入一起听入口；关闭后不提供任何一起听功能"
+    },
+    "togetherAutoRecommend": {
+      "label": "推荐自动续歌",
+      "description": "房间歌单播到末尾时追加房间推荐或本账号推荐；房主无响应时由房员接续，不改变房间身份"
+    },
+    "togetherSongSource": {
+      "label": "自动补歌来源",
+      "description": "优先使用房间返回的推荐候选，其次是本账号每日推荐",
+      "recommended": "我的推荐",
+      "room": "房间推荐",
+      "history": "播放历史"
+    },
+    "togetherAvatarsInBar": {
+      "label": "播放栏显示一起听头像",
+      "description": "一起听时以成员头像替换小封面，加入后头像叠合"
+    },
+    "togetherAvatarsInFullPlayer": {
+      "label": "全屏播放页显示一起听头像",
+      "description": "在封面旁显示成员与一起听时长，竖屏与横屏各布局同步生效"
     }
   },
   "collection": {
@@ -2646,6 +2676,183 @@
       "trackNumber": "音轨号",
       "discNumber": "碟号",
       "lyrics": "内嵌歌词"
+    }
+  },
+  "together": {
+    "title": "一起听歌",
+    "viewRoom": "查看房间",
+    "inviteFriend": "邀请好友一起听",
+    "waitingFriend": "等待好友加入中…",
+    "reconnecting": "正在恢复房间连接…",
+    "listening": "正在一起听歌",
+    "duration": "一起听了 {hours} 小时 {minutes} 分钟",
+    "inviteDescription": "选择好友发送邀请，或复制链接分享给好友。",
+    "friendId": "好友的 NCM ID",
+    "chooseFriend": "选择好友",
+    "loadingFriends": "正在加载好友…",
+    "friendsUnavailable": "好友列表暂不可用，可填写好友 ID。",
+    "moreFriends": "加载更多好友",
+    "mutualFriends": "互关好友",
+    "followingFriends": "我的关注",
+    "followersFriends": "我的粉丝",
+    "invite": "邀请好友",
+    "createAndCopy": "建房并复制邀请",
+    "copyLink": "复制邀请链接",
+    "shareText": "我的耳机分你一半，和我一起听歌吧～",
+    "pasteLink": "粘贴一起听邀请链接",
+    "joinByLink": "通过链接加入",
+    "checkInvites": "检查收到的邀请",
+    "noInvites": "暂无待接受的邀请",
+    "accept": "接受",
+    "ncmOnly": "一起听仅播放 NCM 歌曲",
+    "retry": "重新连接",
+    "externalRoom": "此账号已在另一个房间",
+    "externalRoomHint": "你可以在本机接管播放，或结束原房间后重新邀请好友。",
+    "takeOver": "接管房间",
+    "takeOverHint": "将由本应用接管当前房间的播放和心跳。",
+    "closeExternal": "结束原房间",
+    "closeExternalHint": "确认结束当前房间？其他成员也会受到影响。",
+    "pushMode": "歌曲来源",
+    "recommendedMode": "我的推荐",
+    "roomRecommendedMode": "房间推荐",
+    "queueMode": "播放历史",
+    "heartMode": "根据双方口味推荐",
+    "heartModeActive": "心动推荐中",
+    "playlistOnly": "仅播放房间歌单（房主）",
+    "playlistOnlyHint": "自动推荐已关闭，仅播放房间歌单。仍可从其他页面手动添加歌曲。",
+    "heartModeHint": "房间歌曲由服务端按双方口味更新。选择其他来源可关闭心动推荐并恢复普通房间歌单。",
+    "noRoomRecommendations": "房间暂未提供推荐，可先使用我的推荐或播放历史。",
+    "noAvailableSongs": "暂无可添加的歌曲，可切换歌曲来源。",
+    "recommend": "加载推荐",
+    "queue": "房间歌单",
+    "availableSongs": "可添加歌曲",
+    "add": "加入",
+    "addToRoom": "添加到一起听",
+    "addedToRoom": "已添加到一起听房间",
+    "adding": "正在添加到一起听…",
+    "addList": "将列表添加到一起听",
+    "addLoadedSongs": "将已加载歌曲添加到一起听",
+    "useRoomAdd": "一起听期间，请从歌曲菜单选择“添加到一起听”",
+    "nowPlaying": "正在播放",
+    "memberRole": "房员 · 跟随房间播放",
+    "memberAddingHint": "可手动添加歌曲。自动续歌由房主优先处理，本机跟随房间歌单更新。",
+    "memberWaiting": "正在等待房间下一首；长时间未更新时，本机按续歌规则尝试接续。",
+    "leave": "离开一起听",
+    "login": "登录 NCM 账号后使用一起听",
+    "openBrowser": "用浏览器打开该链接",
+    "linkFallback": "暂时无法解析这条一起听邀请。你可以在浏览器中打开链接继续。",
+    "previewTitle": "好友邀请你一起听歌",
+    "previewFrom": "{name} 邀请你一起听歌",
+    "invitationSong": "邀请时的歌曲",
+    "previewLoading": "正在读取邀请信息…",
+    "noInvitationSong": "此邀请未提供可读取的歌曲信息，加入后同步房间歌曲。",
+    "inviteExpired": "该邀请已失效或房间暂不可加入。",
+    "viewCurrentRoom": "查看当前房间",
+    "status": {
+      "alone": "未加入房间",
+      "waiting": "等待好友",
+      "togetherOwner": "房主",
+      "together": "一起听中",
+      "timeout": "房间已超时"
+    },
+    "errors": {
+      "auth-required": "登录已过期，请重新登录",
+      "offline": "网络不可用，请稍后重试",
+      "rate-limited": "操作过于频繁，请稍后再试",
+      "account-changed": "账号已切换，请重新打开一起听",
+      "account-mismatch": "当前账号不在该房间中",
+      "invalid-input": "输入格式不正确",
+      "invalid-response": "服务端返回了未支持的数据",
+      "already-in-room": "请先离开当前一起听房间",
+      "invitation-expired": "邀请已过期，请让好友重新邀请",
+      "invalid-song": "歌曲不在房间可用范围内",
+      "already-in-queue": "歌曲已在房间歌单中",
+      "queue-full": "房间歌单已达到 500 首上限",
+      "cancelled": "操作已取消",
+      "invalid-position": "进度超过歌曲时长",
+      "operation-unknown": "请求结果不明，请刷新核实，避免重复操作",
+      "room-not-owned": "当前房间尚未由本应用接管，请先接管或退出原房间",
+      "room-operation-failed": "房间操作未被服务器确认",
+      "room-add-unconfirmed": "暂未在房间确认本次加歌，请稍后查看房间歌单；未重复发送加歌请求。",
+      "room-expired": "房间或心跳已失效，请重新加入",
+      "room-changed": "房间状态已改变，请重新确认后操作",
+      "no-room-song": "暂无可用的房间歌曲",
+      "room-songs-only": "一起听期间仅能播放房间队列中的 NCM 歌曲",
+      "room-audio-unavailable": "本账号暂时无法播放房间歌曲，已暂停；不会使用其他平台或插件替代音源",
+      "invalid-room-response": "房间返回了未支持的数据格式，请稍后刷新",
+      "room-invite-owner-only": "仅房主可以发送房间邀请",
+      "disabled": "一起听功能已关闭",
+      "together-unavailable": "当前环境不支持一起听",
+      "busy": "正在处理，请稍后重试",
+      "room-next-unconfirmed": "下一首尚未确认，可手动切歌；不会重复发送结果未知的指令。",
+      "no-new-room-songs": "没有可添加的新 NCM 歌曲",
+      "room-current-song": "当前正在播放的歌曲会保留，请先切换歌曲再移除。",
+      "heart-recommendation-unavailable": "暂时无法开启心动推荐，请确认会员资格、房间状态及操作权限。",
+      "heart-change-unconfirmed": "服务器已受理推荐模式切换，房间状态暂未确认；请稍后查看，未重复发送。"
+    }
+  },
+  "social": {
+    "title": "好友消息",
+    "refresh": "刷新",
+    "readAll": "清除未读",
+    "more": "加载更多",
+    "older": "加载更早消息",
+    "newMessages": "有新消息，跳到最新",
+    "back": "返回会话列表",
+    "compose": "输入消息…",
+    "send": "发送",
+    "login": "登录 NCM 账号后查看消息",
+    "empty": "暂无消息",
+    "invite": "一起听邀请",
+    "inviteService": "NCM · 一起听",
+    "inviteActionHint": "接受后加入对方房间",
+    "accept": "接受",
+    "dismiss": "在本机忽略",
+    "invitationDismissed": "已在本机忽略邀请",
+    "unsupported": "暂不支持的消息",
+    "unsupportedHint": "此消息的原生卡片格式尚未适配，可在官方客户端查看。",
+    "retrySend": "重新发送此消息",
+    "joined": "已加入一起听房间",
+    "delivery": {
+      "sent": "已发送",
+      "sending": "发送中",
+      "failed": "发送失败",
+      "unknown": "结果未知，请刷新历史核对"
+    },
+    "cards": {
+      "song": "歌曲",
+      "album": "专辑",
+      "artist": "歌手",
+      "playlist": "歌单",
+      "program": "声音",
+      "mv": "MV",
+      "topic": "文章",
+      "user": "用户",
+      "radio": "播客",
+      "image": "图片",
+      "general": "消息卡片"
+    },
+    "image": {
+      "retry": "图片加载失败，点击重试",
+      "open": "查看原图"
+    },
+    "errors": {
+      "auth-required": "登录已过期，请重新登录",
+      "offline": "网络不可用，请稍后重试",
+      "rate-limited": "发送过于频繁，请稍后再试",
+      "busy": "正在处理，请稍后重试",
+      "empty-message": "请输入非空消息",
+      "message-too-long": "消息不能超过 500 字",
+      "send-unknown": "发送结果未知，请刷新历史核对，避免重复发送",
+      "send-failed": "发送失败，草稿已保留",
+      "account-changed": "账号已切换，请重新打开会话",
+      "invalid-input": "输入格式不正确",
+      "invalid-response": "服务端返回了未支持的数据",
+      "duplicate-client-id": "消息已提交，请勿重复发送",
+      "invalid-read-time": "已读时间超出已加载的消息",
+      "unsupported-invitation": "此邀请无法在本机忽略",
+      "disabled": "好友消息已关闭",
+      "social-unavailable": "当前环境不支持好友消息"
     }
   }
 }

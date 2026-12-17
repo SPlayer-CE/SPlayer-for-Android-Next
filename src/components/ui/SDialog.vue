@@ -2,6 +2,10 @@
 import type { CSSProperties } from "vue";
 import { usePopupZIndex } from "@/composables/useZIndex";
 import { useBackClosable } from "@/composables/useAndroidBack";
+import { useSettingsStore } from "@/stores/settings";
+
+const settings = useSettingsStore();
+const liquidGlassEnabled = computed(() => settings.appearance.advancedEffects);
 
 export interface SDialogProps {
   /** 控制打开状态（v-model:open） */
@@ -135,7 +139,7 @@ useBackClosable(isOpen, {
         :style="{ zIndex: activeZIndex }"
         :class="[
           'fixed inset-0 data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out',
-          cover ? 'bg-black/50' : 'bg-black/40',
+          cover ? 'bg-black/50' : liquidGlassEnabled ? 'bg-black/22' : 'bg-black/40',
         ]"
       />
       <DialogContent
@@ -151,7 +155,9 @@ useBackClosable(isOpen, {
           'focus:outline-none',
           cover
             ? 'bg-black/55 backdrop-blur-xl backdrop-saturate-160 border border-solid border-white/10 text-cover'
-            : 'bg-surface-alt border border-solid border-outline-variant/30 text-on-surface',
+            : liquidGlassEnabled
+              ? 'liquid-glass-popup text-on-surface'
+              : 'bg-surface-alt border border-solid border-outline-variant/30 text-on-surface',
         ]"
         @open-auto-focus="handleOpenAutoFocus"
       >

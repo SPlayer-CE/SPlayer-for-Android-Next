@@ -128,6 +128,7 @@ export const useSettingsStore = defineStore(
       fontFamily: "",
       showPerformanceMonitor: false,
       wavyProgressBar: true,
+      advancedEffects: false,
       pageZoom: 100,
       androidDeviceModeOverride: "auto",
       appIcon: "green",
@@ -175,6 +176,8 @@ export const useSettingsStore = defineStore(
       showProgressLyric: false,
       snapToLyric: false,
       showLyricInBar: true,
+      togetherAvatarsInBar: true,
+      togetherAvatarsInFullPlayer: true,
       preloadNextTrack: false,
       searchPlayBehavior: "current",
     });

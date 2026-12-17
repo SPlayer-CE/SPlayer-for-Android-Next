@@ -1,14 +1,28 @@
 <script setup lang="ts">
 import { isAndroid } from "@/services/bridge";
+import bridge, { ensureNotificationPermission } from "@/services/bridge";
 import { useAndroidBack } from "@/composables/useAndroidBack";
 import { useImmersive } from "@/composables/useImmersive";
 import { useResponsiveLayout, deviceModeOverride } from "@/composables/useResponsiveLayout";
 import { useSettingsStore } from "@/stores/settings";
+import { useUserStore } from "@/stores/user";
+import { useTogetherStore } from "@/stores/together";
+import { useSocialStore } from "@/stores/social";
+import { useTogetherDialog, useTogetherEnabled } from "@/composables/useTogetherDialog";
 import { initLanSyncHost } from "@/composables/useLanSyncHost";
 import { usePageZoom } from "@/composables/usePageZoom";
+import {
+  extractTogetherShare,
+  parseTogetherLink,
+  parseTogetherSongId,
+} from "@shared/utils/togetherLink";
 
 const { deviceMode, layoutMode, isSmallWindow } = useResponsiveLayout();
 const settingsStore = useSettingsStore();
+const userStore = useUserStore();
+const together = useTogetherStore();
+const social = useSocialStore();
+const togetherEnabled = useTogetherEnabled();
 
 // Android CSS 页面缩放
 usePageZoom();
@@ -96,9 +110,69 @@ useAndroidBack();
 
 // Android 沉浸式模式：隐藏状态栏与底部导航栏
 useImmersive();
+
+// ── 一起听（Beta）：开关关闭或未登录时不启动轮询，也没有任何入口 ──
+watch(
+  [togetherEnabled, () => userStore.profile?.userId],
+  ([enabled]) => {
+    if (enabled && userStore.profile) {
+      // 后台收到邀请需要系统通知；Android 13+ 首次开启时申请权限
+      void ensureNotificationPermission();
+      together.start();
+      // 后台只拉会话列表，用于识别别人发来的新邀请
+      social.setBackground(true);
+    } else {
+      together.disable();
+      social.setBackground(false);
+    }
+  },
+  { immediate: true },
+);
+
+/** 前台恢复时识别剪贴板里的一起听邀请；短链需跳转解析，留给面板内的粘贴入口。 */
+let clipboardChecking = false;
+let lastClipboardUrl = "";
+const checkClipboardInvite = async (): Promise<void> => {
+  const dialog = useTogetherDialog();
+  if (
+    !togetherEnabled.value ||
+    !userStore.profile ||
+    clipboardChecking ||
+    dialog.open.value ||
+    document.visibilityState !== "visible"
+  )
+    return;
+  clipboardChecking = true;
+  try {
+    const text = await bridge.system.readClipboardText();
+    const share = extractTogetherShare(text ?? "");
+    if (!share || share.url === lastClipboardUrl) return;
+    const invitation = parseTogetherLink(share.url);
+    if (!invitation || invitation.inviterId === String(userStore.profile?.userId)) return;
+    lastClipboardUrl = share.url;
+    dialog.showInvitation({
+      url: share.url,
+      marked: share.marked,
+      invitation,
+      songId: parseTogetherSongId(share.url),
+    });
+  } catch {
+    /* 剪贴板访问失败不影响播放器启动。 */
+  } finally {
+    clipboardChecking = false;
+  }
+};
+onMounted(() => {
+  document.addEventListener("visibilitychange", checkClipboardInvite);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener("visibilitychange", checkClipboardInvite);
+  together.stop();
+});
 </script>
 
 <template>
   <AppBackground />
   <RouterView />
+  <TogetherDialog />
 </template>
