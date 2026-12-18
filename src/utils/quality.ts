@@ -1,4 +1,4 @@
-import type { AudioQuality } from "@shared/types/player";
+import type { AudioQuality, Track } from "@shared/types/player";
 
 /** 音质等级 */
 export type QualityLevel = "hi-res" | "lossless" | "hq" | "sq" | "lq";
@@ -70,3 +70,63 @@ export const isLosslessQuality = (quality: AudioQuality | undefined): boolean =>
   const level = getQualityLevel(quality);
   return level === "hi-res" || level === "lossless";
 };
+
+/**
+ * 当前播放音质展示
+ * 仅用于当前播放 UI，对齐用户本次请求的档位，避免沿用歌曲详情里的最高可用品质
+ * @param songLevel - 用户设置的播放音质档位
+ * @returns 对应的音质元数据
+ */
+export const getNeteasePlaybackQuality = (songLevel: QualityLevel): AudioQuality => {
+  switch (songLevel) {
+    case "lq":
+      return {
+        codec: "mp3",
+        sampleRate: 44100,
+        bitsPerSample: 16,
+        bitRate: 128000,
+        channels: 2,
+      };
+    case "sq":
+      return {
+        codec: "mp3",
+        sampleRate: 44100,
+        bitsPerSample: 16,
+        bitRate: 192000,
+        channels: 2,
+      };
+    case "hq":
+      return {
+        codec: "mp3",
+        sampleRate: 44100,
+        bitsPerSample: 16,
+        bitRate: 320000,
+        channels: 2,
+      };
+    case "lossless":
+      return {
+        codec: "flac",
+        sampleRate: 44100,
+        bitsPerSample: 16,
+        bitRate: 999000,
+        channels: 2,
+      };
+    case "hi-res":
+      return {
+        codec: "flac",
+        sampleRate: 96000,
+        bitsPerSample: 24,
+        bitRate: 3000000,
+        channels: 2,
+      };
+  }
+};
+
+/**
+ * 将在线播放实际档位回填到 NCM 曲目的展示音质
+ * @param track - 原始 Track
+ * @param songLevel - 用户设置的播放音质档位
+ * @returns 回填音质后的 Track；非 NCM 曲目原样返回
+ */
+export const withNeteasePlaybackQuality = (track: Track, songLevel: QualityLevel): Track =>
+  track.source === "netease" ? { ...track, quality: getNeteasePlaybackQuality(songLevel) } : track;

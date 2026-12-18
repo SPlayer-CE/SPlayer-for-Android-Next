@@ -30,6 +30,7 @@ import { mediaSessionManager } from "./MediaSessionManager";
 import { extractColorFromUrl } from "@/utils/color";
 import { handleError, isSkippableError } from "@/utils/errors";
 import { ErrorCode } from "@shared/types/errors";
+import { withNeteasePlaybackQuality } from "@/utils/quality";
 import { shouldSkipDjTrack } from "@/utils/preset/djMode";
 import { toast } from "@/composables/useToast";
 import i18n from "@/i18n";
@@ -366,7 +367,9 @@ const loadTrack = async (track: Track | null, context?: PlaybackContext): Promis
   const status = useStatusStore();
   // 乐观更新
   const media = useMediaStore();
-  media.setTrack(track);
+  media.setTrack(
+    isAndroidNative ? withNeteasePlaybackQuality(track, settings.player.songLevel) : track,
+  );
   media.setPlaybackContext(context);
   lyricLoader.beginLoad();
   resetForLoad(track.duration ?? 0);

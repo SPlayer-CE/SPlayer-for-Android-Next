@@ -92,7 +92,7 @@ onMounted(() => {
     <!-- 移动端遮罩层 -->
     <Transition name="fade">
       <div
-        v-if="useDrawerMenu && showMobileMenu"
+        v-if="useDrawerMenu && showMobileMenu && !liquidGlassEnabled"
         class="absolute inset-0 z-1 bg-black/40"
         @click="showMobileMenu = false"
       />

@@ -1,6 +1,6 @@
 import type { AudioQuality, Track, TrackSource } from "@shared/types/player";
 import type { Platform } from "@shared/types/platform";
-import type { QualityLevel } from "@/utils/quality";
+import { getNeteasePlaybackQuality, type QualityLevel } from "@/utils/quality";
 import { useStreamingStore } from "@/stores/streaming";
 import { useSettingsStore } from "@/stores/settings";
 import { usePluginsStore } from "@/stores/plugins";
@@ -70,53 +70,6 @@ export type OnlineResolveResult =
       pluginId?: string;
     }
   | { ok: false; errorCode: ErrorCode };
-
-/**
- * 当前播放音质展示。? * 仅用于当前播?UI，对齐用户本次请求的档位，避免沿用歌曲详情里的最高可用品质? * @param songLevel - 用户设置的播放音质档? */
-const getNeteasePlaybackQuality = (songLevel: QualityLevel): AudioQuality => {
-  switch (songLevel) {
-    case "lq":
-      return {
-        codec: "mp3",
-        sampleRate: 44100,
-        bitsPerSample: 16,
-        bitRate: 128000,
-        channels: 2,
-      };
-    case "sq":
-      return {
-        codec: "mp3",
-        sampleRate: 44100,
-        bitsPerSample: 16,
-        bitRate: 192000,
-        channels: 2,
-      };
-    case "hq":
-      return {
-        codec: "mp3",
-        sampleRate: 44100,
-        bitsPerSample: 16,
-        bitRate: 320000,
-        channels: 2,
-      };
-    case "lossless":
-      return {
-        codec: "flac",
-        sampleRate: 44100,
-        bitsPerSample: 16,
-        bitRate: 999000,
-        channels: 2,
-      };
-    case "hi-res":
-      return {
-        codec: "flac",
-        sampleRate: 96000,
-        bitsPerSample: 24,
-        bitRate: 3000000,
-        channels: 2,
-      };
-  }
-};
 
 /**
  * 经插件解析在线音频源 URL

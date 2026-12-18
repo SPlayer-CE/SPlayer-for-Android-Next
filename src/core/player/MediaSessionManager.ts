@@ -16,6 +16,7 @@ import bridge, { isAndroidNative } from "@/services/bridge";
 import { isLanSyncReceiver } from "@/composables/useLanSyncRole";
 import { isApplyingRemoteState } from "@/composables/lanSyncRemote";
 import { ownsTogetherPlayback } from "@/services/togetherSession";
+import { withNeteasePlaybackQuality } from "@/utils/quality";
 
 /** 平台 → 插件源名（对齐 audioSource.PLATFORM_TO_PLUGIN_SOURCE） */
 const PLUGIN_SOURCE_BY_PLATFORM: Record<string, string> = {
@@ -546,10 +547,14 @@ class MediaSessionManager {
     }
 
     // 更新 UI：设置 track 并刷新元数据
-    media.setTrack(nextTrack);
+    const playbackTrack = withNeteasePlaybackQuality(
+      nextTrack,
+      useSettingsStore().player.songLevel,
+    );
+    media.setTrack(playbackTrack);
     // Android 分支不经 loadTrack 的历史记录点，这里补记播放历史（对齐桌面行为）；
     // 预载只装载未发声，不算一次播放
-    if (!preload) void useHistoryStore().record(nextTrack);
+    if (!preload) void useHistoryStore().record(playbackTrack);
     // 切歌时重置歌词状态并重新加载，避免残留上一首歌词
     lyricLoader.beginLoad();
     void lyricLoader.loadForTrack(null);
@@ -593,16 +598,21 @@ class MediaSessionManager {
           cover: event.coverUrl,
           duration: event.durationMs ?? 0,
         };
-        media.setTrack(fallback);
-        void useHistoryStore().record(fallback);
+        const playbackFallback = withNeteasePlaybackQuality(
+          fallback,
+          useSettingsStore().player.songLevel,
+        );
+        media.setTrack(playbackFallback);
+        void useHistoryStore().record(playbackFallback);
         await this.updateMetadata();
       }
       return;
     }
 
-    media.setTrack(track);
+    const playbackTrack = withNeteasePlaybackQuality(track, useSettingsStore().player.songLevel);
+    media.setTrack(playbackTrack);
     // Android 分支不经 loadTrack 的历史记录点，这里补记播放历史（对齐桌面行为）
-    void useHistoryStore().record(track);
+    void useHistoryStore().record(playbackTrack);
     lyricLoader.beginLoad();
     void lyricLoader.loadForTrack(null);
     await this.updateMetadata();
