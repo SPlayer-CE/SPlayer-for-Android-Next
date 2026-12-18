@@ -1,13 +1,16 @@
 package top.imsyy.splayer_next.android.playback
 
 import android.util.Log
-import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import org.json.JSONObject
 
 /** 车载蓝牙歌词时间轴的一行（毫秒基准 + 行文本） */
-internal data class CarLyricLine(val startMs: Long, val text: String)
+internal data class CarLyricLine(
+  val startMs: Long,
+  val text: String,
+)
 
 /**
  * 原生歌词兜底取源。
@@ -25,9 +28,20 @@ internal object CarLyricTimeline {
   private val LRC_TIME = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
   private val WORD_TAG = Regex("""[(<]\s*\d+\s*,\s*\d+[^)>]*[)>]""")
 
+  /**
+   * 解析在线取词平台：仅支持的平台才走在线兜底，本地/流媒体/未知来源返回 null
+   * @param source - 曲目来源标识
+   * @returns 平台标识或 null
+   */
+  fun resolvePlatform(source: String): String? {
+    val normalized = source.trim().lowercase()
+    return normalized.takeIf { it in SUPPORTED_PLATFORMS }
+  }
+
   /** 拉取并解析当前曲目的行级歌词；失败或无歌词返回空列表 */
   fun fetch(metadata: PlaybackManager.TrackMetadata?): List<CarLyricLine> {
     if (metadata == null || metadata.title.isBlank()) return emptyList()
+    if (resolvePlatform(metadata.source) == null) return emptyList()
     val content =
       try {
         requestLyricContent(metadata)
@@ -39,7 +53,7 @@ internal object CarLyricTimeline {
   }
 
   private fun requestLyricContent(metadata: PlaybackManager.TrackMetadata): String? {
-    val platform = if (metadata.source in SUPPORTED_PLATFORMS) metadata.source else "netease"
+    val platform = resolvePlatform(metadata.source) ?: return null
     // 与前端一致：网易云直接用曲目 ID 精准取词，其余平台走曲名匹配
     if (platform == "netease" && metadata.songId > 0L) {
       val byId =
@@ -61,7 +75,11 @@ internal object CarLyricTimeline {
     return requestContent("/api/lyrics/matchByQuery", byQuery, metadata.title)
   }
 
-  private fun requestContent(path: String, body: JSONObject, title: String): String? {
+  private fun requestContent(
+    path: String,
+    body: JSONObject,
+    title: String,
+  ): String? {
     val payload = body.toString().toByteArray(StandardCharsets.UTF_8)
     var connection: HttpURLConnection? = null
     return try {
@@ -111,13 +129,21 @@ internal object CarLyricTimeline {
     if (!line.startsWith("[")) return null
     val close = line.indexOf(']')
     if (close <= 0) return null
-    val startMs = line.substring(1, close).substringBefore(',').trim().toLongOrNull() ?: return null
+    val startMs =
+      line
+        .substring(1, close)
+        .substringBefore(',')
+        .trim()
+        .toLongOrNull() ?: return null
     val text = WORD_TAG.replace(line.substring(close + 1), "").trim()
     return CarLyricLine(startMs, text)
   }
 
   /** 标准 LRC：一行可带多个时间标签 */
-  private fun parseLrcLine(line: String, out: MutableList<CarLyricLine>) {
+  private fun parseLrcLine(
+    line: String,
+    out: MutableList<CarLyricLine>,
+  ) {
     val matches = LRC_TIME.findAll(line).toList()
     if (matches.isEmpty()) return
     val text = line.substring(matches.last().range.last + 1).trim()

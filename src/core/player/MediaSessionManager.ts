@@ -137,6 +137,7 @@ const toNativeSongId = (id: string | undefined): number => {
 class MediaSessionManager {
   private customActionUnsubscribe: (() => void) | null = null;
   private queueWatchStop: (() => void) | null = null;
+  private notificationPrefsWatchStop: (() => void) | null = null;
 
   /** 初始化媒体会话：注册 customAction 监听 + 队列变更自动推送 + 同步 API 上下文 */
   public init(): void {
@@ -159,6 +160,20 @@ class MediaSessionManager {
       );
     }
 
+    // 通知偏好切换即时下发原生；初始也推送一次，确保持久化的开关在冷启动即生效
+    if (!this.notificationPrefsWatchStop) {
+      const settings = useSettingsStore();
+      this.notificationPrefsWatchStop = watch(
+        () => [
+          settings.androidMediaControllerEnabled,
+          settings.androidMediaControllerDesktopLyricEnabled,
+          settings.androidCarBluetoothLyricsEnabled,
+        ],
+        () => void this.syncNotificationPrefs(),
+        { immediate: true },
+      );
+    }
+
     // 同步 API 上下文
     void this.syncAndroidApiContext();
   }
@@ -173,9 +188,28 @@ class MediaSessionManager {
       this.queueWatchStop();
       this.queueWatchStop = null;
     }
+    if (this.notificationPrefsWatchStop) {
+      this.notificationPrefsWatchStop();
+      this.notificationPrefsWatchStop = null;
+    }
     if (queuePushTimer !== undefined) {
       window.clearTimeout(queuePushTimer);
       queuePushTimer = undefined;
+    }
+  }
+
+  /** 同步通知栏/车机歌词开关到原生端 */
+  private async syncNotificationPrefs(): Promise<void> {
+    if (!isAndroidNative) return;
+    const settings = useSettingsStore();
+    try {
+      await bridge.android.updateNotificationPrefs({
+        controllerEnabled: settings.androidMediaControllerEnabled,
+        desktopLyricButtonEnabled: settings.androidMediaControllerDesktopLyricEnabled,
+        carBluetoothLyricsEnabled: settings.androidCarBluetoothLyricsEnabled,
+      });
+    } catch (error) {
+      console.warn("[MediaSession] sync notification prefs failed:", error);
     }
   }
 
@@ -348,11 +382,7 @@ class MediaSessionManager {
       };
       await Promise.all([
         bridge.android.updateQueueContext(payload as unknown as Record<string, unknown>),
-        bridge.android.updateNotificationPrefs({
-          controllerEnabled: settings.androidMediaControllerEnabled,
-          desktopLyricButtonEnabled: settings.androidMediaControllerDesktopLyricEnabled,
-          carBluetoothLyricsEnabled: settings.androidCarBluetoothLyricsEnabled,
-        }),
+        this.syncNotificationPrefs(),
         bridge.android.setAllowMixWithOthers(settings.androidAllowMixWithOthers),
       ]);
     } catch (error) {

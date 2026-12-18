@@ -7,23 +7,35 @@
 export function useScreenWakeLock(active: Ref<boolean>): void {
   const visibility = useDocumentVisibility();
   let sentinel: WakeLockSentinel | null = null;
-  let requesting = false;
+  /** 递增的申请编号，用于识别已被 release 作废的挂起请求 */
+  let nextRequestId = 0;
+  /** 当前挂起中的申请编号；release 置 0 使挂起请求 resolve 后自动归还 */
+  let pendingRequestId = 0;
+  let disposed = false;
 
   const release = (): void => {
+    pendingRequestId = 0;
     const current = sentinel;
     sentinel = null;
     current?.release().catch(() => {});
   };
 
   const acquire = async (): Promise<void> => {
-    if (sentinel || requesting || !active.value || visibility.value !== "visible") return;
+    if (disposed || sentinel || pendingRequestId !== 0) return;
+    if (!active.value || visibility.value !== "visible") return;
     if (!navigator.wakeLock?.request) return;
 
-    requesting = true;
+    const requestId = ++nextRequestId;
+    pendingRequestId = requestId;
     try {
       const lock = await navigator.wakeLock.request("screen");
-      // 申请期间条件已失效（离开歌词页或页面隐藏），立即归还
-      if (!active.value || visibility.value !== "visible") {
+      // 申请期间条件已失效（离开歌词页、页面隐藏或组件卸载），立即归还
+      if (
+        disposed ||
+        pendingRequestId !== requestId ||
+        !active.value ||
+        visibility.value !== "visible"
+      ) {
         lock.release().catch(() => {});
         return;
       }
@@ -34,7 +46,7 @@ export function useScreenWakeLock(active: Ref<boolean>): void {
     } catch {
       // 系统拒绝或不支持时静默降级
     } finally {
-      requesting = false;
+      if (pendingRequestId === requestId) pendingRequestId = 0;
     }
   };
 
@@ -47,5 +59,8 @@ export function useScreenWakeLock(active: Ref<boolean>): void {
     { immediate: true },
   );
 
-  onBeforeUnmount(release);
+  onBeforeUnmount(() => {
+    disposed = true;
+    release();
+  });
 }

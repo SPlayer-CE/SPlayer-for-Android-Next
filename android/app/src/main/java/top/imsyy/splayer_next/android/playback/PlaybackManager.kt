@@ -200,6 +200,7 @@ class PlaybackManager private constructor(
 
   @Volatile
   private var controllerEnabled = true
+
   /** 车机歌词状态：时间轴、当前行与开关，锁屏时由原生按 ExoPlayer 位置自行推进 */
   private val carLyricState = CarBluetoothLyricState()
   private val carLyricExecutor: ExecutorService =
@@ -2048,28 +2049,18 @@ class PlaybackManager private constructor(
   }
 
   /**
-   * 车载蓝牙歌词：只要开关打开就抑制队列当前项索引。
+   * 车机队列索引：仅在车载歌词替换会话歌名/歌手时抑制 `COMMAND_GET_TIMELINE`。
    *
    * AOSP `MediaPlayerWrapper.isMetadataSynced()` 要求队列当前项 title/artist
    * 与会话 metadata 完全一致才放行更新，否则只调度 2s 兜底超时；播放中进度
-   * 高频刷新会不断重置该超时，元数据永远到不了车机。
-   *
-   * 抑制条件不能叠加「有歌词行」与「播放中」：锁屏切歌那一瞬歌词行已被清空、
-   * 且新曲还在缓冲（`isPlaying=false`），此时若恢复真实索引，新歌名更新会被
-   * 上面的一致性校验丢弃，车机就永远停在上一首、歌词也冻住，直到 App 回到前台
-   * 重新推送才恢复。因此只要车机歌词开关打开，索引一律抑制（queueIndex=null
-   * 时 AOSP 直接放行）。
+   * 高频刷新会不断重置该超时，元数据永远到不了车机。车载歌词生效时会把
+   * title/artist 替换为歌词与「歌名 · 歌手」，必须置空 queueIndex（null 直接放行）；
+   * 播放但暂无歌词行（前奏/纯音乐）或暂停态仍保留真实索引，维持队列高亮与歌名。
    */
-  /**
-   * 车机队列索引：只有车载歌词真正生效（播放中且有歌词行）时才置空，
-   * 暂停态保留真实索引，车机列表高亮与歌名可即时恢复。
-   */
-  private fun shouldSuppressCarQueueIndex(): Boolean =
-    carLyricState.enabled && isPlaybackIntentPlaying() && currentMetadata != null
+  private fun shouldSuppressCarQueueIndex(): Boolean = carLyricState.titleFor(isPlaybackIntentPlaying()) != null
 
   /** 车机标题：播放意图为播放且已有歌词行时用歌词行替换歌名，暂停时保留真实歌名 */
-  private fun effectiveMediaTitle(metadata: TrackMetadata): String =
-    carLyricState.titleFor(isPlaybackIntentPlaying()) ?: metadata.title
+  private fun effectiveMediaTitle(metadata: TrackMetadata): String = carLyricState.titleFor(isPlaybackIntentPlaying()) ?: metadata.title
 
   private fun buildMediaMetadata(metadata: TrackMetadata): MediaMetadata {
     val builder = MediaMetadata.Builder()
@@ -2078,11 +2069,12 @@ class PlaybackManager private constructor(
     if (title.isNotEmpty()) builder.setTitle(title)
     // 车载歌词生效时 AVRCP 的 ARTIST 位改发「歌名 · 歌手」：TITLE 已被歌词占用，
     // 车机只剩这一行能承载歌名，否则屏幕上只剩歌词与专辑
-    val artist = when {
-      carLyricLine == null -> metadata.artist
-      metadata.artist.isEmpty() -> metadata.title
-      else -> "${metadata.title} · ${metadata.artist}"
-    }
+    val artist =
+      when {
+        carLyricLine == null -> metadata.artist
+        metadata.artist.isEmpty() -> metadata.title
+        else -> "${metadata.title} · ${metadata.artist}"
+      }
     if (artist.isNotEmpty()) builder.setArtist(artist)
     if (metadata.album.isNotEmpty()) builder.setAlbumTitle(metadata.album)
 
@@ -2774,6 +2766,7 @@ class PlaybackManager private constructor(
     m.album = track.album
     m.coverUrl = track.coverUrl
     m.url = track.url ?: ""
+    m.source = track.source
     return m
   }
 
@@ -2847,6 +2840,7 @@ class PlaybackManager private constructor(
     builder.add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
     builder.add(Player.COMMAND_SEEK_TO_PREVIOUS)
     builder.add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+    builder.removeIf(Player.COMMAND_GET_TIMELINE, shouldSuppressCarQueueIndex())
     return builder.build()
   }
 
@@ -3677,6 +3671,7 @@ class PlaybackManager private constructor(
     bufferedYrcJson = yrcJson
     val activeJson = if (yrcJson.isNullOrEmpty() || yrcJson == "[]") lrcJson else yrcJson
     carLyricState.applyTimeline(parseCarBluetoothLyricLines(activeJson), currentMetadata.songId)
+    refreshCarBluetoothLyric()
     dynamicIslandService?.pushLyrics(lrcJson, yrcJson)
   }
 

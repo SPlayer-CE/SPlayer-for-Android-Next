@@ -32,10 +32,14 @@ internal class CarBluetoothLyricState {
    * 同一曲目下空时间轴不覆盖已有内容：前端切歌时会先推一份空歌词重置，
    * 若原生兜底取词已先到，这份重置不能把它清掉。换曲由 [clear] 负责。
    */
-  fun applyTimeline(lines: List<CarLyricLine>, songId: Long) {
+  fun applyTimeline(
+    lines: List<CarLyricLine>,
+    songId: Long,
+  ) {
     if (lines.isEmpty() && timelineSongId == songId && timeline.isNotEmpty()) return
     timeline = lines
     index = -1
+    line = ""
     timelineSongId = songId
   }
 
@@ -47,8 +51,7 @@ internal class CarBluetoothLyricState {
   }
 
   /** 时间轴是否已由该曲目提供且确有内容（空时间轴视为未提供，允许原生兜底取词） */
-  fun isOwnedBy(songId: Long): Boolean =
-    songId > 0L && timelineSongId == songId && timeline.isNotEmpty()
+  fun isOwnedBy(songId: Long): Boolean = songId > 0L && timelineSongId == songId && timeline.isNotEmpty()
 
   /** 标记开始取词；同一曲目已有内容或正在取词时返回 false */
   fun beginFetch(songId: Long): Boolean {

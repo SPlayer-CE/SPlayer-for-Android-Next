@@ -96,6 +96,7 @@ class AndroidMediaSessionManager(
     metadata.album = safeOptString(payload, "album")
     metadata.coverUrl = safeOptString(payload, "coverUrl")
     metadata.durationMs = payload.optDouble("durationMs", 0.0).toLong()
+    metadata.source = safeOptString(payload, "source")
     metadata.canLike = payload.optBoolean("canLike", false)
     metadata.liked = payload.optBoolean("liked", false)
     return metadata
