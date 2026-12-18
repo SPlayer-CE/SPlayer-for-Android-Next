@@ -1335,6 +1335,7 @@ watch(
             ref="lyricRef"
             :lyric-lines="media.parsedLyric"
             :initial-time="initialLyricTimeMs"
+            :time-offset-ms="status.lyricOffsetMs"
             :playing="lyricClockPlaying"
             :font-weight="settings.lyric.fontWeight"
             :font-family="settings.lyric.fontFamily"

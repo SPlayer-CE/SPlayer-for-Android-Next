@@ -24,6 +24,7 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import android.view.KeyEvent
@@ -45,8 +46,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.preload.DefaultPreloadManager
 import androidx.media3.exoplayer.source.preload.TargetPreloadStatusControl
@@ -424,6 +427,12 @@ class PlaybackManager private constructor(
   private var lastDiagPositionMs = -1L
   private var lastDiagProgressAt = 0L
   private var lastStallLogAt = 0L
+
+  /** 音频输出诊断：AudioTrack 缓冲参数与运行期 underrun 统计（均在播放线程更新）。 */
+  private var audioTrackBufferSizeBytes = 0
+  private var audioTrackSampleRate = 0
+  private var audioUnderrunCount = 0
+  private var lastAudioUnderrunAtMs = 0L
   private val stallDiagRunnable =
     object : Runnable {
       override fun run() {
@@ -638,6 +647,17 @@ class PlaybackManager private constructor(
     private const val LOAD_CONTROL_MAX_BUFFER_MS = 50_000
     private const val LOAD_CONTROL_BUFFER_FOR_PLAYBACK_MS = 1_500
     private const val LOAD_CONTROL_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 3_000
+
+    /**
+     * AudioTrack PCM 缓冲时长（微秒）。
+     * Media3 默认按 min(750ms, max(250ms, 4 × 设备最小缓冲)) 取值，在原生 burst 很小
+     * （如 framesPerBuffer=144）的设备上会落到 250ms 下限；高负载下偶发 micro-underrun
+     * 会被 AudioTrack#getUnderrunCount() 捕获并使音频渲染器短暂未就绪，表现为偶发顿挫。
+     * 抬高上下限并放大倍数，给足播放线程被系统调度延迟时的缓冲余量。
+     */
+    private const val AUDIO_TRACK_MIN_BUFFER_US = 1_000_000
+    private const val AUDIO_TRACK_MAX_BUFFER_US = 2_000_000
+    private const val AUDIO_TRACK_BUFFER_MULTIPLIER = 8
 
     /** 预加载下一曲开头的时长（微秒；PreloadStatus 参数单位为 us）。 */
     private const val PRELOAD_RANGE_US = 10_000_000L
@@ -1344,6 +1364,12 @@ class PlaybackManager private constructor(
           "音量: ${p.volume} 倍速: ${p.playbackParameters.speed}",
         )
         lines.appendLine("播放列表: count=${p.mediaItemCount} index=${p.currentMediaItemIndex}")
+        val lastUnderrunAgoMs =
+          if (audioUnderrunCount > 0) SystemClock.elapsedRealtime() - lastAudioUnderrunAtMs else -1L
+        lines.appendLine(
+          "音频输出: trackRate=${audioTrackSampleRate}Hz trackBuffer=${audioTrackBufferSizeBytes}B " +
+            "underruns=$audioUnderrunCount lastUnderrunAgoMs=$lastUnderrunAgoMs",
+        )
         p.playerError?.let { error ->
           lines.appendLine(
             "播放错误: code=${error.errorCode} cause=${error.cause?.javaClass?.simpleName ?: "none"}",
@@ -1651,13 +1677,22 @@ class PlaybackManager private constructor(
           context: Context,
           enableFloatOutput: Boolean,
           enableAudioTrackPlaybackParams: Boolean,
-        ): AudioSink =
-          DefaultAudioSink
+        ): AudioSink {
+          val bufferSizeProvider =
+            DefaultAudioTrackBufferSizeProvider
+              .Builder()
+              .setMinPcmBufferDurationUs(AUDIO_TRACK_MIN_BUFFER_US)
+              .setMaxPcmBufferDurationUs(AUDIO_TRACK_MAX_BUFFER_US)
+              .setPcmBufferMultiplicationFactor(AUDIO_TRACK_BUFFER_MULTIPLIER)
+              .build()
+          return DefaultAudioSink
             .Builder(context)
             .setEnableFloatOutput(enableFloatOutput)
             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
             .setAudioProcessors(arrayOf(fftAudioProcessor, eqAudioProcessor))
+            .setAudioTrackBufferSizeProvider(bufferSizeProvider)
             .build()
+        }
       }
 
     val cachedFactory = AudioCacheProvider.buildCachedDataSourceFactory(appContext)
@@ -1705,6 +1740,38 @@ class PlaybackManager private constructor(
           ).setHandleAudioBecomingNoisy(false)
           .setWakeMode(C.WAKE_MODE_NETWORK),
       )
+
+    newPlayer.addAnalyticsListener(
+      object : AnalyticsListener {
+        override fun onAudioTrackInitialized(
+          eventTime: AnalyticsListener.EventTime,
+          audioTrackConfig: AudioSink.AudioTrackConfig,
+        ) {
+          audioTrackBufferSizeBytes = audioTrackConfig.bufferSize
+          audioTrackSampleRate = audioTrackConfig.sampleRate
+          Log.i(
+            TAG,
+            "audio track init: rate=${audioTrackConfig.sampleRate} buffer=${audioTrackConfig.bufferSize}B " +
+              "encoding=${audioTrackConfig.encoding} offload=${audioTrackConfig.offload}",
+          )
+        }
+
+        override fun onAudioUnderrun(
+          eventTime: AnalyticsListener.EventTime,
+          bufferSize: Int,
+          bufferSizeMs: Long,
+          elapsedSinceLastFeedMs: Long,
+        ) {
+          audioUnderrunCount++
+          lastAudioUnderrunAtMs = SystemClock.elapsedRealtime()
+          Log.w(
+            TAG,
+            "audio underrun #$audioUnderrunCount buffer=${bufferSize}B/${bufferSizeMs}ms " +
+              "sinceLastFeed=${elapsedSinceLastFeedMs}ms",
+          )
+        }
+      },
+    )
 
     newPlayer.addListener(
       object : Player.Listener {

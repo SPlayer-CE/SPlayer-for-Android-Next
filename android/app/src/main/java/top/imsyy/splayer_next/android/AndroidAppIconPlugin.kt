@@ -77,7 +77,9 @@ class AndroidAppIconPlugin : Plugin() {
    * @returns 对应别名组件
    */
   private fun componentFor(alias: String): ComponentName {
-    val namespace = MainActivity::class.java.packageName
+    // Class#getPackageName() 需 API 31，Android 10/11 调用会抛 NoSuchMethodError 导致启动闪退；
+    // 用全限定类名截取包名，与 manifest namespace 一致且兼容全部 minSdk 覆盖版本
+    val namespace = MainActivity::class.java.name.substringBeforeLast('.')
     return ComponentName(context.packageName, "$namespace$alias")
   }
 

@@ -18,9 +18,11 @@ import {
   insertManyToQueue,
   insertToQueue,
   moveInQueue,
+  clearQueue,
   originalQueue,
   queue,
   queueEntries,
+  queueGeneration,
   removeFromQueue,
   restoreQueue,
   setQueue,
@@ -54,6 +56,7 @@ describe("queue", () => {
   beforeEach(() => {
     queueEntries.value = [];
     originalQueue.value = null;
+    queueGeneration.value = 0;
     storage.getItem.mockReset();
     storage.setItem.mockClear();
   });
@@ -67,7 +70,20 @@ describe("queue", () => {
 
     expect(queue.value.map(({ id }) => id)).toEqual(["a", "b"]);
     expect(originalQueue.value).toBeNull();
-    expect(storage.setItem).toHaveBeenCalledTimes(2);
+    // 队列项、洗牌备份、代际三份数据各写一次
+    expect(storage.setItem).toHaveBeenCalledTimes(3);
+  });
+
+  it("替换或清空队列时递增代际并一并持久化", () => {
+    const before = queueGeneration.value;
+    setQueue([track("a")]);
+    expect(queueGeneration.value).toBe(before + 1);
+    expect(storage.setItem).toHaveBeenCalledWith("queueGeneration", before + 1);
+
+    clearQueue();
+    expect(queue.value).toEqual([]);
+    expect(queueGeneration.value).toBe(before + 2);
+    expect(storage.setItem).toHaveBeenLastCalledWith("queueGeneration", before + 2);
   });
 
   it("插入位置会限制在队列边界并同步洗牌备份", () => {
@@ -148,21 +164,35 @@ describe("queue", () => {
     });
   });
 
-  it("从持久化存储恢复队列和随机播放备份", async () => {
+  it("从持久化存储恢复队列、随机播放备份和队列代际", async () => {
     storage.getItem
       .mockResolvedValueOnce([track("a"), track("b")])
-      .mockResolvedValueOnce([track("b"), track("a")]);
+      .mockResolvedValueOnce([track("b"), track("a")])
+      .mockResolvedValueOnce(7);
 
     await restoreQueue();
 
     expect(queue.value.map(({ id }) => id)).toEqual(["a", "b"]);
     expect(originalQueue.value?.map((item) => item.track.id)).toEqual(["b", "a"]);
+    expect(queueGeneration.value).toBe(7);
+  });
+
+  it("恢复旧版本队列时缺失的代际回落为 0", async () => {
+    storage.getItem
+      .mockResolvedValueOnce([track("a")])
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(undefined);
+
+    await restoreQueue();
+
+    expect(queueGeneration.value).toBe(0);
   });
 
   it("恢复时将旧 Track 队列包装为队列项", async () => {
     storage.getItem
       .mockResolvedValueOnce([{ ...track("a"), source: "netease" }])
-      .mockResolvedValueOnce(null);
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(0);
 
     await restoreQueue();
 
@@ -172,7 +202,10 @@ describe("queue", () => {
   });
 
   it("恢复时保留队列项的播放来源名称", async () => {
-    storage.getItem.mockResolvedValueOnce([entry("a", context)]).mockResolvedValueOnce(null);
+    storage.getItem
+      .mockResolvedValueOnce([entry("a", context)])
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(0);
 
     await restoreQueue();
 

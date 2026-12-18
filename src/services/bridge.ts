@@ -1809,6 +1809,82 @@ const importConfigFromFileAndroid = async (): Promise<
   });
 };
 
+// ─── Android 本地 nowPlaying 偏移状态 ─────────────────────────────────────────
+
+/** 歌词偏移上下限（毫秒），超出视为误输入 */
+const LYRIC_OFFSET_LIMIT_MS = 60_000;
+
+/** Android 端维护当前歌词偏移（对应桌面端 nowPlaying 服务） */
+const androidNowPlaying = {
+  trackId: null as string | null,
+  source: null as NowPlayingUpdatePayload["source"],
+  offsetKey: "",
+  offsetMs: 0,
+  offsetListeners: new Set<(data: NowPlayingLyricOffsetSync) => void>(),
+};
+
+/**
+ * 偏移存储 key：按（曲目, 歌词源）区分，各来源时间轴独立，在线歌词按平台再分
+ * @param trackId - 曲目 ID
+ * @param source - 歌词源，null（歌词未加载）时退化为裸 trackId
+ * @returns 存储 key
+ */
+const lyricOffsetKey = (trackId: string, source: NowPlayingUpdatePayload["source"]): string => {
+  if (!source) return trackId;
+  const src =
+    source.source === "online" && source.platform ? `online:${source.platform}` : source.source;
+  return `${trackId}|${src}`;
+};
+
+/** 广播 Android 端当前歌词偏移变化 */
+const emitAndroidLyricOffset = (): void => {
+  const data: NowPlayingLyricOffsetSync = {
+    trackId: androidNowPlaying.trackId,
+    offsetMs: androidNowPlaying.offsetMs,
+  };
+  for (const listener of androidNowPlaying.offsetListeners) listener(data);
+};
+
+/**
+ * 同步当前曲目与歌词源，变化时从设置读取对应偏移并广播
+ * @param payload - media store 同步的播放状态
+ */
+const updateAndroidNowPlaying = (payload: NowPlayingUpdatePayload): void => {
+  const trackId = payload.track?.id ?? null;
+  const source = payload.source ?? null;
+  const key = trackId ? lyricOffsetKey(trackId, source) : "";
+  const trackChanged = androidNowPlaying.trackId !== trackId;
+  androidNowPlaying.trackId = trackId;
+  androidNowPlaying.source = source;
+  if (!trackChanged && androidNowPlaying.offsetKey === key) return;
+  androidNowPlaying.offsetKey = key;
+  androidNowPlaying.offsetMs = key
+    ? (useSettingsStore().system.player.lyricOffsets?.[key] ?? 0)
+    : 0;
+  emitAndroidLyricOffset();
+};
+
+/**
+ * 写入指定曲目的歌词偏移（0 视为清除），持久化到设置并在影响当前曲目时广播
+ * @param trackId - 目标曲目 ID
+ * @param offsetMs - 偏移值（毫秒），自动 clamp 到 ±60s
+ */
+const setAndroidLyricOffset = (trackId: string, offsetMs: number): void => {
+  if (!trackId) return;
+  const normalized = Number.isFinite(offsetMs) ? Math.trunc(offsetMs) : 0;
+  const value = Math.max(-LYRIC_OFFSET_LIMIT_MS, Math.min(LYRIC_OFFSET_LIMIT_MS, normalized));
+  const key = lyricOffsetKey(trackId, androidNowPlaying.source);
+  const settings = useSettingsStore();
+  const map = { ...(settings.system.player.lyricOffsets ?? {}) };
+  if (value === 0) delete map[key];
+  else map[key] = value;
+  void settings.setSystem("player.lyricOffsets", map);
+  if (androidNowPlaying.trackId === trackId) {
+    androidNowPlaying.offsetMs = value;
+    emitAndroidLyricOffset();
+  }
+};
+
 // ─── Bridge 实现 ─────────────────────────────────────────────────────────────
 
 const bridge = {
@@ -3046,9 +3122,8 @@ const bridge = {
     update: (payload: NowPlayingUpdatePayload): void => {
       if (isAndroid) {
         // Android：元数据由 MediaSessionManager.updateMetadata() 专路推送，
-        // nowPlaying.update 的 payload 结构（{track, lyric, source}）与
-        // Capacitor updateMetadata 期望的扁平字段不匹配，
-        // 直接调用会把正确元数据覆盖为空值导致通知栏空白
+        // 这里仅同步本地偏移状态，避免用不匹配的 payload 覆盖通知栏元数据
+        updateAndroidNowPlaying(payload);
       } else {
         electronApi().nowPlaying.update(payload);
       }
@@ -3062,7 +3137,7 @@ const bridge = {
             position: 0,
             playing: false,
             speed: 1,
-            lyricOffsetMs: 0,
+            lyricOffsetMs: androidNowPlaying.offsetMs,
             sendTimestamp: Date.now(),
           } as unknown as NowPlayingSnapshot)
         : isAndroid
@@ -3078,15 +3153,18 @@ const bridge = {
                   position: Number(state.positionMs ?? 0),
                   playing: Boolean(state.playing),
                   speed: Number(state.playbackRate ?? 1),
-                  lyricOffsetMs: 0,
+                  lyricOffsetMs: androidNowPlaying.offsetMs,
                   sendTimestamp: Date.now(),
                 } as unknown as NowPlayingSnapshot;
               })
           : electronApi().nowPlaying.requestSnapshot(),
-    setLyricOffset: (trackId: string, offsetMs: number): void =>
-      isAndroid
-        ? (androidWarn("nowPlaying", "setLyricOffset"), noop())
-        : electronApi().nowPlaying.setLyricOffset(trackId, offsetMs),
+    setLyricOffset: (trackId: string, offsetMs: number): void => {
+      if (isAndroid) {
+        setAndroidLyricOffset(trackId, offsetMs);
+        return;
+      }
+      electronApi().nowPlaying.setLyricOffset(trackId, offsetMs);
+    },
     onTrackChange: (callback: (data: { track: Track | null }) => void) =>
       isAndroid
         ? (androidWarn("nowPlaying", "onTrackChange"), noopReturn(noop)())
@@ -3099,10 +3177,15 @@ const bridge = {
       isAndroid
         ? (androidWarn("nowPlaying", "onPositionSync"), noopReturn(noop)())
         : electronApi().nowPlaying.onPositionSync(callback),
-    onLyricOffsetChange: (callback: (data: NowPlayingLyricOffsetSync) => void) =>
-      isAndroid
-        ? (androidWarn("nowPlaying", "onLyricOffsetChange"), noopReturn(noop)())
-        : electronApi().nowPlaying.onLyricOffsetChange(callback),
+    onLyricOffsetChange: (callback: (data: NowPlayingLyricOffsetSync) => void) => {
+      if (isAndroid) {
+        androidNowPlaying.offsetListeners.add(callback);
+        return () => {
+          androidNowPlaying.offsetListeners.delete(callback);
+        };
+      }
+      return electronApi().nowPlaying.onLyricOffsetChange(callback);
+    },
   } satisfies NowPlayingApi,
 
   // ── theme ───────────────────────────────────────────────────────────────────

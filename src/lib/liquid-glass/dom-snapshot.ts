@@ -51,7 +51,9 @@ function along(token: string | undefined, free: number) {
 
 /** `background-position`, `object-position` and a gradient's `at â¦` as an offset into the free room. */
 function placeOf(position: string, freeX: number, freeY: number): [number, number] {
-  let [a, b, c, d] = splitTop(position, ' ')
+  const [first, second, c, d] = splitTop(position, ' ')
+  let a = first
+  let b = second
   // "right 10px bottom 20px": offsets measured from the named edges.
   if (d) return [a === 'right' ? freeX - along(b, freeX) : along(b, freeX), c === 'bottom' ? freeY - along(d, freeY) : along(d, freeY)]
   if (a === 'top' || a === 'bottom' || b === 'left' || b === 'right') [a, b] = [b, a]

@@ -459,19 +459,28 @@ const syncKotlinTimeOffset = async (): Promise<void> => {
   await AndroidMainLyric.setTimeOffset({ timeOffsetMs: Math.round(props.timeOffsetMs ?? 0) });
 };
 
+/**
+ * Kotlin 原生渲染器通过 timeOffsetMs 自行叠加偏移，前端传入的是已叠加偏移的歌词时间，
+ * 推送前扣除偏移，避免原生侧重复叠加。
+ * @param time - 前端歌词时间（含偏移，毫秒）
+ * @returns 原生原始播放时间（毫秒）
+ */
+const toKotlinTime = (time: number): number => Math.round(time - (props.timeOffsetMs ?? 0));
+
 const pushKotlinProgress = (time: number, force = false): void => {
   if (activeRenderer.value !== "kotlin") return;
   if (!props.visible) return;
+  const nativeTime = toKotlinTime(time);
   if (!force) {
     if (props.playing) return;
     // 暂停时时间不变，仅在时间确实变化时推送
-    if (Math.abs(time - lastPushedTime) < 50) return;
+    if (Math.abs(nativeTime - lastPushedTime) < 50) return;
   }
-  lastPushedTime = time;
+  lastPushedTime = nativeTime;
   window.cancelAnimationFrame(progressPushRaf);
   progressPushRaf = window.requestAnimationFrame(() => {
     void AndroidMainLyric.updateProgress({
-      timeMs: Math.round(time),
+      timeMs: nativeTime,
       playing: !!props.playing,
     });
   });

@@ -2,6 +2,7 @@ import type { Track } from "@shared/types/player";
 import { useUserStore } from "@/stores/user";
 import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
+import * as queue from "@/stores/queue";
 import { fetchHeartModeList } from "@/apis/recommend/netease";
 import { toast } from "@/composables/useToast";
 import * as player from "@/core/player";
@@ -24,8 +25,13 @@ export const useHeartMode = () => {
    */
   const enterHeartMode = async (seed?: Track): Promise<void> => {
     if (status.heartMode) {
-      toast.info(t("player.heartMode.already"));
-      return;
+      // 标记与队列仍然匹配 → 确实已在心动模式；代际不符说明队列已被换过，
+      // 清掉脱节标记后继续走进入流程，不能把人挡在门外
+      if (status.heartModeGeneration === queue.queueGeneration.value) {
+        toast.info(t("player.heartMode.already"));
+        return;
+      }
+      player.exitHeartMode();
     }
     if (!user.isLoggedIn) {
       toast.warning(t("player.heartMode.needLogin"));
