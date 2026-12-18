@@ -221,6 +221,7 @@ const tabletPadding = computed(() =>
         ref="lyricRef"
         :lyric-lines="media.parsedLyric"
         :initial-time="initialLyricTimeMs"
+        :time-offset-ms="status.lyricOffsetMs"
         :playing="status.isPlaying"
         :visible="visible && !playerOverlayOpen"
         :interactive="visible"
