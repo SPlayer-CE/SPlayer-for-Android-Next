@@ -1,7 +1,7 @@
 {
   "name": "splayer-for-android-next",
   "productName": "SPlayer-for-Android-Next",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "description": "Modern Android music player featuring rich lyrics display and extensive audio format support",
   "type": "module",
   "packageManager": "pnpm@11.10.0",
