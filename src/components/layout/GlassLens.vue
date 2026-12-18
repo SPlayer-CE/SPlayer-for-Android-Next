@@ -126,13 +126,7 @@ function paintOptions(
       const bw = parseFloat(st.borderTopWidth) || 0;
       if (bw > 0 && st.borderTopStyle !== "none" && isVisibleColor(st.borderTopColor)) {
         back.beginPath();
-        back.roundRect(
-          x + bw / 2,
-          y + bw / 2,
-          rw - bw,
-          rh - bw,
-          Math.max(0, radius - bw / 2),
-        );
+        back.roundRect(x + bw / 2, y + bw / 2, rw - bw, rh - bw, Math.max(0, radius - bw / 2));
         back.lineWidth = bw;
         back.strokeStyle = st.borderTopColor;
         back.stroke();
@@ -216,9 +210,7 @@ function mountGlass(): void {
   let track: Rgb = [1, 1, 1];
 
   const luminance = (c: readonly number[]): number => {
-    const [r, g, b] = c.map((v) =>
-      v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4),
-    );
+    const [r, g, b] = c.map((v) => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)));
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
 
@@ -229,7 +221,8 @@ function mountGlass(): void {
     return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
   };
 
-  const through = (own: string): string => (reads(selectedColor) >= reads(own) ? selectedColor : own);
+  const through = (own: string): string =>
+    reads(selectedColor) >= reads(own) ? selectedColor : own;
 
   const mx: Spring = { x: 0, v: 0 };
   const my: Spring = { x: 0, v: 0 };
@@ -700,7 +693,14 @@ onBeforeUnmount(() => {
   <canvas
     ref="canvasRef"
     aria-hidden="true"
-    style="position: absolute; z-index: 30; max-width: none; pointer-events: none; width: 0; height: 0"
+    style="
+      position: absolute;
+      z-index: 30;
+      max-width: none;
+      pointer-events: none;
+      width: 0;
+      height: 0;
+    "
   />
 </template>
 

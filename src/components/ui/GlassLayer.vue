@@ -119,7 +119,14 @@ onBeforeUnmount(() => {
   <canvas
     ref="canvasRef"
     aria-hidden="true"
-    style="position: absolute; z-index: -1; max-width: none; pointer-events: none; width: 0; height: 0"
+    style="
+      position: absolute;
+      z-index: -1;
+      max-width: none;
+      pointer-events: none;
+      width: 0;
+      height: 0;
+    "
   />
 </template>
 

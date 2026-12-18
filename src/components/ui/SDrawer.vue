@@ -104,7 +104,11 @@ const contentClass = computed(() => {
         :class="[
           'fixed inset-0',
           'data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out',
-          cover ? 'bg-black/30 backdrop-blur-xl' : liquidGlassEnabled ? 'bg-black/22' : 'bg-black/40',
+          cover
+            ? 'bg-black/30 backdrop-blur-xl'
+            : liquidGlassEnabled
+              ? 'bg-black/22'
+              : 'bg-black/40',
         ]"
       />
 
