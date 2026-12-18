@@ -193,6 +193,8 @@ const appearanceCategory: SettingCategory = {
         {
           key: "seamlessTransition",
           type: "switch",
+          // Android WebView 的 View Transition 不稳定，共享元素过渡仅桌面端提供
+          platform: "desktop",
           binding: { store: "settings", path: "appearance.seamlessTransition" },
           defaultValue: false,
         },

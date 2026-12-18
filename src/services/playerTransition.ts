@@ -1,6 +1,7 @@
 import { useSettingsStore } from "@/stores/settings";
 import { useStatusStore } from "@/stores/status";
 import { coverTransitionActive } from "@/services/coverTransition";
+import { isAndroid } from "@/utils/platform";
 
 export const fullPlayerReady = shallowRef(false);
 export const playerTransition = shallowRef<ViewTransition | null>(null);
@@ -28,6 +29,8 @@ export const switchPlayerLayout = (update: () => void): void => {
   if (
     !status.isPlayerExpanded ||
     playerTransitionActive.value ||
+    // Android WebView 的 View Transition 实现不稳定（实测 MuMu/真机可能整页冻住），共享元素过渡仅桌面端启用
+    isAndroid ||
     !settings.appearance.seamlessTransition ||
     settings.reducedMotion ||
     !document.startViewTransition ||
@@ -86,6 +89,7 @@ export const setPlayerExpanded = (expanded: boolean): void => {
   const settings = useSettingsStore();
   // 全屏歌词没有可衔接的大封面，展开时沿用默认滑入动画
   if (
+    isAndroid ||
     !settings.appearance.seamlessTransition ||
     settings.reducedMotion ||
     !document.startViewTransition ||
