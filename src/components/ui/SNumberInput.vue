@@ -66,8 +66,7 @@ watch(
   },
 );
 
-const onUpdate = (value: number | undefined): void => {
-  if (value == null) return;
+const onUpdate = (value: number): void => {
   if (props.updateOn === "blur") {
     draftValue.value = value;
     return;
