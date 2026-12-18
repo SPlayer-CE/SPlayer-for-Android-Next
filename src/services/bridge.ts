@@ -2753,9 +2753,14 @@ const bridge = {
     toggleDesktopLyric: () =>
       isAndroid
         ? (async () => {
+            const plugin = getPlaybackPlugin();
+            const { running } = await plugin.isDynamicIslandRunning();
+            if (running) {
+              await plugin.hideDynamicIsland();
+              return false;
+            }
             const granted = await requestOverlayWithGuidance();
             if (!granted) return false;
-            const plugin = getPlaybackPlugin();
             await plugin.showDynamicIsland();
             return true;
           })()
