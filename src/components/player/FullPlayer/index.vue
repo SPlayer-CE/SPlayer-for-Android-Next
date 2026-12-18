@@ -7,7 +7,11 @@ import { useImmersiveMode } from "@/composables/useImmersiveMode";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import { useScreenWakeLock } from "@/composables/useScreenWakeLock";
 import { useMobileCardTransition } from "@/composables/useDragOpenPlayer";
-import { playerTransitionActive, switchPlayerLayout } from "@/services/playerTransition";
+import {
+  fullPlayerReady,
+  playerTransitionActive,
+  switchPlayerLayout,
+} from "@/services/playerTransition";
 import { isAndroid } from "@/services/bridge";
 import { fullPlayerContextKey } from "./context";
 import "./phone-landscape.css";
@@ -100,6 +104,21 @@ const lyricPageActive = computed(() => {
 
 // 歌词页停留期间保持屏幕常亮，避免用户跟唱时息屏
 useScreenWakeLock(lyricPageActive);
+
+// 共享元素过渡在回调里等待该信号截取全屏封面；缺失会让展开过渡挂起、播放详情长时间无响应
+watch(
+  isPlayerExpanded,
+  (expanded) => {
+    if (expanded) {
+      void nextTick(() => {
+        fullPlayerReady.value = true;
+      });
+      return;
+    }
+    fullPlayerReady.value = false;
+  },
+  { immediate: true },
+);
 
 /** 歌词首帧就绪后在空闲时段创建可视化，避免布局测量与初始化争抢一帧 */
 const scheduleVisualizers = (): void => {
