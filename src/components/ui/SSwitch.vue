@@ -30,7 +30,7 @@ const useLiquidGlass = computed(() => props.round && settings.appearance.advance
 let suppressClickUntil = 0;
 
 const onGlassUpdate = (value: boolean): void => {
-  suppressClickUntil = Date.now() + 500;
+  suppressClickUntil = Date.now() + 350;
   emit("update:modelValue", value);
 };
 
