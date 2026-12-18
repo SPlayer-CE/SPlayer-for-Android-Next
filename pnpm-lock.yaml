@@ -3124,10 +3124,6 @@ packages:
   minimist@1.2.8:
     resolution: {integrity: sha512-2yyAR8qBkN3YuheJanUpWC5U3bb5osDywNB8RzDVlDwDHbocAJveqqj1u8+SVD7jkWT4yvsHCpWqqWqAxb0zCA==}
 
-  minipass@2.6.0:
-    resolution: {integrity: sha512-dmpSnLJtNQioZFI5HfQ55Ad0DzzsMAb+HfokwRTNXwEQjepbTkl5mtIlSVxGIkOkxlpX7wIn5ET/oAd9fZ/Y/Q==, tarball: https://registry.npmmirror.com/minipass/-/minipass-2.5.1.tgz}
-    deprecated: '[WARNING] Use 2.5.1 instead of 2.6.0, reason: https://github.com/isaacs/minipass/issues/8'
-
   minipass@2.9.0:
     resolution: {integrity: sha512-wxfUjg9WebH+CUDX/CdbRlh5SmfZiy/hpkxaRI16Y9W56Pa75sWgd/rvFilSgrauD9NyFymP/+JFV3KwzIsJeg==}
 
@@ -7161,7 +7157,7 @@ snapshots:
 
   fs-minipass@1.2.7:
     dependencies:
-      minipass: 2.6.0
+      minipass: 2.9.0
 
   fs.realpath@1.0.0: {}
 
@@ -7743,11 +7739,6 @@ snapshots:
       brace-expansion: 2.1.8
 
   minimist@1.2.8: {}
-
-  minipass@2.6.0:
-    dependencies:
-      safe-buffer: 5.2.1
-      yallist: 3.1.1
 
   minipass@2.9.0:
     dependencies:
