@@ -284,7 +284,8 @@ watch(isPlayerExpanded, (expanded) => {
           "
           :style="{
             top: 'calc(env(safe-area-inset-top, 0px) + 64px)',
-            maxHeight: 'calc(var(--page-zoom-100dvh, 100dvh) - env(safe-area-inset-top, 0px) - 96px)',
+            maxHeight:
+              'calc(var(--page-zoom-100dvh, 100dvh) - env(safe-area-inset-top, 0px) - 96px)',
           }"
         >
           <SideBar class="min-h-0 flex-1" />
