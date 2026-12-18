@@ -264,6 +264,8 @@ export const useSettingsStore = defineStore(
     const androidMediaControllerEnabled = ref(true);
     /** Android：通知栏桌面歌词按钮开关 */
     const androidMediaControllerDesktopLyricEnabled = ref(false);
+    /** Android：通过媒体会话向车机蓝牙播放器发送当前歌词行 */
+    const androidCarBluetoothLyricsEnabled = ref(false);
     /** Android：允许与其他应用混播 */
     const androidAllowMixWithOthers = ref(false);
 
@@ -511,6 +513,7 @@ export const useSettingsStore = defineStore(
       androidHidePortraitNavBar,
       androidMediaControllerEnabled,
       androidMediaControllerDesktopLyricEnabled,
+      androidCarBluetoothLyricsEnabled,
       androidAllowMixWithOthers,
       isDesktopLyricOpen,
       isDynamicIslandOpen,

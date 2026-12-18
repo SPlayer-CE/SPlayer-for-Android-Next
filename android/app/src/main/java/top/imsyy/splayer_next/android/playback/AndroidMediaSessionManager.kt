@@ -43,6 +43,7 @@ class AndroidMediaSessionManager(
     playbackManager().updateNotificationPrefs(
       payload.optBoolean("controllerEnabled", true),
       payload.optBoolean("desktopLyricButtonEnabled", false),
+      payload.optBoolean("carBluetoothLyricsEnabled", false),
     )
   }
 
@@ -95,6 +96,7 @@ class AndroidMediaSessionManager(
     metadata.album = safeOptString(payload, "album")
     metadata.coverUrl = safeOptString(payload, "coverUrl")
     metadata.durationMs = payload.optDouble("durationMs", 0.0).toLong()
+    metadata.source = safeOptString(payload, "source")
     metadata.canLike = payload.optBoolean("canLike", false)
     metadata.liked = payload.optBoolean("liked", false)
     return metadata
@@ -112,6 +114,7 @@ class AndroidMediaSessionManager(
     // 系统媒体封面优先用原图：cover 是 300px 缩略图，投到通知栏/锁屏会发糊
     metadata.coverUrl = safeOptString(track, "coverOriginal").ifEmpty { safeOptString(track, "cover") }
     metadata.durationMs = track.optDouble("duration", 0.0).toLong()
+    metadata.source = safeOptString(track, "source")
     metadata.canLike = isLikableSource(safeOptString(track, "source"))
     metadata.liked = liked
     return metadata
