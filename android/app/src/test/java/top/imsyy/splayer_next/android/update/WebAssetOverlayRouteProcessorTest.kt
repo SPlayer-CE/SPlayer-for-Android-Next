@@ -82,6 +82,21 @@ class WebAssetOverlayRouteProcessorTest {
   }
 
   @Test
+  fun `capacitor internal proxy paths bypass overlay routing`() {
+    val root = overlayWith("index.html")
+    val filePath = "/_capacitor_file_/data/user/0/top.imsyy.splayer_next/cache/local-covers/cover.jpg"
+    val contentPath = "/_capacitor_content_/media/external/images/cover.jpg"
+    for (path in listOf(filePath, contentPath)) {
+      val route = WebAssetOverlayRouteProcessor.resolve(root, path, builtin)
+      assertEquals(OverlayRoute.Passthrough(path), route)
+      val processed = route.toProcessedRoute()
+      assertEquals(path, processed.path)
+      assertEquals(false, processed.isAsset)
+      assertEquals(true, processed.isIgnoreAssetPath)
+    }
+  }
+
+  @Test
   fun `overlay route maps to filesystem path and builtin route maps to asset`() {
     val root = overlayWith("assets/changed.js")
     val overlay = WebAssetOverlayRouteProcessor.resolve(root, "/assets/changed.js", builtin).toProcessedRoute()

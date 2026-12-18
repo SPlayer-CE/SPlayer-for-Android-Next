@@ -59,7 +59,7 @@
     "@electron-toolkit/preload": "^3.0.2",
     "@hono/node-server": "^2.1.12",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@neteasecloudmusicapienhanced/api": "4.42.0",
+    "@neteasecloudmusicapienhanced/api": "4.40.1",
     "atomically": "^2.1.1",
     "fast-xml-parser": "^5.12.1",
     "font-list": "^2.1.0",

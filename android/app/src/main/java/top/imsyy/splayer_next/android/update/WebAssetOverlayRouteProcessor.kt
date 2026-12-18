@@ -1,6 +1,7 @@
 package top.imsyy.splayer_next.android.update
 
 import android.content.Context
+import com.getcapacitor.Bridge
 import com.getcapacitor.ProcessedRoute
 import com.getcapacitor.RouteProcessor
 import java.io.File
@@ -57,6 +58,14 @@ class WebAssetOverlayRouteProcessor(
   }
 
   companion object {
+    /** Capacitor 内部代理路径前缀：本地文件/内容 URI 由原生直接打开，不得进入资源覆盖层路由 */
+    private val CAPACITOR_PROXY_PREFIXES =
+      listOf(
+        Bridge.CAPACITOR_FILE_START,
+        Bridge.CAPACITOR_CONTENT_START,
+        Bridge.CAPACITOR_HTTP_INTERCEPTOR_START,
+      )
+
     /** 与 [WebAssetOverlay] 写入 Capacitor 的同一份偏好键 */
     private const val CAP_WEBVIEW_PREFS = "CapWebViewSettings"
     private const val CAP_SERVER_PATH = "serverBasePath"
@@ -77,6 +86,9 @@ class WebAssetOverlayRouteProcessor(
       path: String,
       builtinAssetRoot: String,
     ): OverlayRoute {
+      if (CAPACITOR_PROXY_PREFIXES.any { path.startsWith(it) }) {
+        return OverlayRoute.Passthrough(path)
+      }
       val file = overlayRoot?.let { resolveUnder(it, path) }
       if (file != null && file.isFile) return OverlayRoute.OverlayFile(file)
       return OverlayRoute.Builtin(builtinAssetRoot.trimEnd('/') + normalizeRequestPath(path))
@@ -118,6 +130,11 @@ sealed class OverlayRoute {
   /** 回退内置：APK assets 内的完整相对路径（已含 public 前缀） */
   data class Builtin(val assetPath: String) : OverlayRoute()
 
+  /** Capacitor 内部代理路径：保持原路径交给 Capacitor 自行处理 */
+  data class Passthrough(
+    val path: String,
+  ) : OverlayRoute()
+
   /**
    * 转换为 Capacitor 的路由描述。
    *
@@ -134,6 +151,10 @@ sealed class OverlayRoute {
       is Builtin -> {
         route.path = assetPath
         route.isAsset = true
+      }
+      is Passthrough -> {
+        route.path = path
+        route.isAsset = false
       }
     }
     route.isIgnoreAssetPath = true

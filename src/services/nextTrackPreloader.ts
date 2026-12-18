@@ -13,6 +13,7 @@ import { useStreamingStore } from "@/stores/streaming";
 import { usePluginsStore } from "@/stores/plugins";
 import { useMediaStore } from "@/stores/media";
 import * as queue from "@/stores/queue";
+import { resolveCoverUrl } from "@/services/bridge";
 
 /** 预载结果 */
 export interface NextTrackPreloadResult {
@@ -71,7 +72,7 @@ const preloadCover = async (url: string): Promise<void> => {
   pendingCover = image;
   try {
     image.decoding = "async";
-    image.src = url;
+    image.src = resolveCoverUrl(url) ?? url;
     await image.decode();
   } catch {
     // ignore

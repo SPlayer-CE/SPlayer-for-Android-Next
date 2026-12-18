@@ -8,6 +8,7 @@ import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
 import { useUserStore } from "@/stores/user";
 import { fetchNeteaseDynamicCover } from "@/apis/song/netease";
+import { resolveCoverUrl } from "@/services/bridge";
 
 const media = useMediaStore();
 const status = useStatusStore();
@@ -18,9 +19,11 @@ const user = useUserStore();
 const displayTrack = computed(() => media.track ?? status.currentTrack);
 
 const coverSrc = computed(() =>
-  hdCache.value && hdCache.value.id === displayTrack.value?.id
-    ? hdCache.value.data
-    : displayTrack.value?.coverOriginal || displayTrack.value?.cover,
+  resolveCoverUrl(
+    hdCache.value && hdCache.value.id === displayTrack.value?.id
+      ? hdCache.value.data
+      : displayTrack.value?.coverOriginal || displayTrack.value?.cover,
+  ),
 );
 
 watchEffect(async () => {
@@ -37,7 +40,7 @@ let layerId = 0;
 const createLayer = () => ({
   id: ++layerId,
   src: coverSrc.value,
-  fallback: displayTrack.value?.cover,
+  fallback: resolveCoverUrl(displayTrack.value?.cover),
 });
 
 const layers = shallowRef([createLayer()]);
