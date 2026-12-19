@@ -21,16 +21,16 @@
 
 ## Official Documentation & Distribution Statement
 
-📖 **Official Documentation**: [https://next.sfa.l.cd/](https://next.sfa.l.cd/)
+📖 **Official Documentation**: [https://next.sfa.kuromo.dev/](https://next.sfa.kuromo.dev/)
 
-> ### Official Distribution Domains & Anti-Fraud Statement
+> ### Official Site Domains & Anti-Fraud Statement
 >
-> The primary distribution channel for this project is the GitHub repository. The following domains are authorized secondary distribution domains by the development team, strictly used for documentation access and download distribution:
+> The primary distribution channel for installation packages is this GitHub repository. The following domains are official site domains operated by the development team, used for documentation access and download distribution:
 >
-> - **Next Android Documentation**: `next.sfa.l.cd`
-> - **Legacy Android Documentation**: `legacy.sfa.l.cd`
+> - **Next Android Documentation**: `next.sfa.kuromo.dev`
+> - **Legacy Android Documentation**: `legacy.sfa.kuromo.dev`
 >
-> Except for the aforementioned domains and the official GitHub repository, any other subdomains under the root domain `l.cd` (including but not limited to other subdomains under `sfa.l.cd`) have no affiliation with this project or its development team, nor have they ever been authorized to distribute installation packages, publish project announcements, or provide any paid services, proxy services, or "customer support" in any form.
+> Except for the aforementioned official domains and the GitHub repository, any other websites or channels (including other subdomains under the root domain `kuromo.dev` and look-alike domains) that distribute installation packages, publish project announcements, or provide paid services, proxy services, or "customer support" in the name of this project have no affiliation with this project or its development team, nor have they ever been authorized.
 >
 > Please stay vigilant against phishing websites, repacked or tampered APKs, and any paid fundraising campaigns conducted in the name of the project. Any disputes, losses, or legal risks arising from visiting or trusting unofficial channels shall be borne solely by the individual, and this project and its development team assume no responsibility.
 
