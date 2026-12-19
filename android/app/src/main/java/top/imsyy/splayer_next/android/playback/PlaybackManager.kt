@@ -213,6 +213,10 @@ class PlaybackManager private constructor(
 
   @Volatile
   private var desktopLyricEnabled = false
+
+  /** 应用是否处于前台；灵动岛悬浮窗仅在后台展示 */
+  @Volatile
+  private var appInForeground = false
   private var allowMixWithOthers = true
   private var pauseOnDeviceSwitch = false
   private var audioBecomingNoisyReceiver: BroadcastReceiver? = null
@@ -3718,11 +3722,16 @@ class PlaybackManager private constructor(
   @Synchronized
   fun isDynamicIslandRunning(): Boolean = dynamicIslandService != null
 
-  /** 应用回到前台时刷新悬浮窗层级，规避部分系统对自身悬浮窗的隐藏行为 */
+  /** 同步应用前后台状态；回到前台时隐藏悬浮窗，切到后台时重新挂载窗口 */
   @Synchronized
-  fun refreshDynamicIslandWindow() {
-    dynamicIslandService?.refreshWindowOnForeground()
+  fun updateAppForegroundState(foreground: Boolean) {
+    if (appInForeground == foreground) return
+    appInForeground = foreground
+    dynamicIslandService?.setAppForeground(foreground)
   }
+
+  @Synchronized
+  fun isAppInForeground(): Boolean = appInForeground
 
   fun emitDynamicIslandClosed() {
     desktopLyricEnabled = false

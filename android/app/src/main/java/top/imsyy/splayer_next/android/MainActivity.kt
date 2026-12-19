@@ -118,7 +118,12 @@ class MainActivity : BridgeActivity() {
     applyImmersiveMode()
     // 重新获取焦点后系统可能把刷新率降回默认，这里再请求一次高刷新率
     applyHighRefreshRate()
-    PlaybackManager.getInstance(this).refreshDynamicIslandWindow()
+    PlaybackManager.getInstance(this).updateAppForegroundState(true)
+  }
+
+  override fun onStop() {
+    super.onStop()
+    PlaybackManager.getInstance(this).updateAppForegroundState(false)
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {

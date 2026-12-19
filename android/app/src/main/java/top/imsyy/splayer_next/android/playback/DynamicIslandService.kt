@@ -31,12 +31,14 @@ import org.json.JSONObject
 
 /**
  * 灵动岛歌词悬浮窗服务
- * 紧凑药丸形（圆角 = 高度 / 2）顶部悬浮窗，封面 + 歌词逐字高亮 + 播放律动条。
+ * 紧凑药丸形（圆角 = 高度 / 2）顶部悬浮窗，封面 + 歌词逐字高亮 + 播放律动条；
+ * 窗口仅在应用处于后台时挂载，前台时保持服务与状态但不显示窗口。
  */
 class DynamicIslandService : Service() {
   private var wm: WindowManager? = null
   private var view: LyricView? = null
   private var lp: WindowManager.LayoutParams? = null
+  private var windowAttached = false
 
   private lateinit var prefs: SharedPreferences
 
@@ -120,22 +122,23 @@ class DynamicIslandService : Service() {
     }
     // 视图构建与数据挂载延迟到携带真实意图的启动，粘性重启路径不会创建窗口
     if (view == null) {
-      if (!buildView()) {
-        stopSelf()
-        return START_NOT_STICKY
-      }
+      buildView()
       PlaybackManager.getInstance(this).attachDynamicIslandService(this)
     }
+    setAppForeground(PlaybackManager.getInstance(this).isAppInForeground())
     return START_STICKY
   }
 
   override fun onDestroy() {
     PlaybackManager.getInstance(this).detachDynamicIslandService(this)
     view?.let {
-      try {
-        wm?.removeView(it)
-      } catch (ignored: Exception) {
+      if (windowAttached) {
+        try {
+          wm?.removeView(it)
+        } catch (ignored: Exception) {
+        }
       }
+      windowAttached = false
       view = null
     }
     super.onDestroy()
@@ -205,7 +208,7 @@ class DynamicIslandService : Service() {
   // ==================== View 构建 ====================
 
   @SuppressLint("RtlHardcoded")
-  private fun buildView(): Boolean {
+  private fun buildView() {
     view = LyricView(this)
     val dm = resources.displayMetrics
     val w = Math.min((dm.widthPixels * 0.84f).toInt(), (360 * dm.density).toInt())
@@ -242,14 +245,6 @@ class DynamicIslandService : Service() {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
           }
         }
-    return try {
-      wm?.addView(view, lp)
-      true
-    } catch (e: Exception) {
-      Log.e(TAG, "addView", e)
-      view = null
-      false
-    }
   }
 
   private fun windowFlags(): Int {
@@ -264,21 +259,35 @@ class DynamicIslandService : Service() {
     return flags
   }
 
-  /** 回到前台时确认悬浮窗仍处于可见层级，部分系统会在应用位于前台时隐藏自身悬浮窗 */
-  fun refreshWindowOnForeground() {
+  /** 根据应用前后台状态挂载或移除悬浮窗；前台保持服务运行以便后台恢复展示 */
+  fun setAppForeground(foreground: Boolean) {
     val v = view ?: return
     val p = lp ?: return
-    try {
-      if (!v.isAttachedToWindow) {
-        wm?.addView(v, p)
-      } else if (v.windowVisibility != View.VISIBLE) {
+    if (foreground) {
+      if (!windowAttached) return
+      try {
         wm?.removeView(v)
-        wm?.addView(v, p)
-      } else {
-        wm?.updateViewLayout(v, p)
+      } catch (e: Exception) {
+        Log.w(TAG, "removeView", e)
       }
+      windowAttached = false
+      return
+    }
+    if (windowAttached) {
+      try {
+        wm?.updateViewLayout(v, p)
+      } catch (ignored: Exception) {
+      }
+      return
+    }
+    try {
+      wm?.addView(v, p)
+      windowAttached = true
+      postRedraw()
     } catch (e: Exception) {
-      Log.w(TAG, "refreshWindowOnForeground", e)
+      Log.e(TAG, "addView", e)
+      windowAttached = false
+      stopSelf()
     }
   }
 
@@ -287,6 +296,7 @@ class DynamicIslandService : Service() {
     val nextFlags = windowFlags()
     if (p.flags == nextFlags) return
     p.flags = nextFlags
+    if (!windowAttached) return
     try {
       wm?.updateViewLayout(view, p)
     } catch (ignored: Exception) {
