@@ -41,6 +41,19 @@ class CarBluetoothLyricStateTest {
   }
 
   @Test
+  fun `seek before first line clears current line`() {
+    val state = state()
+    state.applyTimeline(listOf(CarLyricLine(1000L, "第一行")), 42L)
+    assertTrue(state.advance(1500L))
+    assertEquals("第一行", state.line)
+
+    assertTrue(state.advance(500L))
+    assertEquals("", state.line)
+    assertNull(state.titleFor(true))
+    assertFalse(state.advance(600L))
+  }
+
+  @Test
   fun `empty timeline does not overwrite existing timeline of same song`() {
     val state = state()
     state.applyTimeline(listOf(CarLyricLine(0L, "保留歌词")), 7L)
@@ -81,6 +94,17 @@ class CarBluetoothLyricStateTest {
     state.enabled = true
     assertNull(state.titleFor(false))
     assertEquals("当前歌词", state.titleFor(true))
+  }
+
+  @Test
+  fun `zero song id with timeline is still treated as owned`() {
+    val state = state()
+    assertFalse(state.isOwnedBy(0L))
+
+    state.applyTimeline(listOf(CarLyricLine(0L, "非数字ID歌词")), 0L)
+
+    assertTrue(state.isOwnedBy(0L))
+    assertFalse(state.beginFetch(0L))
   }
 
   @Test

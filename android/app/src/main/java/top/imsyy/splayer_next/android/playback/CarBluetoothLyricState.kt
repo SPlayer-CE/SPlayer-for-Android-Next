@@ -51,7 +51,7 @@ internal class CarBluetoothLyricState {
   }
 
   /** 时间轴是否已由该曲目提供且确有内容（空时间轴视为未提供，允许原生兜底取词） */
-  fun isOwnedBy(songId: Long): Boolean = songId > 0L && timelineSongId == songId && timeline.isNotEmpty()
+  fun isOwnedBy(songId: Long): Boolean = timelineSongId == songId && timeline.isNotEmpty()
 
   /** 标记开始取词；同一曲目已有内容或正在取词时返回 false */
   fun beginFetch(songId: Long): Boolean {
@@ -71,7 +71,14 @@ internal class CarBluetoothLyricState {
     for (i in timeline.indices) {
       if (timeline[i].startMs <= positionMs) next = i else break
     }
-    if (next < 0 || next == index) return false
+    if (next < 0) {
+      // 回退到首行之前要清空当前行，否则旧歌词会一直停留在车机屏幕上
+      if (index == -1 && line.isEmpty()) return false
+      index = -1
+      line = ""
+      return true
+    }
+    if (next == index) return false
     index = next
     line = timeline[next].text
     return true

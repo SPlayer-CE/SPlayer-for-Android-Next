@@ -1188,7 +1188,14 @@ class PlaybackManager private constructor(
       val lines = CarLyricTimeline.fetch(snapshot)
       runOnPlaybackThread {
         carLyricState.endFetch(snapshot.songId)
-        if (currentMetadata.songId != snapshot.songId) return@runOnPlaybackThread
+        // 非数字 ID（如酷狗 hash）的 songId 恒为 0，需回退到标题/歌手判定是否仍是当前曲
+        val sameTrack =
+          if (snapshot.songId > 0L) {
+            currentMetadata.songId == snapshot.songId
+          } else {
+            currentMetadata.title == snapshot.title && currentMetadata.artist == snapshot.artist
+          }
+        if (!sameTrack) return@runOnPlaybackThread
         // 已有该曲的歌词内容时以它为准，避免两套解析互相覆盖
         if (carLyricState.isOwnedBy(snapshot.songId)) return@runOnPlaybackThread
         if (lines.isEmpty()) return@runOnPlaybackThread
