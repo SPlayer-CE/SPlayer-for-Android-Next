@@ -5,8 +5,11 @@ export const isDev = import.meta.env.MODE === "development" || import.meta.env.D
 export const isAndroidTarget =
   typeof __SPLAYER_TARGET__ !== "undefined" && __SPLAYER_TARGET__ === "android";
 
+/** 桌面端 preload 注入的系统信息；测试环境可能不存在 window.api */
+const desktopSystem = isAndroidTarget ? undefined : window.api?.system;
+
 /** 操作系统平台 */
-const platform = isAndroidTarget ? "android" : window.api.system.platform;
+const platform = isAndroidTarget ? "android" : (desktopSystem?.platform ?? "unknown");
 /** 是否为 Windows 系统 */
 export const isWin = platform === "win32";
 /** 是否为 macOS 系统 */
@@ -19,7 +22,7 @@ export const APP_VERSION = __APP_VERSION__;
 
 /** 安装类型 */
 export const INSTALL_TYPE: "nsis" | "portable" | "appx" | "dmg" | "appimage" | "unknown" =
-  isAndroidTarget ? "unknown" : window.api.system.installType;
+  isAndroidTarget ? "unknown" : (desktopSystem?.installType ?? "unknown");
 /** 是否为 AppX 安装 */
 export const IS_APPX = INSTALL_TYPE === "appx";
 /** 仓库地址 */

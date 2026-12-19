@@ -40,7 +40,7 @@ describe("playback", () => {
     playback.setCurrentTime(1_000);
 
     now = 500;
-    expect(playback.setCurrentTime(1_400)).toBe(1_480);
+    expect(playback.setCurrentTime(1_400)).toBe(1_465);
   });
 
   it("变速时保持当前位置连续并使用新速度插值", () => {

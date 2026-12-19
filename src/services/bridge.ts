@@ -2528,12 +2528,19 @@ const bridge = {
     // Android WebView 拖拽的 File 拿不到本地绝对路径
     getPathForFile: (file: File): string =>
       isAndroid ? "" : electronApi().system.getPathForFile(file),
-    // 关于页展示字段：Android 无安装器类型，平台按内核语义归为 linux
-    installType: isAndroid ? "portable" : electronApi().system.installType,
-    platform: isAndroid ? "linux" : electronApi().system.platform,
-    osInfo: isAndroid
-      ? { type: "Linux", arch: "arm64", release: "Android" }
-      : electronApi().system.osInfo,
+    // 关于页展示字段：Android 无安装器类型，平台按内核语义归为 linux；
+    // 使用 getter 延迟读取，避免测试/预览环境在无 window.api 时导入模块即崩溃
+    get installType() {
+      return isAndroid ? "portable" : electronApi().system.installType;
+    },
+    get platform() {
+      return isAndroid ? "linux" : electronApi().system.platform;
+    },
+    get osInfo() {
+      return isAndroid
+        ? { type: "Linux", arch: "arm64", release: "Android" }
+        : electronApi().system.osInfo;
+    },
     openLogsDir: (): Promise<string> =>
       isAndroid
         ? (androidWarn("system", "openLogsDir"), Promise.resolve(""))

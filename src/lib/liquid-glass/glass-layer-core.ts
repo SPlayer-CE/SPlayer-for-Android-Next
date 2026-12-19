@@ -1,4 +1,3 @@
-/* eslint-disable */
 import { drawAround, drawDom } from "./dom-snapshot";
 import {
   BUD,

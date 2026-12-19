@@ -12,6 +12,8 @@ export default defineConfig({
     __APP_AUTHOR__: JSON.stringify(pkg.author.name),
     __APP_HOMEPAGE__: JSON.stringify(pkg.homepage),
     __APP_AUTHOR_URL__: JSON.stringify(pkg.author.url),
+    __COMMIT_HASH__: JSON.stringify("test"),
+    __COMMIT_DATE__: JSON.stringify(""),
   },
   resolve: {
     alias: {
@@ -31,5 +33,11 @@ export default defineConfig({
     include: ["src/**/*.spec.ts", "docs/**/*.spec.ts", "API/**/*.spec.ts"],
     clearMocks: true,
     restoreMocks: true,
+    server: {
+      deps: {
+        // 该包 ESM 产物使用无扩展名相对导入，交给 Vite 转换后再由 Node 加载
+        inline: ["@material/material-color-utilities"],
+      },
+    },
   },
 });
