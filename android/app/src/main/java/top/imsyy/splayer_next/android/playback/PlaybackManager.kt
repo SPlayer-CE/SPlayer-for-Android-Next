@@ -3718,6 +3718,12 @@ class PlaybackManager private constructor(
   @Synchronized
   fun isDynamicIslandRunning(): Boolean = dynamicIslandService != null
 
+  /** 应用回到前台时刷新悬浮窗层级，规避部分系统对自身悬浮窗的隐藏行为 */
+  @Synchronized
+  fun refreshDynamicIslandWindow() {
+    dynamicIslandService?.refreshWindowOnForeground()
+  }
+
   fun emitDynamicIslandClosed() {
     desktopLyricEnabled = false
     updateMediaSessionButtons()

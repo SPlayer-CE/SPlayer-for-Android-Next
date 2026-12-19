@@ -31,7 +31,7 @@ import org.json.JSONObject
 
 /**
  * 灵动岛歌词悬浮窗服务
- * 药丸形（圆角 = 高度 / 2）顶部居中悬浮窗，封面占位 + 歌词逐字高亮。
+ * 紧凑药丸形（圆角 = 高度 / 2）顶部悬浮窗，封面 + 歌词逐字高亮 + 播放律动条。
  */
 class DynamicIslandService : Service() {
   private var wm: WindowManager? = null
@@ -80,6 +80,7 @@ class DynamicIslandService : Service() {
   private var showTran = false
   private var alignPos = "center"
   private var animationEnabled = true
+  private var transitionMode = "bounce"
   private var limitBounds = false
   private var snapCentered = true
   private var alwaysShowInfo = false
@@ -119,7 +120,10 @@ class DynamicIslandService : Service() {
     }
     // 视图构建与数据挂载延迟到携带真实意图的启动，粘性重启路径不会创建窗口
     if (view == null) {
-      buildView()
+      if (!buildView()) {
+        stopSelf()
+        return START_NOT_STICKY
+      }
       PlaybackManager.getInstance(this).attachDynamicIslandService(this)
     }
     return START_STICKY
@@ -146,7 +150,7 @@ class DynamicIslandService : Service() {
     colorStroke = prefs.getInt("colorStroke", colorStroke)
     colorBg = prefs.getInt("colorBg", colorBg)
     colorBgMask = prefs.getInt("colorBgMask", colorBgMask)
-    heightDp = prefs.getFloat("heightDp", heightDp)
+    heightDp = prefs.getFloat("heightDp", heightDp).coerceIn(32f, 96f)
     fontSizeSp = prefs.getFloat("fontSizeSp", fontSizeSp)
     fontWeight = prefs.getInt("fontWeight", fontWeight)
     fontFamily = prefs.getString("fontFamily", fontFamily) ?: fontFamily
@@ -155,6 +159,7 @@ class DynamicIslandService : Service() {
     showTran = prefs.getBoolean("showTran", showTran)
     alignPos = prefs.getString("alignPos", alignPos) ?: alignPos
     animationEnabled = prefs.getBoolean("animation", animationEnabled)
+    transitionMode = prefs.getString("transition", transitionMode) ?: transitionMode
     bgMask = prefs.getBoolean("bgMask", bgMask)
     limitBounds = prefs.getBoolean("limitBounds", limitBounds)
     snapCentered = prefs.getBoolean("snapCentered", snapCentered)
@@ -184,6 +189,7 @@ class DynamicIslandService : Service() {
       .putBoolean("showTran", showTran)
       .putString("alignPos", alignPos)
       .putBoolean("animation", animationEnabled)
+      .putString("transition", transitionMode)
       .putBoolean("bgMask", bgMask)
       .putBoolean("limitBounds", limitBounds)
       .putBoolean("snapCentered", snapCentered)
@@ -199,11 +205,11 @@ class DynamicIslandService : Service() {
   // ==================== View 构建 ====================
 
   @SuppressLint("RtlHardcoded")
-  private fun buildView() {
+  private fun buildView(): Boolean {
     view = LyricView(this)
     val dm = resources.displayMetrics
-    val w = Math.min((dm.widthPixels * 0.7f).toInt(), (620 * dm.density).toInt())
-    val h = (56 * dm.density).toInt()
+    val w = Math.min((dm.widthPixels * 0.84f).toInt(), (360 * dm.density).toInt())
+    val h = Math.max((heightDp * dm.density).toInt(), (32 * dm.density).toInt())
     val x = if (posX > 0) posX - w / 2 else (dm.widthPixels - w) / 2
     val y = posY
 
@@ -227,14 +233,22 @@ class DynamicIslandService : Service() {
           gravity = Gravity.TOP or Gravity.LEFT
           this.x = x
           this.y = y
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+          alpha = 1f
+          dimAmount = 0f
+          windowAnimations = 0
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+          } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
           }
         }
-    try {
+    return try {
       wm?.addView(view, lp)
+      true
     } catch (e: Exception) {
       Log.e(TAG, "addView", e)
+      view = null
+      false
     }
   }
 
@@ -242,11 +256,30 @@ class DynamicIslandService : Service() {
     var flags =
       WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
         WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
     if (locked) {
       flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
     }
     return flags
+  }
+
+  /** 回到前台时确认悬浮窗仍处于可见层级，部分系统会在应用位于前台时隐藏自身悬浮窗 */
+  fun refreshWindowOnForeground() {
+    val v = view ?: return
+    val p = lp ?: return
+    try {
+      if (!v.isAttachedToWindow) {
+        wm?.addView(v, p)
+      } else if (v.windowVisibility != View.VISIBLE) {
+        wm?.removeView(v)
+        wm?.addView(v, p)
+      } else {
+        wm?.updateViewLayout(v, p)
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "refreshWindowOnForeground", e)
+    }
   }
 
   private fun refreshWindowFlags() {
@@ -356,6 +389,10 @@ class DynamicIslandService : Service() {
       if (a.isNotEmpty()) alignPos = a
     }
     if (config.has("animation")) animationEnabled = config.optBoolean("animation", animationEnabled)
+    if (config.has("transition")) {
+      val mode = config.optString("transition", transitionMode)
+      if (mode == "bounce" || mode == "smooth") transitionMode = mode
+    }
     if (config.has("limitBounds")) limitBounds = config.optBoolean("limitBounds", limitBounds)
     if (config.has("snapCentered")) snapCentered = config.optBoolean("snapCentered", snapCentered)
     if (config.has("alwaysShowSongInfo")) alwaysShowInfo = config.optBoolean("alwaysShowSongInfo", alwaysShowInfo)
@@ -411,6 +448,7 @@ class DynamicIslandService : Service() {
     private val bp = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ip = Paint(Paint.ANTI_ALIAS_FLAG)
     private val sp = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val wp = Paint(Paint.ANTI_ALIAS_FLAG)
     private val touchSlop = ViewConfiguration.get(c).scaledTouchSlop.toFloat()
     private val longPressTimeout = ViewConfiguration.getLongPressTimeout().toLong()
     private var downRawX = 0f
@@ -438,15 +476,25 @@ class DynamicIslandService : Service() {
     private var measuredMainText = ""
     private var measuredSubText = ""
     private var measuredFontPx = -1f
+    private var measuredSubFontPx = -1f
     private var measuredTypeface: Typeface? = null
     private var measuredLyricWidth = 0f
     private val pillRect = RectF()
+    private val rimRect = RectF()
     private val maskRect = RectF()
     private val coverRect = RectF()
     private val coverDstRect = RectF()
     private val coverSrcRect = Rect()
     private val coverClipPath = Path()
     private val noteHeadRect = RectF()
+    private val noteFlagPath = Path()
+    private val waveBarRect = RectF()
+    private var pillGradient: LinearGradient? = null
+    private var pillGradientW = -1
+    private var pillGradientH = -1
+    private var pillGradientColor = 0
+    private var rimGradient: LinearGradient? = null
+    private var rimGradientH = -1
     private var coverGeometryRowH = -1f
     private var coverSize = 0f
     private var coverAreaLeft = 0f
@@ -585,18 +633,9 @@ class DynamicIslandService : Service() {
       val p = lp ?: return lastTargetWidth
       val dm = resources.displayMetrics
       val drawW = targetWidthPx()
-      val mainH = mainRowHeightPx()
-      val windowW: Int
-      val windowH: Int
-      if (animating) {
-        windowW = Math.max(Math.max(drawW, targetWidthPx(1f)), lastTargetWidth)
-        val subH =
-          if (hasSubLineFor(lastLineIdx) || hasSubLineFor(prevLineIdx)) mainH * 0.39f else 0f
-        windowH = Math.max((mainH + subH).toInt(), (32f * dm.density).toInt())
-      } else {
-        windowW = drawW
-        windowH = targetHeightPx()
-      }
+      val windowW =
+        if (animating) Math.max(Math.max(drawW, targetWidthPx(1f)), lastTargetWidth) else drawW
+      val windowH = targetHeightPx()
       lastTargetWidth = windowW
       windowLayoutDirty = false
       if (p.width == windowW && p.height == windowH) return drawW
@@ -618,12 +657,42 @@ class DynamicIslandService : Service() {
 
     private fun targetHeightPx(): Int {
       val d = resources.displayMetrics.density
-      val mainH = mainRowHeightPx()
-      val subH = if (hasSubLine()) mainH * 0.39f else 0f
-      return Math.max((mainH + subH).toInt(), (32f * d).toInt())
+      return Math.max(mainRowHeightPx().toInt(), (32f * d).toInt())
     }
 
     private fun mainRowHeightPx(): Float = heightDp * resources.displayMetrics.density
+
+    private fun edgePaddingFor(rowH: Float): Float = rowH * 0.16f
+
+    private fun coverSizeFor(rowH: Float): Float = rowH * 0.68f
+
+    private fun coverGapFor(rowH: Float): Float = rowH * 0.22f
+
+    private fun waveWidthFor(rowH: Float): Float = rowH * 0.38f
+
+    private fun waveGapFor(rowH: Float): Float = rowH * 0.16f
+
+    private fun fontScale(): Float = (fontSizeSp / 24f).coerceIn(0.8f, 1.35f)
+
+    private fun mainTextSize(
+      rowH: Float,
+      twoLine: Boolean,
+    ): Float = rowH * (if (twoLine) 0.39f else 0.45f) * fontScale()
+
+    private fun subTextSize(rowH: Float): Float = rowH * 0.25f * fontScale()
+
+    private fun lyricSubText(
+      ly: List<Line>,
+      idx: Int,
+    ): String {
+      val line = ly.getOrNull(idx) ?: return ""
+      if (showTran && line.tran.isNotEmpty()) return line.tran
+      if (doubleLine) {
+        val next = ly.getOrNull(idx + 1) ?: return ""
+        return lineText(next)
+      }
+      return ""
+    }
 
     private fun targetWidthPx(clipScale: Float = currentClipScale): Int {
       val dm = resources.displayMetrics
@@ -634,60 +703,54 @@ class DynamicIslandService : Service() {
       val subText: String
       if (idx in ly.indices) {
         mainText = lineText(ly[idx])
-        subText = if (showTran) ly[idx].tran else ""
+        subText = lyricSubText(ly, idx)
       } else {
         mainText = if (songName.isNotEmpty()) songName else artistName
         subText = if (songName.isNotEmpty() && artistName.isNotEmpty()) artistName else ""
       }
       val rowH = mainRowHeightPx()
-      val fontPx = rowH * 0.5f
-      val lyricW = measureCurrentTextWidth(mainText, subText, fontPx, textTypeface())
-      val padding = rowH * 0.4f
-      val cover = rowH * 0.65f
-      val gap = rowH * 0.25f
-      val overshoot = lyricW * 0.15f
+      val mainFont = mainTextSize(rowH, subText.isNotEmpty())
+      val lyricW = measureCurrentTextWidth(mainText, subText, mainFont, subTextSize(rowH), textTypeface())
+      val padding = edgePaddingFor(rowH)
+      val cover = coverSizeFor(rowH)
+      val gap = coverGapFor(rowH)
+      val waveWidth = waveWidthFor(rowH)
+      val waveGap = waveGapFor(rowH)
+      val scaledLyricW = lyricW * clipScale.coerceIn(0f, 1.08f)
 
-      val effectiveScale = clipScale.coerceIn(0f, 1.15f)
-      val scaledLyricW = lyricW * effectiveScale
-      val scaledOvershoot = overshoot * effectiveScale
-
-      val minW = 112f * d
-      val defaultMaxW = Math.min(dm.widthPixels * 0.7f, 620f * d)
-      val maxW = if (maxWidth > minW) Math.min(maxWidth.toFloat(), defaultMaxW) else defaultMaxW
-      return (padding * 2 + cover + gap + scaledLyricW + scaledOvershoot).coerceIn(minW, maxW).toInt()
-    }
-
-    private fun hasSubLine(): Boolean = hasSubLineFor(if (currentDrawCurrent) lastLineIdx else prevLineIdx)
-
-    private fun hasSubLineFor(idx: Int): Boolean {
-      if (!showTran) return false
-      val ly = activeLines()
-      if (idx < 0 || idx >= ly.size) return false
-      return ly[idx].tran.isNotEmpty()
+      val minW = Math.max(rowH * 3.1f, 120f * d)
+      val defaultMaxW = Math.min(dm.widthPixels * 0.84f, 360f * d)
+      val maxW = (if (maxWidth > minW) Math.min(maxWidth.toFloat(), defaultMaxW) else defaultMaxW).coerceAtLeast(minW)
+      val contentW =
+        Math.ceil((padding * 2 + cover + gap + waveGap + waveWidth + scaledLyricW).toDouble()).toFloat() + 1f
+      return contentW.coerceIn(minW, maxW).toInt()
     }
 
     private fun measureCurrentTextWidth(
       mainText: String,
       subText: String,
-      fontPx: Float,
+      mainFontPx: Float,
+      subFontPx: Float,
       typeface: Typeface,
     ): Float {
       if (
         measuredMainText == mainText &&
         measuredSubText == subText &&
-        measuredFontPx == fontPx &&
+        measuredFontPx == mainFontPx &&
+        measuredSubFontPx == subFontPx &&
         measuredTypeface === typeface
       ) {
         return measuredLyricWidth
       }
       tp.typeface = typeface
-      tp.textSize = fontPx
+      tp.textSize = mainFontPx
       val mainWidth = if (mainText.isEmpty()) 0f else tp.measureText(mainText)
-      tp.textSize = fontPx * 0.65f
+      tp.textSize = subFontPx
       val subWidth = if (subText.isEmpty()) 0f else tp.measureText(subText)
       measuredMainText = mainText
       measuredSubText = subText
-      measuredFontPx = fontPx
+      measuredFontPx = mainFontPx
+      measuredSubFontPx = subFontPx
       measuredTypeface = typeface
       measuredLyricWidth = Math.max(mainWidth, subWidth)
       return measuredLyricWidth
@@ -739,7 +802,7 @@ class DynamicIslandService : Service() {
       paintLyrics(c, drawW, h, d)
       c.restoreToCount(saved)
 
-      if (animating || (playing && (marqueeActiveThisFrame || wordAnimationActiveThisFrame))) {
+      if (animating || marqueeActiveThisFrame || (playing && wordAnimationActiveThisFrame)) {
         postInvalidateOnAnimation()
       } else if (playing) {
         nextVisualBoundaryMs()?.let { nextTimeMs ->
@@ -787,8 +850,8 @@ class DynamicIslandService : Service() {
       } else if (animating) {
         val t = ((animDt - LINE_SHRINK_NANO) / LINE_EXPAND_NANO.toFloat()).coerceIn(0f, 1f)
         currentDrawCurrent = true
-        currentClipScale = overshootEase(t).coerceAtMost(1f)
-        currentAlphaScale = t
+        currentClipScale = if (transitionMode == "smooth") easeOutCubic(t) else overshootEase(t).coerceAtMost(1.05f)
+        currentAlphaScale = (t * 1.5f).coerceAtMost(1f)
       } else {
         currentDrawCurrent = true
         currentClipScale = 1f
@@ -798,6 +861,61 @@ class DynamicIslandService : Service() {
 
     // ---------- 药丸背景 ----------
 
+    private fun blendColor(
+      base: Int,
+      toward: Int,
+      ratio: Float,
+    ): Int {
+      val t = ratio.coerceIn(0f, 1f)
+      val r = Math.round(Color.red(base) + (Color.red(toward) - Color.red(base)) * t)
+      val g = Math.round(Color.green(base) + (Color.green(toward) - Color.green(base)) * t)
+      val b = Math.round(Color.blue(base) + (Color.blue(toward) - Color.blue(base)) * t)
+      return Color.argb(Color.alpha(base), r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255))
+    }
+
+    private fun applyScale(
+      color: Int,
+      scale: Float,
+    ): Int {
+      val alpha = Math.round(Color.alpha(color) * scale.coerceIn(0f, 1f)).coerceIn(0, 255)
+      return (alpha shl 24) or (color and 0x00FFFFFF)
+    }
+
+    private fun obtainPillGradient(
+      w: Int,
+      h: Int,
+      bg: Int,
+    ): LinearGradient {
+      val cached = pillGradient
+      if (cached != null && pillGradientW == w && pillGradientH == h && pillGradientColor == bg) return cached
+      val top = blendColor(bg, Color.WHITE, 0.07f)
+      val bottom = blendColor(bg, Color.BLACK, 0.08f)
+      val created = LinearGradient(0f, 0f, 0f, h.toFloat(), top, bottom, Shader.TileMode.CLAMP)
+      pillGradient = created
+      pillGradientW = w
+      pillGradientH = h
+      pillGradientColor = bg
+      return created
+    }
+
+    private fun obtainRimGradient(h: Int): LinearGradient {
+      val cached = rimGradient
+      if (cached != null && rimGradientH == h) return cached
+      val created =
+        LinearGradient(
+          0f,
+          0f,
+          0f,
+          h.toFloat(),
+          intArrayOf(0x3DFFFFFF, 0x12FFFFFF, 0x00FFFFFF),
+          floatArrayOf(0f, 0.42f, 1f),
+          Shader.TileMode.CLAMP,
+        )
+      rimGradient = created
+      rimGradientH = h
+      return created
+    }
+
     private fun paintPillBackground(
       c: Canvas,
       w: Int,
@@ -806,17 +924,34 @@ class DynamicIslandService : Service() {
     ) {
       val r = h / 2f
       pillRect.set(0f, 0f, w.toFloat(), h.toFloat())
+      val hasStroke = colorStroke ushr 24 != 0
 
       if (colorBg ushr 24 != 0) {
-        bp.color = colorBg
+        bp.shader = obtainPillGradient(w, h, colorBg)
         c.drawRoundRect(pillRect, r, r, bp)
+        bp.shader = null
       }
 
-      if (colorStroke ushr 24 != 0) {
+      if (hasStroke) {
         sp.color = colorStroke
         sp.style = Paint.Style.STROKE
-        sp.strokeWidth = 1 * d
-        c.drawRoundRect(pillRect, r, r, sp)
+        sp.strokeWidth = 1f * d
+        val inset = sp.strokeWidth / 2f
+        rimRect.set(inset, inset, w - inset, h - inset)
+        c.drawRoundRect(rimRect, r - inset, r - inset, sp)
+        sp.style = Paint.Style.FILL
+      }
+
+      if (colorBg ushr 24 != 0) {
+        // 顶部高光内描边：模拟玻璃胶囊边缘反光，弱化纯黑块的扁平感
+        val rimWidth = Math.max(0.8f * d, 1f)
+        val rimInset = if (hasStroke) 1.5f * d else 0.5f * d
+        sp.shader = obtainRimGradient(h)
+        sp.style = Paint.Style.STROKE
+        sp.strokeWidth = rimWidth
+        rimRect.set(rimInset, rimInset, w - rimInset, h - rimInset)
+        c.drawRoundRect(rimRect, (r - rimInset).coerceAtLeast(0f), (r - rimInset).coerceAtLeast(0f), sp)
+        sp.shader = null
         sp.style = Paint.Style.FILL
       }
     }
@@ -824,10 +959,11 @@ class DynamicIslandService : Service() {
     private fun ensureCoverGeometry(rowH: Float) {
       if (coverGeometryRowH == rowH) return
       coverGeometryRowH = rowH
-      coverSize = rowH * 0.65f
-      coverAreaLeft = rowH * 0.4f
-      coverAreaTop = (rowH - coverSize) / 2f
-      coverRadius = Math.max(coverSize * 0.35f, 3f * resources.displayMetrics.density)
+      coverSize = coverSizeFor(rowH)
+      val padding = edgePaddingFor(rowH)
+      coverAreaLeft = padding
+      coverAreaTop = padding
+      coverRadius = coverSize * 0.30f
       coverRect.set(
         coverAreaLeft,
         coverAreaTop,
@@ -838,11 +974,7 @@ class DynamicIslandService : Service() {
       coverClipPath.addRoundRect(coverRect, coverRadius, coverRadius, Path.Direction.CW)
     }
 
-    /**
-     * 绘制封面：在左侧固定方形区域内居中显示。
-     * 方形大小 = rowH * 0.65，左侧内边距 = rowH * 0.4，
-     * 因此方形在主行高度内垂直居中。
-     */
+    /** 绘制左侧封面：有封面位图时直接裁剪绘制，否则绘制主题色渐变占位徽标 */
     private fun paintCover(
       c: Canvas,
       rowH: Float,
@@ -855,7 +987,7 @@ class DynamicIslandService : Service() {
       val radius = coverRadius
 
       val bmp = coverBitmap
-      if (alwaysShowInfo && bmp != null && !bmp.isRecycled) {
+      if (bmp != null && !bmp.isRecycled) {
         c.save()
         c.clipPath(coverClipPath)
         // 保持比例缩放并裁剪为 cover，bitmap 中心与方形中心重合
@@ -873,30 +1005,80 @@ class DynamicIslandService : Service() {
         coverSrcRect.set(0, 0, bmp.width, bmp.height)
         c.drawBitmap(bmp, coverSrcRect, coverDstRect, ip)
         c.restore()
-        return
+      } else {
+        // 渐变占位底：从主题高亮色过渡到深色，避免灰块与手绘感过重
+        val topColor = blendColor(colorPlayed, Color.BLACK, 0.42f)
+        val bottomColor = blendColor(colorPlayed, Color.BLACK, 0.78f)
+        ip.shader = LinearGradient(areaLeft, areaTop, areaLeft + sz, areaTop + sz, topColor, bottomColor, Shader.TileMode.CLAMP)
+        ip.style = Paint.Style.FILL
+        c.drawRoundRect(coverRect, radius, radius, ip)
+        ip.shader = null
+
+        // 音符图标，基于方形中心定位
+        ip.color = 0xE6FFFFFF.toInt()
+        val cx = areaLeft + sz / 2f
+        val cy = areaTop + sz / 2f
+        val headR = sz * 0.15f
+        val headCx = cx - sz * 0.08f
+        val headCy = cy + sz * 0.17f
+        noteHeadRect.set(headCx - headR, headCy - headR, headCx + headR, headCy + headR)
+        c.drawOval(noteHeadRect, ip)
+
+        ip.style = Paint.Style.STROKE
+        ip.strokeWidth = Math.max(sz * 0.05f, minD * 0.45f)
+        ip.strokeCap = Paint.Cap.ROUND
+        val stemX = headCx + headR * 0.8f
+        val stemTopY = cy - sz * 0.22f
+        c.drawLine(stemX, headCy, stemX, stemTopY, ip)
+        noteFlagPath.reset()
+        noteFlagPath.moveTo(stemX, stemTopY)
+        noteFlagPath.quadTo(stemX + sz * 0.17f, cy - sz * 0.16f, stemX + sz * 0.10f, cy - sz * 0.01f)
+        c.drawPath(noteFlagPath, ip)
+        ip.style = Paint.Style.FILL
       }
 
-      // 占位背景
-      ip.color = 0x33FFFFFF
-      ip.style = Paint.Style.FILL
-      c.drawRoundRect(coverRect, radius, radius, ip)
+      // 封面边缘细微描边，提升与胶囊底色的分离度
+      sp.color = 0x24FFFFFF
+      sp.style = Paint.Style.STROKE
+      sp.strokeWidth = Math.max(0.7f * resources.displayMetrics.density, 1f)
+      val inset = sp.strokeWidth / 2f
+      rimRect.set(
+        coverRect.left + inset,
+        coverRect.top + inset,
+        coverRect.right - inset,
+        coverRect.bottom - inset,
+      )
+      c.drawRoundRect(rimRect, (radius - inset).coerceAtLeast(0f), (radius - inset).coerceAtLeast(0f), sp)
+      sp.style = Paint.Style.FILL
+    }
 
-      // 音符图标，基于方形中心定位
-      ip.color = -0x33000001
-      val cx = areaLeft + sz / 2f
-      val cy = areaTop + sz / 2f
-      val headR = sz * 0.16f
-      val headCx = cx - sz * 0.10f
-      val headCy = cy + sz * 0.18f
-      noteHeadRect.set(headCx - headR, headCy - headR, headCx + headR, headCy + headR)
-      c.drawOval(noteHeadRect, ip)
-
-      ip.style = Paint.Style.STROKE
-      ip.strokeWidth = Math.max(sz * 0.055f, minD * 0.5f)
-      ip.strokeCap = Paint.Cap.ROUND
-      val stemX = headCx + headR * 0.8f
-      c.drawLine(stemX, headCy, stemX, cy - sz * 0.20f, ip)
-      ip.style = Paint.Style.FILL
+    /** 右侧静态律动条：播放中显示主题色高亮，暂停时回落为未播放色 */
+    private fun drawWaveform(
+      c: Canvas,
+      left: Float,
+      h: Int,
+      width: Float,
+      rowH: Float,
+      d: Float,
+    ) {
+      val barW = Math.max(rowH * 0.085f, 1.5f * d)
+      val spacing = (width - barW * 3f) / 2f
+      if (spacing < 0f) return
+      val maxH = rowH * 0.34f
+      val fractions = if (playing) PLAYING_BARS else PAUSED_BARS
+      wp.color =
+        if (playing) {
+          applyScale(blendColor(colorPlayed, Color.WHITE, 0.28f), 1f)
+        } else {
+          applyScale(colorUnplayed, 1f)
+        }
+      val cy = h / 2f
+      for (i in 0 until 3) {
+        val bh = Math.max(maxH * fractions[i], barW)
+        val x = left + i * (barW + spacing)
+        waveBarRect.set(x, cy - bh / 2f, x + barW, cy + bh / 2f)
+        c.drawRoundRect(waveBarRect, barW / 2f, barW / 2f, wp)
+      }
     }
 
     // ---------- 歌词绘制 ----------
@@ -910,16 +1092,19 @@ class DynamicIslandService : Service() {
       val rowH = mainRowHeightPx()
       paintCover(c, rowH)
 
-      val coverSz = rowH * 0.65f
-      val coverGap = rowH * 0.25f
-      val padding = rowH * 0.4f
+      val padding = edgePaddingFor(rowH)
+      val coverSz = coverSizeFor(rowH)
+      val coverGap = coverGapFor(rowH)
+      val waveWidth = waveWidthFor(rowH)
+      val waveGap = waveGapFor(rowH)
       val textLeft = padding + coverSz + coverGap
+      val waveLeft = w - padding - waveWidth
       // w 已是 onDraw 计算好的目标渲染宽度（居中模式下补偿了 updateViewLayout 异步滞后）
-      val textAreaW = Math.max(0f, w - padding - textLeft)
+      val textAreaW = Math.max(0f, waveLeft - waveGap - textLeft)
 
       if (bgMask && colorBgMask ushr 24 != 0) {
         val maskLeft = textLeft - 4 * d
-        val maskRight = w - padding + 4 * d
+        val maskRight = waveLeft - waveGap + 4 * d
         val maskTop = h * 0.12f
         val maskBot = h * 0.88f
         maskRect.set(maskLeft, maskTop, maskRight, maskBot)
@@ -928,8 +1113,8 @@ class DynamicIslandService : Service() {
         c.drawRoundRect(maskRect, maskR, maskR, bp)
       }
 
-      val tsz = rowH * 0.5f
-      tp.textSize = tsz
+      drawWaveform(c, waveLeft, h, waveWidth, rowH, d)
+
       tp.typeface = textTypeface()
       tp.shader = null
 
@@ -937,7 +1122,7 @@ class DynamicIslandService : Service() {
       val clipScale = currentClipScale
       val alphaScale = currentAlphaScale
 
-      val clipW = textAreaW * clipScale.coerceIn(0f, 1f)
+      val clipW = textAreaW * clipScale.coerceIn(0f, 1.05f)
       val clipLeft = textLeft + (textAreaW - clipW) / 2f
       val savedC = c.save()
       c.clipRect(clipLeft, 0f, clipLeft + clipW, h.toFloat())
@@ -947,43 +1132,40 @@ class DynamicIslandService : Service() {
 
       if (idx !in ly.indices) {
         tp.shader = null
-        val alpha = (0xBB * alphaScale).toInt().coerceIn(0, 255)
-        tp.color = (alpha shl 24) or 0x00FFFFFF
-        tp.textSize = tsz
         val mainText = if (songName.isNotEmpty()) songName else artistName
         val subText = if (songName.isNotEmpty() && artistName.isNotEmpty()) artistName else ""
         val twoLine = subText.isNotEmpty()
-        val mainY = if (twoLine) h * 0.36f else h * 0.5f
-        drawScrollingText(c, mainText, mainY, tp, textLeft, textAreaW, tsz, alignPos)
+        val mainSize = mainTextSize(rowH, twoLine)
+        val mainY = if (twoLine) h * 0.34f else h * 0.5f
+        tp.color = applyScale(Color.WHITE, alphaScale)
+        drawScrollingText(c, mainText, mainY, tp, textLeft, textAreaW, mainSize, alignPos)
         if (twoLine) {
           tp.shader = null
-          tp.color = (alpha shl 24) or (colorUnplayed and 0x00FFFFFF)
-          val subSize = tsz * 0.65f
-          tp.textSize = subSize
-          drawScrollingText(c, subText, h * 0.74f, tp, textLeft, textAreaW, subSize, alignPos)
+          tp.color = applyScale(colorUnplayed, alphaScale)
+          val subSize = subTextSize(rowH)
+          drawScrollingText(c, subText, h * 0.70f, tp, textLeft, textAreaW, subSize, alignPos)
         }
       } else {
         val line = ly[idx]
-        val subText = if (showTran) line.tran else ""
+        val subText = lyricSubText(ly, idx)
         val twoLine = subText.isNotEmpty()
-        val mainY = if (twoLine) h * 0.36f else h * 0.5f
-        val alpha = (255 * alphaScale).toInt()
+        val mainSize = mainTextSize(rowH, twoLine)
+        val mainY = if (twoLine) h * 0.34f else h * 0.5f
 
         if (drawCurrent) {
-          paintMainLyricLine(c, line, seekMs(), mainY, tsz, textLeft, textAreaW, d, alpha)
+          paintMainLyricLine(c, line, seekMs(), mainY, mainSize, textLeft, textAreaW, d, alphaScale)
         } else {
           tp.shader = null
-          tp.color = (alpha.coerceIn(0, 255) shl 24) or (colorPlayed and 0x00FFFFFF)
-          tp.textSize = tsz
-          drawScrollingText(c, lineText(line), mainY, tp, textLeft, textAreaW, tsz, alignPos)
+          tp.typeface = textTypeface()
+          tp.color = applyScale(colorPlayed, alphaScale)
+          drawScrollingText(c, lineText(line), mainY, tp, textLeft, textAreaW, mainSize, alignPos)
         }
         if (twoLine) {
           tp.shader = null
-          val subAlpha = (255 * alphaScale).toInt()
-          tp.color = (subAlpha.coerceIn(0, 255) shl 24) or (colorUnplayed and 0x00FFFFFF)
-          val subSize = tsz * 0.65f
-          tp.textSize = subSize
-          drawScrollingText(c, subText, h * 0.74f, tp, textLeft, textAreaW, subSize, alignPos)
+          tp.typeface = textTypeface()
+          tp.color = applyScale(colorUnplayed, alphaScale)
+          val subSize = subTextSize(rowH)
+          drawScrollingText(c, subText, h * 0.70f, tp, textLeft, textAreaW, subSize, alignPos)
         }
       }
       c.restoreToCount(savedC)
@@ -998,16 +1180,21 @@ class DynamicIslandService : Service() {
       textLeft: Float,
       textMaxW: Float,
       d: Float,
-      alpha: Int,
+      alphaScale: Float,
     ) {
       if (wordMode && yrcLines.isNotEmpty() && line.words.size > 1) {
-        paintWordLyric(c, line, sk, mainY, tsz, textLeft, textMaxW, d, alpha)
+        paintWordLyric(c, line, sk, mainY, tsz, textLeft, textMaxW, d, alphaScale)
       } else {
         tp.shader = null
-        tp.color = (alpha.coerceIn(0, 255) shl 24) or (colorPlayed and 0x00FFFFFF)
+        tp.color = applyScale(colorPlayed, alphaScale)
         tp.textSize = tsz
         drawScrollingText(c, lineText(line), mainY, tp, textLeft, textMaxW, tsz, alignPos)
       }
+    }
+
+    private fun easeOutCubic(t: Float): Float {
+      val p = 1f - t.coerceIn(0f, 1f)
+      return 1f - p * p * p
     }
 
     private fun overshootEase(t: Float): Float {
@@ -1052,7 +1239,6 @@ class DynamicIslandService : Service() {
 
     /**
      * 绘制文字，当文本宽度超过区域宽度时在固定区域内水平滚动（跑马灯）。
-     * 仅在 maxWidth > 0 时启用滚动，否则回退到 drawFittedText 缩放适配。
      * 滚动节奏：左停顿 800ms → 向右滚动 → 右停顿 800ms → 向左滚回 → 循环。
      */
     private fun drawScrollingText(
@@ -1066,16 +1252,11 @@ class DynamicIslandService : Service() {
       align: String,
     ) {
       if (text.isNullOrEmpty() || areaWidth <= 0) return
-      // maxWidth=0 未设定上限，回退到缩放适配
-      if (maxWidth <= 0) {
-        drawFittedText(c, text, cy, p, areaLeft, areaWidth, baseSize, align)
-        return
-      }
       p.shader = null
       p.textSize = baseSize
       val tw = p.measureText(text)
-      // 文本不超出区域，正常绘制
-      if (tw <= areaWidth) {
+      // 文本不超出区域（含亚像素容差），正常绘制，避免整数宽度取整触发持续跑马灯抖动
+      if (tw <= areaWidth + resources.displayMetrics.density) {
         drawFittedText(c, text, cy, p, areaLeft, areaWidth, baseSize, align)
         return
       }
@@ -1118,7 +1299,7 @@ class DynamicIslandService : Service() {
       areaLeft: Float,
       areaWidth: Float,
       d: Float,
-      alpha: Int,
+      alphaScale: Float,
     ) {
       tp.textSize = tsz
       val typeface = textTypeface()
@@ -1132,7 +1313,8 @@ class DynamicIslandService : Service() {
 
       val fm = tp.fontMetrics
       val bl = cy - (fm.ascent + fm.descent) / 2f
-      val a = alpha.coerceIn(0, 255)
+      val playedColor = applyScale(colorPlayed, alphaScale)
+      val unplayedColor = applyScale(colorUnplayed, alphaScale)
 
       // 计算播放头 x（相对文本起点）：已播完词推到末尾，当前词按进度内插
       var playheadX = 0f
@@ -1182,14 +1364,12 @@ class DynamicIslandService : Service() {
         val prog = wordProg(word, sk)
         tp.shader = null
         if (prog <= 0f) {
-          tp.color = (a shl 24) or (colorUnplayed and 0x00FFFFFF)
+          tp.color = unplayedColor
         } else if (prog >= 1f) {
-          tp.color = (a shl 24) or (colorPlayed and 0x00FFFFFF)
+          tp.color = playedColor
         } else {
           val sx = x + ww[i] * prog
-          val cp = (a shl 24) or (colorPlayed and 0x00FFFFFF)
-          val cu = (a shl 24) or (colorUnplayed and 0x00FFFFFF)
-          val gradient = obtainWordGradient(cp, cu, d)
+          val gradient = obtainWordGradient(playedColor, unplayedColor, d)
           wordGradientMatrix.setTranslate(sx - d * 0.5f, 0f)
           gradient.setLocalMatrix(wordGradientMatrix)
           tp.shader = gradient
@@ -1265,6 +1445,8 @@ class DynamicIslandService : Service() {
     private const val LINE_SHRINK_NANO = 250L * 1_000_000L
     private const val LINE_EXPAND_NANO = 500L * 1_000_000L
     private const val LINE_ANIM_DURATION_NANO = LINE_SHRINK_NANO + LINE_EXPAND_NANO
+    private val PLAYING_BARS = floatArrayOf(0.5f, 1f, 0.66f)
+    private val PAUSED_BARS = floatArrayOf(0.34f, 0.56f, 0.4f)
 
     // ==================== 解析 ====================
 

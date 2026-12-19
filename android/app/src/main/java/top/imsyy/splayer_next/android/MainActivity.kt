@@ -24,6 +24,7 @@ import top.imsyy.splayer_next.android.library.AndroidLibraryPlugin
 import top.imsyy.splayer_next.android.lyric.AndroidLocalLyricPlugin
 import top.imsyy.splayer_next.android.lyric.AndroidMainLyricPlugin
 import top.imsyy.splayer_next.android.playback.AndroidNativePlaybackPlugin
+import top.imsyy.splayer_next.android.playback.PlaybackManager
 import top.imsyy.splayer_next.android.server.AndroidLanSharePlugin
 import top.imsyy.splayer_next.android.server.ApiServerPlugin
 import top.imsyy.splayer_next.android.server.ExternalApiPlugin
@@ -117,6 +118,7 @@ class MainActivity : BridgeActivity() {
     applyImmersiveMode()
     // 重新获取焦点后系统可能把刷新率降回默认，这里再请求一次高刷新率
     applyHighRefreshRate()
+    PlaybackManager.getInstance(this).refreshDynamicIslandWindow()
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {

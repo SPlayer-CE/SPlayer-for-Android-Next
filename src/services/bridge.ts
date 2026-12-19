@@ -1245,9 +1245,16 @@ const requestOverlayWithGuidance = async (): Promise<boolean> => {
   // 3. 打开系统设置页面
   await plugin.requestOverlayPermission();
 
-  // 4. 等待用户返回后再次检查
-  const recheck = await plugin.checkOverlayPermission();
-  return recheck.granted;
+  // 4. 轮询等待用户授予权限并返回应用；回到应用仍无权限时提前结束等待
+  const startedAt = Date.now();
+  const deadline = startedAt + 120_000;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const recheck = await plugin.checkOverlayPermission().catch(() => null);
+    if (recheck?.granted) return true;
+    if (Date.now() - startedAt > 1500 && document.visibilityState === "visible") return false;
+  }
+  return false;
 };
 
 /** 注册灵动岛可见性变化监听（Android 灵动岛悬浮窗服务） */
