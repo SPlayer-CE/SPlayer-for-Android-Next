@@ -34,6 +34,8 @@ const LENS_SCALE = 1.55;
 const REFRACTION = 26;
 const KNOB_BOUNCE = 0.3;
 const FLICK = { speed: 0.11, window: 80 };
+/** 触摸轻点抖动阈值（CSS 像素），过小会把单击误判为拖动导致无法切换 */
+const DRAG_THRESHOLD = 8;
 
 const unit = HEIGHT / TRACK.h;
 const w = TRACK.w * unit;
@@ -50,6 +52,7 @@ const sim = {
 let drag: {
   id: number;
   startX: number;
+  startClientX: number;
   startPos: number;
   moved: boolean;
   trail: { x: number; t: number }[];
@@ -138,6 +141,7 @@ const onPointerDown = (e: PointerEvent): void => {
   drag = {
     id: e.pointerId,
     startX: x,
+    startClientX: e.clientX,
     startPos: props.modelValue ? 1 : 0,
     moved: false,
     trail: [{ x, t: e.timeStamp }],
@@ -153,7 +157,7 @@ const onPointerMove = (e: PointerEvent): void => {
     drag.trail.shift();
   }
   const dx = x - drag.startX;
-  if (!drag.moved && Math.abs(dx) < 3) return;
+  if (!drag.moved && Math.abs(e.clientX - drag.startClientX) < DRAG_THRESHOLD) return;
   drag.moved = true;
   sim.dragPos = saturate(drag.startPos + dx / (travel * unit));
   invalidate();
