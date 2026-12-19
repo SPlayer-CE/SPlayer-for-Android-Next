@@ -393,12 +393,6 @@ const androidDynamicIslandSection: SettingSection = {
       defaultValue: true,
     },
     {
-      key: "dynamicIslandAlwaysShowSongInfo",
-      type: "switch",
-      binding: { store: "settings", path: "system.dynamicIsland.alwaysShowSongInfo" },
-      defaultValue: false,
-    },
-    {
       key: "dynamicIslandAlwaysOnTop",
       type: "switch",
       binding: { store: "settings", path: "system.dynamicIsland.alwaysOnTop" },
