@@ -24,7 +24,12 @@ const props = withDefaults(
 const { t } = useI18n();
 const status = useStatusStore();
 const settings = useSettingsStore();
-const { isDesktopLyricOpen } = storeToRefs(settings);
+const { isDesktopLyricOpen, isDynamicIslandOpen } = storeToRefs(settings);
+
+/** Android 端该按钮切换的是灵动岛悬浮歌词，激活态需跟随灵动岛开关 */
+const lyricControlOpen = computed(() =>
+  isAndroid ? isDynamicIslandOpen.value : isDesktopLyricOpen.value,
+);
 
 const buttonType = computed<"default" | "cover">(() => (props.cover ? "cover" : "default"));
 const mutedClass = computed(() => (props.cover ? "text-cover/50" : "text-on-surface-variant"));
@@ -38,7 +43,7 @@ watch(localVolumeOpen, (val) => {
 const canClickMute = !isAndroid;
 
 const lyricButtonType = computed(() =>
-  isDesktopLyricOpen.value ? (props.cover ? "cover" : "primary") : buttonType.value,
+  lyricControlOpen.value ? (props.cover ? "cover" : "primary") : buttonType.value,
 );
 
 const volumePercent = computed(() => Math.round(status.volume * 100));
@@ -134,10 +139,10 @@ const onMoreMenuSelect = (key: string): void => {
     <SButton
       v-if="!props.compact"
       :type="lyricButtonType"
-      :variant="isDesktopLyricOpen ? 'tertiary' : 'ghost'"
+      :variant="lyricControlOpen ? 'tertiary' : 'ghost'"
       circle
       size="large"
-      :class="isDesktopLyricOpen ? undefined : mutedClass"
+      :class="lyricControlOpen ? undefined : mutedClass"
       @click="toggleDesktopLyric"
     >
       <template #icon><IconLucideCaptions /></template>

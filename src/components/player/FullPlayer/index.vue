@@ -111,7 +111,7 @@ watch(
   (expanded) => {
     if (expanded) {
       void nextTick(() => {
-        fullPlayerReady.value = true;
+        if (isPlayerExpanded.value) fullPlayerReady.value = true;
       });
       return;
     }
@@ -231,7 +231,7 @@ const onTouchStart = (e: TouchEvent): void => {
   // 歌词区域（AMLL / 原生宿主 / 物理引擎）有独立的滚动机制，标记后在 onTouchEnd 中跳过退出逻辑
   const target = e.target as HTMLElement;
   touchInLyricArea = !!target?.closest?.(
-    '[data-player-layout="lyric"], .lp-root, .amll-lyrics-container',
+    '[data-player-layout="lyric"], .lp-root, .amll-lyrics-container, .lyric-body, .android-main-lyric-host',
   );
 };
 
