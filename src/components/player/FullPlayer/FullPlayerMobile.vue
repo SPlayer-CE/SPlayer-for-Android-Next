@@ -1808,25 +1808,21 @@ watch(
             type="cover"
             variant="ghost"
             circle
-            :size="56"
-            :disabled="!media.track || fmMode"
-            @click.stop="player.prevTrack()"
-          >
-            <template #icon><IconLucideSkipBack :size="32" /></template>
-          </SButton>
-
-          <SButton
-            type="cover"
-            variant="ghost"
-            circle
-            :size="70"
-            :loading="isLoading"
-            :disabled="!media.track && !isLoading"
-            @click.stop="player.togglePlay()"
+            :size="38"
+            aria-label="切换播放模式"
+            @click.stop="
+              fmMode
+                ? player.dislikeFmTrack()
+                : heartMode
+                  ? player.exitHeartMode()
+                  : player.toggleShuffleMode()
+            "
           >
             <template #icon>
-              <IconLucidePause v-if="isPlaying" :size="42" />
-              <IconLucidePlay v-else :size="42" />
+              <IconLucideHeartOff v-if="fmMode" :size="20" />
+              <IconSpHeartMode v-else-if="heartMode" :size="20" />
+              <IconLucideShuffle v-else-if="shuffleMode === 'on'" :size="20" />
+              <IconSpPlayOrder v-else :size="20" />
             </template>
           </SButton>
 
@@ -1834,11 +1830,53 @@ watch(
             type="cover"
             variant="ghost"
             circle
-            :size="56"
+            :size="50"
+            :disabled="!media.track || fmMode"
+            @click.stop="player.prevTrack()"
+          >
+            <template #icon><IconLucideSkipBack :size="28" /></template>
+          </SButton>
+
+          <SButton
+            type="cover"
+            variant="ghost"
+            circle
+            :size="66"
+            :loading="isLoading"
+            :disabled="!media.track && !isLoading"
+            @click.stop="player.togglePlay()"
+          >
+            <template #icon>
+              <IconLucidePause v-if="isPlaying" :size="40" />
+              <IconLucidePlay v-else :size="40" />
+            </template>
+          </SButton>
+
+          <SButton
+            type="cover"
+            variant="ghost"
+            circle
+            :size="50"
             :disabled="!media.track"
             @click.stop="player.nextTrack(true)"
           >
-            <template #icon><IconLucideSkipForward :size="32" /></template>
+            <template #icon><IconLucideSkipForward :size="28" /></template>
+          </SButton>
+
+          <SButton
+            type="cover"
+            variant="ghost"
+            circle
+            :size="38"
+            :disabled="fmMode"
+            aria-label="切换循环模式"
+            @click.stop="player.cycleRepeatMode()"
+          >
+            <template #icon>
+              <IconLucideInfinity v-if="fmMode" :size="20" />
+              <IconLucideRepeat1 v-else-if="repeatMode === 'one'" :size="20" />
+              <IconLucideRepeat v-else :size="20" />
+            </template>
           </SButton>
         </div>
 
@@ -2460,15 +2498,23 @@ watch(
 }
 
 .lyric-controls-enter-active .lyric-floating-buttons .s-button:nth-child(1) {
-  transition-delay: 120ms;
+  transition-delay: 100ms;
 }
 
 .lyric-controls-enter-active .lyric-floating-buttons .s-button:nth-child(2) {
-  transition-delay: 180ms;
+  transition-delay: 150ms;
 }
 
 .lyric-controls-enter-active .lyric-floating-buttons .s-button:nth-child(3) {
-  transition-delay: 240ms;
+  transition-delay: 200ms;
+}
+
+.lyric-controls-enter-active .lyric-floating-buttons .s-button:nth-child(4) {
+  transition-delay: 250ms;
+}
+
+.lyric-controls-enter-active .lyric-floating-buttons .s-button:nth-child(5) {
+  transition-delay: 300ms;
 }
 
 .lyric-controls-leave-active .lyric-floating-progress {
@@ -2576,8 +2622,10 @@ watch(
 .lyric-floating-buttons {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: clamp(30px, 12vw, 56px);
+  align-self: center;
+  justify-content: space-between;
+  width: 100%;
+  max-width: 420px;
   pointer-events: auto;
   touch-action: manipulation;
 }
@@ -2708,11 +2756,11 @@ watch(
     background-color 200ms ease;
 }
 
-.lyric-floating-buttons .s-button:nth-child(2) {
+.lyric-floating-buttons .s-button:nth-child(3) {
   background-color: transparent;
 }
 
-.lyric-floating-buttons .s-button:nth-child(2)::before {
+.lyric-floating-buttons .s-button:nth-child(3)::before {
   background:
     radial-gradient(circle at 50% 35%, rgb(var(--s-cover) / 0.22), transparent 70%),
     rgb(var(--s-cover) / 0.12);
