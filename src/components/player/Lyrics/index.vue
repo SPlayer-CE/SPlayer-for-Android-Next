@@ -97,6 +97,8 @@ const props = withDefaults(
     showRomanization?: boolean;
     /** 是否按词块换行 @default false */
     enableWordBlockSegmentation?: boolean;
+    /** 是否按可用宽度自动缩放行字号，避免长句在窄屏换行 @default true */
+    autoFontSize?: boolean;
     /** 是否解锁帧率限制 @default false */
     unlockFpsLimit?: boolean;
     /** 挂载时的初始播放时间（毫秒）@default 0 */
@@ -122,6 +124,7 @@ const props = withDefaults(
     showTranslation: true,
     showRomanization: true,
     enableWordBlockSegmentation: false,
+    autoFontSize: true,
     unlockFpsLimit: DEFAULTS.unlockFpsLimit,
     initialTime: 0,
   },
@@ -329,6 +332,14 @@ watch(
 watch(
   () => props.unlockFpsLimit,
   (v) => renderer?.setConfig({ unlockFpsLimit: v }),
+);
+
+watch(
+  () => props.autoFontSize,
+  (v) => {
+    renderer?.setConfig({ autoFontSize: v });
+    renderer?.refreshLayout();
+  },
 );
 </script>
 

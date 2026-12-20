@@ -42,6 +42,7 @@ export interface AndroidMainLyricPlugin {
     enableFloatAnimation: boolean;
     enableEmphasizeEffect: boolean;
     enableWordBlockSegmentation: boolean;
+    autoFontSize?: boolean;
     showTranslation: boolean;
     showRomanization: boolean;
     springMass?: number;

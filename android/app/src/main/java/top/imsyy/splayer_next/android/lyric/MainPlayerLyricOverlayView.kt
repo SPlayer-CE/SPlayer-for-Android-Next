@@ -179,6 +179,7 @@ class MainPlayerLyricOverlayView
     private var lineSubLinesCache: Array<List<String>> = emptyArray()
     private var lineInsetsCache: Array<LineInsets> = emptyArray()
     private var lineMetricsCache: Array<ContentBlockMetrics> = emptyArray()
+    private var lineMainFontSizesCache: FloatArray = FloatArray(0)
     private var lineHeightsCache: FloatArray = FloatArray(0)
     private var lineHasRomanCache: BooleanArray = BooleanArray(0)
     private var lineWordEffectEndCache: LongArray = LongArray(0)
@@ -381,6 +382,7 @@ class MainPlayerLyricOverlayView
     private var unplayedColorHdr = 0L
 
     private var fontSizePx = 34f
+    private var autoFontSize = true
     private var fontWeight = 700
     private var fontFamily: String? = null
     private var fontFamilyChinese: String? = null
@@ -634,8 +636,10 @@ class MainPlayerLyricOverlayView
       springStiffness: Float?,
       alwaysPostpositionBackground: Boolean = false,
       enableHdr: Boolean = false,
+      autoFontSize: Boolean = true,
     ) {
       this.fontSizePx = fontSizePx.coerceAtLeast(12f)
+      this.autoFontSize = autoFontSize
       this.fontWeight = fontWeight.coerceIn(100, 1500)
       this.fontFamily = fontFamily?.takeIf { it.isNotBlank() }
       this.fontFamilyChinese = fontFamilyChinese?.takeIf { it.isNotBlank() }
@@ -1396,7 +1400,7 @@ class MainPlayerLyricOverlayView
       index: Int,
     ) {
       val top = springTop
-      val mainSize = if (line.isBG) fontSizePx * 0.75f else fontSizePx
+      val mainSize = lineMainFontSize(index, line)
       val lineAlpha = baseAlpha
 
       val subLines = lineSubLinesCache.getOrNull(index) ?: emptyList()
@@ -3335,6 +3339,55 @@ class MainPlayerLyricOverlayView
       return originY + (screenY.roundToInt().toFloat() - originY) / scale
     }
 
+    private fun baseLineFontSize(line: NativeLyricLine): Float =
+      if (line.isBG) fontSizePx * 0.75f else fontSizePx
+
+    private fun lineMainFontSize(
+      index: Int,
+      line: NativeLyricLine,
+    ): Float = lineMainFontSizesCache.getOrNull(index) ?: baseLineFontSize(line)
+
+    /**
+     * 自动歌词字号：行文本超出可用宽度时按比例缩小，直到单行可容纳。
+     * 最小缩到基准字号的 62%，更长的句子仍交给原有换行逻辑处理。
+     */
+    private fun computeAutoLineFontSize(
+      line: NativeLyricLine,
+      baseSize: Float,
+      typeface: Typeface,
+      syntheticBold: Boolean,
+      subLines: List<String>,
+    ): Float {
+      if (!autoFontSize || baseSize <= 0f || viewportWidth <= 0) return baseSize
+      mainPaint.typeface = typeface
+      mainPaint.isFakeBoldText = syntheticBold
+      mainPaint.textSize = baseSize
+      var maxTextWidth = if (line.mainText.isNotBlank()) mainPaint.measureText(line.mainText) else 0f
+      if (subLines.isNotEmpty()) {
+        subPaint.typeface = typeface
+        subPaint.isFakeBoldText = syntheticBold
+        subPaint.textSize = max(baseSize * 0.5f, 10f * density)
+        for (text in subLines) {
+          if (text.isNotBlank()) maxTextWidth = max(maxTextWidth, subPaint.measureText(text))
+        }
+      }
+      if (maxTextWidth <= 0f) return baseSize
+      val viewportCssPx = viewportCssWidth.takeIf { it > 0f } ?: (viewportWidth / density)
+      val wrapFactor = if (viewportCssPx <= 600f) 0.9f else 1f
+      val minSize = baseSize * 0.62f
+      var size = baseSize
+      repeat(3) {
+        val insets = computeLineInsets(line, size)
+        val allowed = insets.maxWidth * wrapFactor * 0.98f
+        val textWidthAtSize = maxTextWidth * (size / baseSize)
+        if (textWidthAtSize <= allowed) return size
+        val next = size * (allowed / textWidthAtSize)
+        if (next <= minSize) return minSize
+        size = next
+      }
+      return size
+    }
+
     private fun computeContentBlockMetrics(
       line: NativeLyricLine,
       mainSize: Float,
@@ -3384,8 +3437,8 @@ class MainPlayerLyricOverlayView
       line: NativeLyricLine,
       mainSize: Float,
     ): LineInsets {
-      val innerLeft = fontSizePx * 0.34f
-      val innerRight = fontSizePx * 0.34f
+      val innerLeft = mainSize * 0.34f
+      val innerRight = mainSize * 0.34f
       val lineLeftRightPadding =
         if (line.isBG) {
           mainSize * (0.6f / 0.75f)
@@ -4471,6 +4524,7 @@ class MainPlayerLyricOverlayView
         lineSubLinesCache = emptyArray()
         lineInsetsCache = emptyArray()
         lineMetricsCache = emptyArray()
+        lineMainFontSizesCache = FloatArray(0)
         lineHeightsCache = FloatArray(0)
         lineHasRomanCache = BooleanArray(0)
         lineMainTypefaces = emptyArray()
@@ -4486,21 +4540,29 @@ class MainPlayerLyricOverlayView
       lineMainTypefaces = Array(count) { i -> lineFonts[i].typeface }
       lineMainSyntheticBolds = BooleanArray(count) { i -> lineFonts[i].syntheticBold }
       lineSubLinesCache = Array(count) { i -> buildSubLines(lyricLines[i]) }
+      lineMainFontSizesCache =
+        FloatArray(count) { i ->
+          computeAutoLineFontSize(
+            line = lyricLines[i],
+            baseSize = baseLineFontSize(lyricLines[i]),
+            typeface = lineMainTypefaces[i],
+            syntheticBold = lineMainSyntheticBolds[i],
+            subLines = lineSubLinesCache[i],
+          )
+        }
       lineHasRomanCache =
         BooleanArray(count) { i ->
           lyricLines[i].displayWords.any { it.word.romanWord.isNotBlank() }
         }
       lineInsetsCache =
         Array(count) { i ->
-          val mainSize = if (lyricLines[i].isBG) fontSizePx * 0.75f else fontSizePx
-          computeLineInsets(lyricLines[i], mainSize)
+          computeLineInsets(lyricLines[i], lineMainFontSizesCache[i])
         }
       lineMetricsCache =
         Array(count) { i ->
-          val mainSize = if (lyricLines[i].isBG) fontSizePx * 0.75f else fontSizePx
           computeContentBlockMetrics(
             lyricLines[i],
-            mainSize,
+            lineMainFontSizesCache[i],
             lineSubLinesCache[i],
             lineInsetsCache[i],
             lineMainTypefaces[i],
@@ -4509,7 +4571,7 @@ class MainPlayerLyricOverlayView
       lineHeightsCache =
         FloatArray(count) { i ->
           val line = lyricLines[i]
-          val mainSize = if (line.isBG) fontSizePx * 0.75f else fontSizePx
+          val mainSize = lineMainFontSizesCache[i]
           val verticalPadding = mainSize * 0.4f
           // 纯时间戳空行对齐 Web 端内容零高度：仅保留上下 padding，不再撑起一整行主文字号
           val isEmptyLine =
@@ -5173,7 +5235,7 @@ class MainPlayerLyricOverlayView
         if (!dotsInserted && interlude != null && index == interlude.prevLineIndex + 1) {
           dotsInserted = true
           cursor += dotsGap
-          val anchorFontSize = if (line.isBG) fontSizePx * 0.75f else fontSizePx
+          val anchorFontSize = lineMainFontSize(index, line)
           val dotsWidth = measureDotsContainerWidth(anchorFontSize)
           val dotsHeight = measureDotsContainerHeight(anchorFontSize)
           val linePaddingX = anchorFontSize * 0.6f

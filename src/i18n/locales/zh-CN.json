@@ -1277,7 +1277,7 @@
     },
     "adaptiveFontSize": {
       "label": "自适应字号",
-      "description": "歌词字号根据窗口大小自动调整"
+      "description": "歌词字号根据窗口大小与歌词长度自动调整"
     },
     "lyricGeneralManualInput": {
       "label": "手动输入此栏数值",

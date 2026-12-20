@@ -1278,7 +1278,7 @@
     },
     "adaptiveFontSize": {
       "label": "Adaptive Font Size",
-      "description": "Auto-adjust lyric font size based on window size"
+      "description": "Auto-adjust lyric font size based on window size and line length"
     },
     "lyricGeneralManualInput": {
       "label": "Manual Input For This Section",

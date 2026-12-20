@@ -28,6 +28,10 @@ const TOUCH_INERTIA_STOP_VELOCITY = 0.015;
 const TOUCH_MAX_VELOCITY = 2.4;
 const TOUCH_MAX_FRAME_DELTA = 96;
 const TOUCH_TAP_THRESHOLD = 10;
+/** 自动字号最大占可用行宽的比例，给长句留出右侧呼吸空间 */
+const AUTO_FONT_FIT_RATIO = 0.9;
+/** 自动字号最小缩放比例，再长的句子继续走换行 */
+const MIN_AUTO_FONT_SCALE = 0.62;
 
 export class LyricRenderer {
   /** 外层容器 */
@@ -210,6 +214,8 @@ export class LyricRenderer {
   private showRomanization = DEFAULTS.showRomanization;
   /** 是否按词块换行 */
   private enableWordBlockSegmentation = DEFAULTS.enableWordBlockSegmentation;
+  /** 是否按可用宽度自动缩放行字号 */
+  private autoFontSize = DEFAULTS.autoFontSize;
   /** 是否解锁帧率限制：开启后普通行切换不触发全量同步，视口裁剪生效 */
   private unlockFpsLimit = DEFAULTS.unlockFpsLimit;
 
@@ -551,6 +557,10 @@ export class LyricRenderer {
     if (config.showRomanization != null) this.showRomanization = config.showRomanization;
     if (config.enableWordBlockSegmentation != null)
       this.enableWordBlockSegmentation = config.enableWordBlockSegmentation;
+    if (config.autoFontSize != null && config.autoFontSize !== this.autoFontSize) {
+      this.autoFontSize = config.autoFontSize;
+      layoutDirty = true;
+    }
     if (config.unlockFpsLimit != null) this.unlockFpsLimit = config.unlockFpsLimit;
 
     if (layoutDirty && this.lineElements.length > 0) {
@@ -560,15 +570,61 @@ export class LyricRenderer {
     }
   };
 
+  /**
+   * 按可用宽度自动缩放每行字号：测量主行与副行文本的实际宽度，
+   * 超出可用宽度时按比例缩小（最小 62%），避免长句在窄屏出现零散换行
+   */
+  private applyAutoLineFontSizes = () => {
+    const elements = this.lineElements;
+    if (elements.length === 0) return;
+    // 先清除上一轮内联字号，恢复各行继承的基准字号后再测量
+    for (const el of elements) {
+      if (el?.style.fontSize) el.style.fontSize = "";
+    }
+    if (!this.autoFontSize) return;
+    const ctx = document.createElement("canvas").getContext("2d");
+    if (!ctx) return;
+    for (const el of elements) {
+      if (!el) continue;
+      const lineWidth = el.clientWidth;
+      if (lineWidth <= 0) continue;
+      const style = getComputedStyle(el);
+      const baseFontSize = parseFloat(style.fontSize) || 16;
+      const paddingTotal =
+        (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+      let maxTextWidth = 0;
+      const measureElement = (node: HTMLElement) => {
+        const text = node.textContent ?? "";
+        if (!text) return;
+        const s = getComputedStyle(node);
+        ctx.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily || "sans-serif"}`;
+        maxTextWidth = Math.max(maxTextWidth, ctx.measureText(text).width);
+      };
+      const mainEl = el.querySelector<HTMLElement>(".lp-main");
+      if (mainEl) measureElement(mainEl);
+      for (const subEl of el.querySelectorAll<HTMLElement>(".lp-sub")) {
+        measureElement(subEl);
+      }
+      if (maxTextWidth <= 0) continue;
+      const ratio = Math.min(
+        1,
+        (AUTO_FONT_FIT_RATIO * lineWidth) / (maxTextWidth + AUTO_FONT_FIT_RATIO * paddingTotal),
+      );
+      const clamped = Math.max(MIN_AUTO_FONT_SCALE, ratio);
+      if (clamped < 0.995) {
+        el.style.fontSize = `${baseFontSize * clamped}px`;
+      }
+    }
+  };
+
   /** 测量所有行的 offsetHeight 并缓存到 lineHeights */
   private measureLineHeights = () => {
+    // 容器基准字号用于间奏圆点尺寸，不受单行自动缩放影响
+    this.cachedFontSize = parseFloat(getComputedStyle(this.innerElement).fontSize) || 16;
+    this.applyAutoLineFontSizes();
     for (let i = 0; i < this.lineElements.length; i++) {
       const el = this.lineElements[i];
       this.lineHeights[i] = el?.offsetHeight || 40;
-      // 顺便缓存第一个行元素的字号（所有行字号一致），避免 calculateLayout 热路径中调用 getComputedStyle
-      if (i === 0 && el) {
-        this.cachedFontSize = parseFloat(getComputedStyle(el).fontSize) || 16;
-      }
     }
   };
 

@@ -38,6 +38,8 @@ const props = withDefaults(
     enableFloatAnimation?: boolean;
     enableEmphasizeEffect?: boolean;
     enableWordBlockSegmentation?: boolean;
+    /** 自动按可用宽度缩放歌词行字号，避免长句在窄屏换行 */
+    autoFontSize?: boolean;
     showTranslation?: boolean;
     showRomanization?: boolean;
     enableHdr?: boolean;
@@ -66,6 +68,7 @@ const props = withDefaults(
     enableFloatAnimation: undefined,
     enableEmphasizeEffect: undefined,
     enableWordBlockSegmentation: false,
+    autoFontSize: true,
     showTranslation: true,
     showRomanization: true,
     enableHdr: false,
@@ -409,12 +412,15 @@ const syncKotlinConfig = async (): Promise<void> => {
     cssColorToHex(inherited.color) ??
     cssColorToHex(style.color) ??
     "#FFFFFF";
-  const fontSizePx = (Number.parseFloat(style.fontSize) || 34) * dpr;
+  // 页面缩放通过祖先 transform 实现，原生叠加层按物理像素绘制，需要同步乘上缩放比
+  const pageZoom = Number.parseFloat(rootStyle.getPropertyValue("--page-zoom-ratio")) || 1;
+  const fontSizePx = (Number.parseFloat(style.fontSize) || 34) * pageZoom * dpr;
 
   // 原生 setConfig 会清空字形缓存并全量重排，重复下发相同配置会造成明显卡顿，
   // 因此按内容去重：视口同步等高频路径只在配置真正变化时才下发
   const config = {
     fontSizePx,
+    autoFontSize: props.autoFontSize ?? true,
     // 字重原样下发：原生侧按「≥600 且超过字体族可提供档位」判定合成加粗，系统族以 Bold(700) 为上限
     // （详见 LyricTypefaceResolver.SYSTEM_FAMILY_MAX_WEIGHT），只有超过 Bold 的请求才会补合成。
     // 此前这里把字重 ×2 恒下发 1000，等于对任何字体都强制合成加粗——既有真 Bold 被再描一圈边
@@ -663,6 +669,7 @@ watch(
     props.enableFloatAnimation,
     props.enableEmphasizeEffect,
     props.enableWordBlockSegmentation,
+    props.autoFontSize,
     props.showTranslation,
     props.showRomanization,
     props.enableHdr,
@@ -803,6 +810,7 @@ onBeforeUnmount(async () => {
     :enable-float-animation="props.enableFloatAnimation"
     :enable-emphasize-effect="props.enableEmphasizeEffect"
     :enable-word-block-segmentation="props.enableWordBlockSegmentation"
+    :auto-font-size="props.autoFontSize"
     :show-translation="props.showTranslation"
     :show-romanization="props.showRomanization"
     :unlock-fps-limit="props.unlockFpsLimit"

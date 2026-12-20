@@ -38,6 +38,8 @@ export const DEFAULTS = {
   showRomanization: true,
   /** 是否按词块换行 */
   enableWordBlockSegmentation: false,
+  /** 是否按可用宽度自动缩放行字号，避免长句在窄屏换行 */
+  autoFontSize: true,
   /** 是否解锁帧率限制：开启后普通行切换跳过全量同步，视口裁剪生效，帧率提升但发热加重 */
   unlockFpsLimit: false,
 };
@@ -80,6 +82,8 @@ export interface RendererConfig {
   showRomanization: boolean;
   /** 是否按词块换行（默认 false） */
   enableWordBlockSegmentation: boolean;
+  /** 是否按可用宽度自动缩放行字号（默认 true） */
+  autoFontSize: boolean;
   /** 是否解锁帧率限制（默认 false，开启后普通行切换跳过全量同步，视口裁剪生效） */
   unlockFpsLimit: boolean;
   /** 歌词行点击回调（传入该行起始时间，用于跳转播放进度） */

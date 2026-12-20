@@ -236,6 +236,7 @@ const tabletPadding = computed(() =>
         :enable-word-highlight="settings.lyric.enableWordHighlight"
         :enable-float-animation="settings.lyric.enableFloatAnimation"
         :enable-emphasize-effect="settings.lyric.enableEmphasizeEffect"
+        :auto-font-size="settings.lyric.adaptiveFontSize"
         :show-translation="settings.lyric.showTranslation"
         :show-romanization="settings.lyric.showRomanization"
         :enable-hdr="settings.lyric.enableHdr"

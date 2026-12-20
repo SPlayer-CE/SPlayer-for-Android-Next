@@ -167,6 +167,7 @@ class AndroidMainLyricPlugin : Plugin() {
     val springStiffness = call.getFloat("springStiffness")
     val alwaysPostpositionBackground = call.getBoolean("alwaysPostpositionBackground", false) ?: false
     val enableHdr = call.getBoolean("enableHdr", false) ?: false
+    val autoFontSize = call.getBoolean("autoFontSize", true) ?: true
 
     runOnMainThread(call) {
       ensureOverlayView().setConfig(
@@ -194,6 +195,7 @@ class AndroidMainLyricPlugin : Plugin() {
         springStiffness = springStiffness,
         alwaysPostpositionBackground = alwaysPostpositionBackground,
         enableHdr = enableHdr,
+        autoFontSize = autoFontSize,
       )
       call.resolve()
     }

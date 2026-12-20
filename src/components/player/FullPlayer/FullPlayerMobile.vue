@@ -1348,6 +1348,7 @@ watch(
             :enable-word-highlight="settings.lyric.enableWordHighlight"
             :enable-float-animation="settings.lyric.enableFloatAnimation"
             :enable-emphasize-effect="settings.lyric.enableEmphasizeEffect"
+            :auto-font-size="settings.lyric.adaptiveFontSize"
             :show-translation="settings.lyric.showTranslation"
             :show-romanization="settings.lyric.showRomanization"
             :enable-hdr="settings.lyric.enableHdr"
@@ -1654,6 +1655,7 @@ watch(
             :enable-float-animation="settings.lyric.enableFloatAnimation"
             :enable-emphasize-effect="settings.lyric.enableEmphasizeEffect"
             :enable-word-block-segmentation="enableWordBlockSegmentation"
+            :auto-font-size="settings.lyric.adaptiveFontSize"
             :show-translation="settings.lyric.showTranslation"
             :show-romanization="settings.lyric.showRomanization"
             :enable-hdr="settings.lyric.enableHdr"
@@ -1808,7 +1810,7 @@ watch(
             type="cover"
             variant="ghost"
             circle
-            :size="38"
+            :size="40"
             aria-label="切换播放模式"
             @click.stop="
               fmMode
@@ -1830,18 +1832,18 @@ watch(
             type="cover"
             variant="ghost"
             circle
-            :size="50"
+            :size="54"
             :disabled="!media.track || fmMode"
             @click.stop="player.prevTrack()"
           >
-            <template #icon><IconLucideSkipBack :size="28" /></template>
+            <template #icon><IconLucideSkipBack :size="30" /></template>
           </SButton>
 
           <SButton
             type="cover"
             variant="ghost"
             circle
-            :size="66"
+            :size="68"
             :loading="isLoading"
             :disabled="!media.track && !isLoading"
             @click.stop="player.togglePlay()"
@@ -1856,18 +1858,18 @@ watch(
             type="cover"
             variant="ghost"
             circle
-            :size="50"
+            :size="54"
             :disabled="!media.track"
             @click.stop="player.nextTrack(true)"
           >
-            <template #icon><IconLucideSkipForward :size="28" /></template>
+            <template #icon><IconLucideSkipForward :size="30" /></template>
           </SButton>
 
           <SButton
             type="cover"
             variant="ghost"
             circle
-            :size="38"
+            :size="40"
             :disabled="fmMode"
             aria-label="切换循环模式"
             @click.stop="player.cycleRepeatMode()"
@@ -2026,7 +2028,11 @@ watch(
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 0 20px calc(24px + var(--mobile-safe-bottom, var(--android-fullscreen-safe-bottom, 0px)));
+  padding: 0 20px
+    calc(
+      clamp(204px, 23vh, 248px) +
+        var(--mobile-safe-bottom, var(--android-fullscreen-safe-bottom, 0px))
+    );
   transition:
     transform 0.5s cubic-bezier(0.25, 1, 0.5, 1),
     opacity 0.32s ease;
@@ -2046,16 +2052,12 @@ watch(
 }
 
 .info-controls {
-  position: absolute;
-  right: 20px;
-  bottom: calc(
-    clamp(204px, 23vh, 248px) +
-      var(--mobile-safe-bottom, var(--android-fullscreen-safe-bottom, 0px))
-  );
-  left: 20px;
+  position: relative;
   z-index: 10;
   display: flex;
   flex-direction: column;
+  width: 100%;
+  margin-top: auto;
   pointer-events: auto;
 }
 
@@ -2063,10 +2065,10 @@ watch(
   position: relative;
   display: flex;
   width: 100%;
-  min-height: clamp(220px, calc(var(--page-zoom-100vh, 100vh) * 0.42), 360px);
+  min-height: 0;
   margin-top: calc(52px + var(--mobile-safe-top, var(--safe-area-top, 0px)));
   margin-bottom: 18px;
-  flex-shrink: 0;
+  flex: 1 1 0;
   align-items: center;
   justify-content: center;
   transition:
@@ -2076,6 +2078,7 @@ watch(
 
 /* 一起听：封面上方腾出头像行，封面同步缩小，底边位置不变 */
 .cover-region.has-together {
+  flex: 0 0 auto;
   min-height: clamp(160px, calc(var(--page-zoom-100vh, 100vh) * 0.42 - 104px), 256px);
   margin-top: calc(156px + var(--mobile-safe-top, var(--safe-area-top, 0px)));
 }
@@ -2101,7 +2104,11 @@ watch(
 
 .cover-shell {
   position: relative;
-  width: clamp(240px, 72vw, 380px);
+  width: clamp(
+    220px,
+    min(calc(var(--page-zoom-100vw, 100vw) * 0.72), calc(var(--page-zoom-100vh, 100vh) * 0.4)),
+    440px
+  );
   transition: width var(--together-duration) var(--together-easing);
 }
 
