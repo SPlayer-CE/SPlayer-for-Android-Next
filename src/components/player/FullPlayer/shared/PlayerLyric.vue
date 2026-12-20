@@ -159,16 +159,17 @@ const handleLyricSeek = async (timeMs: number): Promise<void> => {
   if (!status.isPlaying) await player.play();
 };
 
+// 使用页面缩放补偿后的视口高度，避免缩放时字号被二次缩小
 const lyricFontSize = computed(() =>
   settings.lyric.adaptiveFontSize
-    ? `calc(${settings.lyric.fontSize} / 1080 * 100vh)`
+    ? `calc(${settings.lyric.fontSize} / 1080 * var(--page-zoom-100vh, 100vh))`
     : `${settings.lyric.fontSize}px`,
 );
 
 const lyricSubFontSize = computed(() => {
   if (settings.lyric.translationFontSizeFollowMain) return "max(0.5em, 12px)";
   return settings.lyric.adaptiveFontSize
-    ? `max(12px, calc(${settings.lyric.translationFontSize} / 1080 * 100vh))`
+    ? `max(12px, calc(${settings.lyric.translationFontSize} / 1080 * var(--page-zoom-100vh, 100vh)))`
     : `${settings.lyric.translationFontSize}px`;
 });
 

@@ -11,6 +11,11 @@
  * 封面按可用高度定尺寸、列内间距同步压缩，保证整套布局不溢出。
  */
 
+.phone-landscape-layout {
+  --landscape-viewport-h: var(--page-zoom-100vh, 100vh);
+  --landscape-viewport-w: var(--page-zoom-100vw, 100vw);
+}
+
 /* ── 底部控制条 ──
    上游底栏为「左块 flex-1 + 中块 clamp(360px,35%,480px) + 右块 flex-1」三段，
    手机横屏 768px 宽时装不下（360 + 两侧各需 188），flex-1 被压扁后
@@ -41,8 +46,11 @@
    上游按宽屏取 min(50vh, 38vw)，手机横屏下封面 + 信息块总高会超出列高，
    被撑开后底部压到控制条。这里改按矮屏可用高度定基准。 */
 .phone-landscape-layout [data-player-cover-stack] {
-  width: min(38vh, 38vw) !important;
-  gap: 2vh !important;
+  width: min(
+    calc(var(--landscape-viewport-h) * 0.38),
+    calc(var(--landscape-viewport-w) * 0.38)
+  ) !important;
+  gap: calc(var(--landscape-viewport-h) * 0.02) !important;
 }
 
 /* ── 封面列 ──
@@ -52,9 +60,8 @@
    顶部留出大片空白而底部压到控制条。 */
 .phone-landscape-layout [data-player-cover-column] {
   transform: none !important;
-  padding-inline: 16px;
-  align-items: flex-start !important;
-  padding-top: 12px;
+  padding: 0 16px;
+  align-items: center !important;
 }
 
 /* ── 歌曲信息块：标题过长时省略而非溢出，避免压到右侧按钮 ── */
@@ -82,16 +89,22 @@
 
 /* ── 经典布局：信息块放宽 ──
    上游封面与信息块同宽（38vw≈164px），标签行「来源/音质/歌词格式」需要 166px，
-   溢出 2px 会把最后一个标签裁掉。把栈放宽到 240px、封面保持原尺寸左对齐，
+   溢出 2px 会把最后一个标签裁掉。把栈放宽到列宽 70%、封面保持原尺寸左对齐，
    信息块随之变宽，标签完整显示且与封面左边缘对齐。 */
 .phone-landscape-layout.is-layout-classic [data-player-cover-stack] {
-  width: 240px !important;
-  /* 上游 -11vh 的上提是按宽屏调的，矮屏下几乎顶到顶栏，改小幅上提 */
-  transform: translateY(-2vh) !important;
+  /* 用列宽百分比而非固定 px，界面缩放后仍与左右栏保持同一比例 */
+  width: 70% !important;
+  transform: none !important;
 }
 
 .phone-landscape-layout.is-layout-classic [data-player-cover-stack] [data-player-cover="full"] {
-  width: min(38vh, 38vw) !important;
+  width: min(calc(var(--landscape-viewport-h) * 0.38), 100%) !important;
+}
+
+/* 经典布局的歌曲信息原本绝对定位在封面下方，改为文档流后由列容器整体垂直居中 */
+.phone-landscape-layout.is-layout-classic [data-player-track-info] {
+  position: static;
+  padding-top: 16px;
 }
 
 /* ── AM 风格：封面按高度放大，控件区单独放宽 ──
@@ -99,21 +112,22 @@
    且控件行被压到同一宽度导致歌名被裁成「…」。这里拆开处理：
    封面按高度定尺寸放大，控件区放宽到列宽以内，控件行随之腾出空间。 */
 .phone-landscape-layout.is-layout-apple [data-player-cover-stack] {
-  width: 240px !important;
+  /* 用列宽百分比而非固定 px，界面缩放后仍与左右栏保持同一比例 */
+  width: 70% !important;
   align-items: center;
-  gap: 1.2vh !important;
+  gap: calc(var(--landscape-viewport-h) * 0.016) !important;
 }
 
-/* 封面在 240px 的栈内居中，尺寸仍按高度定，保持正方形不变形。
-   控件区与栈同宽，二者左右边缘对齐，视觉上不再一宽一窄。 */
+/* 封面在栈内居中，尺寸随视口高度缩放，保持正方形不变形 */
 .phone-landscape-layout.is-layout-apple [data-player-cover-stack] > div:first-child {
-  width: min(42vh, 42vw) !important;
+  width: min(calc(var(--landscape-viewport-h) * 0.38), 100%) !important;
 }
 
 /* 控件区沿用栈宽，歌名与其他控件不再被挤到裁切 */
 .phone-landscape-layout.is-layout-apple [data-player-cover-stack] > div:last-child {
   width: 100% !important;
-  gap: 0.8vh !important;
+  gap: calc(var(--landscape-viewport-h) * 0.014) !important;
+  font-size: clamp(18px, calc(var(--landscape-viewport-h) * 0.04), 22px);
 }
 
 /* 播放键行按宽度百分比放大后会撑高，这里封顶避免挤占封面空间 */
