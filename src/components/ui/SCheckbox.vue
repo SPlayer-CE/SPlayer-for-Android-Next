@@ -94,7 +94,7 @@ const onKeydown = (event: KeyboardEvent): void => {
       role="checkbox"
       :tabindex="mergedDisabled ? -1 : 0"
       :aria-checked="indeterminate ? 'mixed' : checked ? 'true' : 'false'"
-      class="shrink-0 inline-flex items-center justify-center border border-solid outline-none transition-[background-color,border-color,color,box-shadow] duration-200"
+      class="s-checkbox-box shrink-0 inline-flex items-center justify-center border border-solid outline-none transition-[background-color,border-color,color,box-shadow] duration-200"
       :class="[
         sizeClassMap[mergedSize],
         'rounded-[5px]',

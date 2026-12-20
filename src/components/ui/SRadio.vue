@@ -95,7 +95,7 @@ const onKeydown = (event: KeyboardEvent): void => {
       :name="radioName"
       :aria-checked="selected ? 'true' : 'false'"
       :disabled="mergedDisabled"
-      class="shrink-0 inline-flex items-center justify-center rounded-full border border-solid outline-none transition-[background-color,border-color,box-shadow] duration-200"
+      class="s-radio-button shrink-0 inline-flex items-center justify-center rounded-full border border-solid outline-none transition-[background-color,border-color,box-shadow] duration-200"
       :class="[
         sizeClassMap[mergedSize],
         selected

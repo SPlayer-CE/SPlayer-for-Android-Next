@@ -116,7 +116,7 @@ const commitAfterStep = (): void => {
     :step="step ?? 1"
     :disabled="disabled"
     :format-options="{ useGrouping: false }"
-    class="inline-flex items-center border border-solid overflow-hidden transition-[border-color,box-shadow,background-color,width,opacity] duration-250"
+    class="s-number-input inline-flex items-center border border-solid overflow-hidden transition-[border-color,box-shadow,background-color,width,opacity] duration-250"
     :class="[
       sizeClasses,
       cover ? 'text-cover' : 'text-on-surface',

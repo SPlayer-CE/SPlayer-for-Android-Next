@@ -112,7 +112,7 @@ defineExpose({ focus });
 
 <template>
   <div
-    class="text-on-surface border border-solid transition-[border-color,box-shadow,background-color,width,right,opacity] duration-250"
+    class="s-input text-on-surface border border-solid transition-[border-color,box-shadow,background-color,width,right,opacity] duration-250"
     :class="[
       isTextarea ? 'relative block' : 'flex items-center gap-2',
       sizeClasses,

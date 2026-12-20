@@ -203,7 +203,7 @@ const panelTransitionClasses = computed(() => {
   <div
     ref="containerRef"
     role="tablist"
-    class="relative items-center select-none"
+    class="s-tabs relative items-center select-none"
     :style="(type === 'line' || type === 'bar') && justifyContent ? { justifyContent } : undefined"
     :class="[
       type === 'segment' && [

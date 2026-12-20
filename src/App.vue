@@ -51,6 +51,13 @@ watchEffect(() => {
 });
 
 watchEffect(() => {
+  document.documentElement.toggleAttribute(
+    "data-advanced-effects",
+    settingsStore.appearance.advancedEffects,
+  );
+});
+
+watchEffect(() => {
   const root = document.documentElement.dataset;
   root.device = deviceMode.value;
   root.layout = layoutMode.value;
