@@ -203,7 +203,7 @@ useBackClosable(isOpen, {
             variant="ghost"
             size="small"
             circle
-            class="absolute top-3 right-3"
+            class="absolute top-3 right-3 z-20"
           >
             <template #icon>
               <IconLucideX />
