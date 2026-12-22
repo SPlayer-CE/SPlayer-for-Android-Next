@@ -97,17 +97,15 @@ const onPhoneDialogOpen = (open: boolean): void => {
         :adapter="adapter"
         @success="handleQrSuccess"
       />
-      <div class="flex items-center gap-2 pt-1">
+      <div class="flex flex-wrap items-center justify-center gap-x-1 gap-y-1 pt-1 max-w-full">
         <SButton variant="ghost" size="small" :disabled="loading" @click="openPhoneLogin">
           <template #icon><IconLucideSmartphone /></template>
           {{ t("login.phoneLogin") }}
         </SButton>
-        <div class="h-3 w-px bg-outline-variant/40" />
         <SButton variant="ghost" size="small" :disabled="loading" @click="startAutoFetch">
           <template #icon><IconLucideScanLine /></template>
           {{ t("login.autoFetch") }}
         </SButton>
-        <div class="h-3 w-px bg-outline-variant/40" />
         <SButton variant="ghost" size="small" :disabled="loading" @click="openManualCookie">
           <template #icon><IconLucideKeyRound /></template>
           {{ t("login.manualCookie") }}
