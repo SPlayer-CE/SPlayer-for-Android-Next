@@ -2,6 +2,7 @@
 import { useStatusStore } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
 import { useSettingsStore } from "@/stores/settings";
+import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import PlayerTopBar from "../../shared/PlayerTopBar.vue";
 import PlayerCover from "../../shared/PlayerCover.vue";
 import PlayerLyric from "../../shared/PlayerLyric.vue";
@@ -13,6 +14,7 @@ import QueuePanel from "../../shared/QueuePanel.vue";
 const status = useStatusStore();
 const media = useMediaStore();
 const settings = useSettingsStore();
+const { isPhoneLandscape } = useResponsiveLayout();
 const { isPlaying, showLyric } = storeToRefs(status);
 
 /** 加载中的歌曲使用队列当前项兜底 */
@@ -61,9 +63,12 @@ const toggleLyric = (): void => {
       class="absolute inset-y-0 left-0 flex items-center justify-center px-12 transition-transform duration-600 ease-[cubic-bezier(0.4,0,0.2,1)]"
       :style="{
         width: coverWidth,
-        transform: coverCentered ? 'translateX(calc(50vw - 50%))' : undefined,
+        transform: coverCentered
+          ? 'translateX(calc(var(--page-zoom-100vw, 100vw) * 0.5 - 50%))'
+          : undefined,
       }"
       data-player-cover-column
+      :data-cover-centered="coverCentered ? 'true' : undefined"
     >
       <div class="relative w-[clamp(200px,85%,50vh)] -translate-y-[11vh]" data-player-cover-stack>
         <Transition name="scale-switch" mode="out-in">
@@ -73,7 +78,7 @@ const toggleLyric = (): void => {
               :class="isPlaying ? 'scale-100' : 'scale-90'"
             />
             <div class="absolute top-full left-0 w-full pt-6" data-player-track-info>
-              <PlayerData align="left" />
+              <PlayerData :align="isPhoneLandscape && coverCentered ? 'center' : 'left'" />
             </div>
           </div>
         </Transition>
@@ -86,6 +91,7 @@ const toggleLyric = (): void => {
         coverCentered || status.fullQueueOpen ? 'opacity-0 pointer-events-none' : 'opacity-100'
       "
       :style="{ width: `calc(100% - ${coverWidth})` }"
+      data-player-lyric-column
     >
       <PlayerLyric :visible="lyricVisible" />
       <LyricActions />

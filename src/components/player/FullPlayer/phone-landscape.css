@@ -14,30 +14,73 @@
 .phone-landscape-layout {
   --landscape-viewport-h: var(--page-zoom-100vh, 100vh);
   --landscape-viewport-w: var(--page-zoom-100vw, 100vw);
+  --landscape-edge-padding: clamp(12px, calc(var(--landscape-viewport-w) * 0.03 - 11px), 24px);
+}
+
+/* 顶栏与底栏保持一致的水平安全留白，避免图标紧贴圆角屏边缘 */
+.phone-landscape-layout [data-player-layout="top-bar"] {
+  padding-inline: var(--landscape-edge-padding);
 }
 
 /* ── 底部控制条 ──
-   上游底栏为「左块 flex-1 + 中块 clamp(360px,35%,480px) + 右块 flex-1」三段，
-   手机横屏 768px 宽时装不下（360 + 两侧各需 188），flex-1 被压扁后
-   左右两侧内容互相重叠。这里收窄两侧块、放开中间块，让总宽刚好落进视口。 */
-.phone-landscape-layout [data-player-layout="bottom-bar"] {
-  padding-inline: 10px;
-  gap: 6px;
+   上游底栏为「左块 flex-1 + 中块 clamp(360px,35%,480px) + 右块 flex-1」三段。
+   手机横屏保持左右等宽（flex: 1 1 0），同时收紧两侧按钮尺寸与间距并放宽中间块下限，
+   使播放键与进度条在常见横屏宽度（≥768px）下严格水平居中且不重叠；
+   极端窄屏（如分屏小窗）再退回按内容伸缩，避免按钮裁切。 */
+.phone-landscape-layout:not(.is-layout-apple) [data-player-layout="bottom-bar"] {
+  container-type: inline-size;
+  padding-inline: var(--landscape-edge-padding);
+  gap: 8px;
 }
 
-.phone-landscape-layout [data-player-layout="bottom-bar"] > .flex-1 {
-  flex: 0 1 auto;
+.phone-landscape-layout:not(.is-layout-apple) [data-player-layout="bottom-bar"] > .flex-1 {
+  flex: 1 1 0;
   min-width: 0;
-  overflow: hidden;
+  gap: 2px;
 }
 
-.phone-landscape-layout [data-player-layout="bottom-bar"] > .shrink-0 {
-  width: auto;
+.phone-landscape-layout:not(.is-layout-apple) [data-player-layout="bottom-bar"] > .flex-1 > .flex {
+  gap: 2px;
+}
+
+.phone-landscape-layout:not(.is-layout-apple)
+  [data-player-layout="bottom-bar"]
+  > .flex-1
+  .s-button {
+  width: 36px !important;
+  height: 36px !important;
+}
+
+.phone-landscape-layout:not(.is-layout-apple) [data-player-layout="bottom-bar"] > .shrink-0 {
+  width: clamp(224px, min(36%, calc(100% - 524px)), 480px);
   min-width: 0;
-  flex: 1 1 auto;
 }
 
-/* ── 歌词区：左右留白按 em 计算，随字号自适应，避免长句顶边 ── */
+.phone-landscape-layout:not(.is-layout-apple)
+  [data-player-layout="bottom-bar"]
+  > .shrink-0
+  > div:first-child {
+  gap: 8px;
+}
+
+@container (max-width: 743px) {
+  .phone-landscape-layout:not(.is-layout-apple) [data-player-layout="bottom-bar"] > .flex-1 {
+    flex: 0 1 auto;
+    overflow: hidden;
+  }
+
+  .phone-landscape-layout:not(.is-layout-apple) [data-player-layout="bottom-bar"] > .shrink-0 {
+    width: auto;
+    flex: 1 1 auto;
+  }
+}
+
+/* ── 歌词区：收窄上游 80px 右边距给手机横屏留出歌词宽度，左右留白按 em 自适应 ── */
+.phone-landscape-layout [data-player-lyric-column] {
+  padding-right: clamp(20px, calc(var(--landscape-viewport-w) * 0.035), 40px) !important;
+  padding-left: clamp(8px, calc(var(--landscape-viewport-w) * 0.015), 20px);
+}
+
 .phone-landscape-layout [data-player-layout="lyric"] {
   --lp-padding-x: 0.5em;
 }
@@ -54,12 +97,9 @@
 }
 
 /* ── 封面列 ──
-   上游在「无歌词」时把封面列整体右移 calc(50vw - 50%) 居中，
-   窄屏下会把列推出右边界（歌名被裁、标签被切），改为保持左对齐。
-   纵向同样改为顶部对齐：上游的 items-center 会让矮屏内容居中，
-   顶部留出大片空白而底部压到控制条。 */
+   保留上游无歌词/隐藏歌词时的水平居中位移（按 --page-zoom-100vw 计算，缩放下同样居中），
+   同时收窄左右内边距并保持垂直居中。 */
 .phone-landscape-layout [data-player-cover-column] {
-  transform: none !important;
   padding: 0 16px;
   align-items: center !important;
 }
@@ -92,19 +132,38 @@
    溢出 2px 会把最后一个标签裁掉。把栈放宽到列宽 70%、封面保持原尺寸左对齐，
    信息块随之变宽，标签完整显示且与封面左边缘对齐。 */
 .phone-landscape-layout.is-layout-classic [data-player-cover-stack] {
-  /* 用列宽百分比而非固定 px，界面缩放后仍与左右栏保持同一比例 */
+  /* 用列宽百分比而非固定 px，界面缩放后仍与左右栏保持同一比例；微上移平衡顶/底视觉重心 */
   width: 70% !important;
-  transform: none !important;
+  transform: translateY(calc(var(--landscape-viewport-h) * -0.025)) !important;
 }
 
 .phone-landscape-layout.is-layout-classic [data-player-cover-stack] [data-player-cover="full"] {
-  width: min(calc(var(--landscape-viewport-h) * 0.38), 100%) !important;
+  width: min(calc(var(--landscape-viewport-h) * 0.35), 100%) !important;
+  border-radius: clamp(14px, calc(var(--landscape-viewport-h) * 0.045), 22px) !important;
 }
 
 /* 经典布局的歌曲信息原本绝对定位在封面下方，改为文档流后由列容器整体垂直居中 */
 .phone-landscape-layout.is-layout-classic [data-player-track-info] {
   position: static;
-  padding-top: 16px;
+  padding-top: clamp(10px, calc(var(--landscape-viewport-h) * 0.028), 16px);
+}
+
+.phone-landscape-layout.is-layout-classic [data-player-track-info] > div {
+  gap: 0.38em;
+}
+
+/* 无歌词或隐藏歌词居中时，封面随信息块一起居中并保证栈宽足够容纳标签行 */
+.phone-landscape-layout.is-layout-classic
+  [data-player-cover-column][data-cover-centered="true"]
+  [data-player-cover-stack] {
+  width: max(70%, min(100%, 280px)) !important;
+}
+
+.phone-landscape-layout.is-layout-classic
+  [data-player-cover-column][data-cover-centered="true"]
+  [data-player-cover-stack]
+  [data-player-cover="full"] {
+  margin-inline: auto;
 }
 
 /* ── AM 风格：封面按高度放大，控件区单独放宽 ──
