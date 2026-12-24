@@ -1,3 +1,5 @@
+import { createPublicDnsLookup } from "./dnsLookup";
+
 // 真机内嵌 Node 只给 Kotlin 代理层访问，继续监听 13233，避免与 13962 的代理服务撞端口
 process.env["SP_API_PORT"] = process.env["SP_API_PORT"] || "13233";
 // 真机仅需本机回环；Vite dev 会显式传入 0.0.0.0
@@ -7,34 +9,17 @@ process.env["SP_EMBEDDED"] = "1";
 // nodejs-mobile 的 getaddrinfo 在部分 Android 设备/ROM 上无法读取系统 DNS 配置，
 // 导致 ENOTFOUND 错误。用公共 DNS 绕过系统 DNS 解析，覆盖所有外部网络请求。
 // dns.setServers 只影响 dns.resolve4/6；http/https 模块内部走 dns.lookup，
-// 所以还需要替换 lookup 让它走 dns.resolve4 而非系统 getaddrinfo。
+// 所以还需要替换 lookup 让它走 dns.resolve4 而非系统 getaddrinfo；
+// 纯 IP 字面量与 localhost 必须跳过 resolve4，避免被 Fake-IP 代理改写导致本地端口绑定失败。
 const dns = require("dns");
 if (!process.env["SP_DNS_SERVERS"]) {
   dns.setServers(["223.5.5.5", "8.8.8.8"]);
 
   const originalLookup = dns.lookup;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  dns.lookup = (hostname: string, options: any, callback: any) => {
-    if (typeof options === "function") {
-      callback = options;
-      options = {};
-    } else if (typeof options === "number") {
-      // dns.lookup(hostname, family, callback) 签名归一化
-      options = { family: options };
-    }
-    // IPv6-only 或 all: true 模式回退到原始 getaddrinfo
-    if (options?.family === 6 || options?.all) {
-      originalLookup(hostname, options, callback);
-      return;
-    }
-    dns.resolve4(hostname, (err, addresses) => {
-      if (!err && addresses.length) {
-        callback(null, addresses[0], 4);
-        return;
-      }
-      originalLookup(hostname, options, callback);
-    });
-  };
+  dns.lookup = createPublicDnsLookup(
+    (hostname, options, callback) => originalLookup.call(dns, hostname, options, callback),
+    (hostname, callback) => dns.resolve4(hostname, callback),
+  );
 }
 
 // 未捕获异步异常的节流参数：仅在窗口内打印前 N 条，避免重复堆栈刷屏
