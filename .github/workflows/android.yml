@@ -180,15 +180,29 @@ jobs:
           PREV="$(git describe --tags --abbrev=0 --exclude='*-debug' "${GITHUB_REF_NAME}^" 2>/dev/null || true)"
           RANGE="${PREV:+$PREV..}${GITHUB_REF_NAME}"
           {
-            echo "## 提交详情"
+            echo "## 更新内容"
             echo
-            # 转义 @提及（如提交正文里的 Kotlin 注解 @Synchronized 会被 GitHub 渲染成对用户 @synchronized 的引用）
-            git log --no-merges --format='### %s (%h)%n%n%b%n' "$RANGE" \
-              | sed -E 's/@([A-Za-z0-9][A-Za-z0-9-]*)/\\@\1/g'
+            # 仅取提交标题并剔除可能混入的 Co-authored-by 尾注，同时转义 @提及避免误触发通知
+            git log --no-merges --format='%h%x09%s' "$RANGE" \
+              | while IFS=$'\t' read -r sha subject; do
+                  subject="$(printf '%s' "$subject" | sed -E 's/Co-authored-by:.*$//; s/[[:space:]]+$//')"
+                  subject="$(printf '%s' "$subject" | sed -E 's/@([A-Za-z0-9][A-Za-z0-9-]*)/\\@\1/g')"
+                  printf -- '- %s (`%s`)\n' "$subject" "$sha"
+                done
+          } > release-notes.md
+          if ! grep -q '^- ' release-notes.md; then
+            echo "- 版本维护与常规更新" >> release-notes.md
+          fi
+          {
+            echo
+            echo "## 安装包说明"
+            echo
+            echo "- 大多数手机请选择 \`arm64-v8a\` 版本；32 位老旧设备选择 \`armeabi-v7a\`；模拟器或 x86 设备选择对应版本。"
             if [ -n "$PREV" ]; then
+              echo
               echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV}...${GITHUB_REF_NAME}"
             fi
-          } > release-notes.md
+          } >> release-notes.md
           cat release-notes.md
 
       - name: 生成 Debug Release 说明
@@ -238,7 +252,7 @@ jobs:
             dist-android/manifest.json
             dist-android/manifest.sig
           body_path: release-notes.md
-          generate_release_notes: true
+          generate_release_notes: false
 
       - name: 发布 Debug 预发布 Release
         if: startsWith(github.ref, 'refs/tags/') && matrix.variant == 'debug'
