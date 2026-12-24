@@ -40,7 +40,7 @@ interface CountryOption {
   label: string;
   value: number;
 }
-const countryOptions = ref<CountryOption[]>([]);
+const countryOptions = ref<CountryOption[]>([{ label: "中国 (+86)", value: 86 }]);
 
 const loadCountryList = async (): Promise<void> => {
   const cacheKey = "splayer:countryList";
@@ -157,7 +157,7 @@ watch(
   () => props.open,
   (open) => {
     if (open) {
-      if (countryOptions.value.length === 0) void loadCountryList();
+      if (countryOptions.value.length <= 1) void loadCountryList();
     } else {
       phone.value = "";
       captcha.value = "";
@@ -177,45 +177,46 @@ const onOpenUpdate = (value: boolean): void => emit("update:open", value);
   <SDialog :open="open" :title="t('login.phoneLogin')" width="420px" @update:open="onOpenUpdate">
     <div class="flex flex-col gap-4 py-1">
       <!-- 国家区号 + 手机号 -->
-      <div class="flex gap-2">
-        <SSelect
-          v-model="ctcode"
-          :options="countryOptions"
-          :placeholder="t('login.phoneCountry')"
-          class="w-36 shrink-0"
-        />
+      <div class="flex items-center gap-2 min-w-0">
+        <div class="w-32 shrink-0">
+          <SSelect
+            v-model="ctcode"
+            :options="countryOptions"
+            :placeholder="t('login.phoneCountry')"
+          />
+        </div>
         <SInput
           v-model="phone"
           type="tel"
           :placeholder="t('login.phonePlaceholder')"
           :disabled="loading"
           clearable
-          class="flex-1"
+          class="flex-1 min-w-0"
         >
           <template #prefix>
-            <IconLucideSmartphone class="size-4 text-on-surface-variant" />
+            <IconLucideSmartphone class="size-4 shrink-0 text-on-surface-variant" />
           </template>
         </SInput>
       </div>
       <!-- 验证码 + 发送按钮 -->
-      <div class="flex gap-2">
+      <div class="flex items-center gap-2 min-w-0">
         <SInput
           v-model="captcha"
           type="text"
           :placeholder="t('login.phoneCaptchaPlaceholder')"
           :disabled="loading"
           clearable
-          class="flex-1"
+          class="flex-1 min-w-0"
         >
           <template #prefix>
-            <IconLucideShieldCheck class="size-4 text-on-surface-variant" />
+            <IconLucideShieldCheck class="size-4 shrink-0 text-on-surface-variant" />
           </template>
         </SInput>
         <SButton
           variant="outline"
           :disabled="sendBtnDisabled"
           :loading="sendingCaptcha"
-          class="shrink-0"
+          class="shrink-0 whitespace-nowrap"
           @click="onSendCaptcha"
         >
           {{ sendBtnText }}

@@ -1895,18 +1895,21 @@ watch(
           </SButton>
         </div>
 
-        <button
-          v-if="hasLyric"
-          class="lyric-entry-bottom lyric-floating-back lyric-page-toggle"
-          type="button"
-          :aria-label="lyricPageToggleAction === 'close' ? '返回封面页' : '打开歌词页'"
-          @pointerdown.stop
-          @click.stop="lyricPageToggleAction === 'close' ? closeLyricPage() : openLyricPage()"
-        >
-          <IconLucideListMusic v-if="lyricPageToggleAction === 'close'" :size="18" />
-          <IconLucideTextQuote v-else :size="18" />
-          <span>{{ lyricPageToggleAction === "close" ? "封面" : "歌词" }}</span>
-        </button>
+        <!-- 固定底部占位行，避免无歌词时播放控件下沉与右下角队列按钮重叠或在切歌时跳动 -->
+        <div class="lyric-floating-footer">
+          <button
+            v-if="hasLyric"
+            class="lyric-entry-bottom lyric-floating-back lyric-page-toggle"
+            type="button"
+            :aria-label="lyricPageToggleAction === 'close' ? '返回封面页' : '打开歌词页'"
+            @pointerdown.stop
+            @click.stop="lyricPageToggleAction === 'close' ? closeLyricPage() : openLyricPage()"
+          >
+            <IconLucideListMusic v-if="lyricPageToggleAction === 'close'" :size="18" />
+            <IconLucideTextQuote v-else :size="18" />
+            <span>{{ lyricPageToggleAction === "close" ? "封面" : "歌词" }}</span>
+          </button>
+        </div>
 
       </div>
     </Transition>
@@ -2637,9 +2640,17 @@ watch(
   touch-action: manipulation;
 }
 
-.lyric-floating-back {
+.lyric-floating-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   align-self: center;
+  height: 34px;
   margin-top: -4px;
+  flex-shrink: 0;
+}
+
+.lyric-floating-back {
   flex-shrink: 0;
   min-width: 86px;
 }
