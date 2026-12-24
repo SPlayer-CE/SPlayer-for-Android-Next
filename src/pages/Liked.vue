@@ -120,7 +120,7 @@ const handleMoreMenu = (key: string): void => {
 <template>
   <div class="flex flex-col h-full">
     <!-- 顶栏 -->
-    <div class="shrink-0 pb-2" :class="useMobileLayout ? 'px-4' : 'px-5'">
+    <div class="shrink-0 pb-2 modern-page-head" :class="useMobileLayout ? 'px-4' : 'px-5'">
       <div
         class="flex items-center justify-between"
         :class="[useMobileLayout ? 'mt-1 mb-3' : 'mt-2 mb-4']"
@@ -134,7 +134,7 @@ const handleMoreMenu = (key: string): void => {
           </h1>
           <span
             v-if="currentTracks.length > 0"
-            class="text-sm text-on-surface-variant/50 flex items-center gap-1"
+            class="text-sm text-on-surface-variant/50 flex items-center gap-1 modern-page-chip"
           >
             <IconLucideMusic class="size-3.5" />
             {{ t("common.totalSongs", { count: currentTracks.length }) }}
@@ -142,7 +142,7 @@ const handleMoreMenu = (key: string): void => {
         </div>
       </div>
       <div
-        class="flex items-center gap-3"
+        class="flex items-center gap-3 modern-page-toolbar"
         :class="useMobileLayout ? 'flex-wrap' : 'justify-between gap-4'"
       >
         <div class="flex items-center gap-2">
@@ -169,7 +169,10 @@ const handleMoreMenu = (key: string): void => {
           </SDropdownMenu>
         </div>
         <div class="flex items-center gap-3" :class="useMobileLayout ? 'w-full' : ''">
-          <div class="relative h-9 shrink-0" :class="useMobileLayout ? 'flex-1 min-w-0' : 'w-40'">
+          <div
+            class="relative h-9 shrink-0 modern-page-search"
+            :class="useMobileLayout ? 'flex-1 min-w-0' : 'w-40'"
+          >
             <SInput
               v-model="searchQuery"
               :placeholder="t('common.search')"
@@ -183,7 +186,7 @@ const handleMoreMenu = (key: string): void => {
               </template>
             </SInput>
           </div>
-          <div :class="useMobileLayout ? 'w-40' : 'w-48'">
+          <div class="modern-page-tabs" :class="useMobileLayout ? 'w-40' : 'w-48'">
             <STabs v-model="tab" :tabs="tabs" type="segment" round />
           </div>
         </div>
@@ -209,7 +212,7 @@ const handleMoreMenu = (key: string): void => {
         key="local-empty"
         class="flex-1 flex items-center justify-center"
       >
-        <div class="text-center text-on-surface-variant/50">
+        <div class="text-center text-on-surface-variant/50 modern-empty">
           <IconMaterialSymbolsFavoriteOutlineRounded class="size-12 mx-auto mb-3 opacity-30" />
           <div class="text-sm">{{ t("liked.empty.local") }}</div>
         </div>
@@ -220,7 +223,7 @@ const handleMoreMenu = (key: string): void => {
         key="online-login"
         class="flex-1 flex items-center justify-center"
       >
-        <div class="text-center text-on-surface-variant/50">
+        <div class="text-center text-on-surface-variant/50 modern-empty">
           <IconMaterialSymbolsFavoriteOutlineRounded class="size-12 mx-auto mb-3 opacity-30" />
           <div class="text-sm">{{ t("liked.needLogin") }}</div>
         </div>
@@ -257,7 +260,7 @@ const handleMoreMenu = (key: string): void => {
         </div>
       </div>
       <div v-else key="online-empty" class="flex-1 flex items-center justify-center">
-        <div class="text-center text-on-surface-variant/50">
+        <div class="text-center text-on-surface-variant/50 modern-empty">
           <IconMaterialSymbolsFavoriteOutlineRounded class="size-12 mx-auto mb-3 opacity-30" />
           <div class="text-sm">{{ t("liked.empty.online") }}</div>
         </div>

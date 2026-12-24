@@ -162,7 +162,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="h-full min-h-0 flex flex-col">
-    <header class="shrink-0 px-4 pb-2">
+    <header class="shrink-0 px-4 pb-2 modern-page-head">
       <div class="flex items-baseline gap-3 mt-2 mb-3">
         <h1 class="text-2xl font-bold text-on-surface">{{ t("social.title") }}</h1>
         <span
@@ -201,7 +201,10 @@ onBeforeUnmount(() => {
       v-if="!user.isLoggedIn"
       class="flex-1 flex items-center justify-center text-on-surface-variant"
     >
-      {{ t("social.login") }}
+      <div class="text-center modern-empty">
+        <IconLucideMessageCircle class="size-12 mx-auto mb-3 opacity-30" />
+        <div class="text-sm">{{ t("social.login") }}</div>
+      </div>
     </div>
 
     <!-- 会话列表 -->
@@ -210,7 +213,7 @@ onBeforeUnmount(() => {
         <button
           v-for="item in rows"
           :key="item.id"
-          class="w-full rounded-xl text-left px-3 py-2.5 flex items-center gap-3 border-none bg-transparent text-on-surface cursor-pointer transition-colors duration-150 hover:bg-on-surface/4"
+          class="modern-social-row w-full rounded-xl text-left px-3 py-2.5 flex items-center gap-3 border-none bg-transparent text-on-surface cursor-pointer transition-colors duration-150 hover:bg-on-surface/4"
           @click="select(item.id)"
         >
           <TogetherAvatar :src="item.avatar" :name="item.name" />
@@ -230,9 +233,10 @@ onBeforeUnmount(() => {
             {{ item.unread > 99 ? "99+" : item.unread }}
           </span>
         </button>
-        <p v-if="!rows.length" class="text-sm text-center text-on-surface-variant p-6">
-          {{ t("social.empty") }}
-        </p>
+        <div v-if="!rows.length" class="self-center mt-8 text-center modern-empty">
+          <IconLucideMessageCircle class="size-12 mx-auto mb-3 opacity-30" />
+          <div class="text-sm">{{ t("social.empty") }}</div>
+        </div>
       </div>
       <SButton
         v-if="social.conversationsMore"

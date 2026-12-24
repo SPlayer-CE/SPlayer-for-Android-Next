@@ -62,7 +62,7 @@ onMounted(() => {
 <template>
   <div class="flex flex-col h-full">
     <!-- 顶栏 -->
-    <div class="shrink-0 px-5 pb-2">
+    <div class="shrink-0 px-5 pb-2 modern-page-head">
       <div class="flex items-center justify-between mt-2 mb-4">
         <div class="flex items-baseline gap-4">
           <h1
@@ -73,14 +73,14 @@ onMounted(() => {
           </h1>
           <span
             v-if="history.tracks.length > 0"
-            class="text-sm text-on-surface-variant/50 flex items-center gap-1"
+            class="text-sm text-on-surface-variant/50 flex items-center gap-1 modern-page-chip"
           >
             <IconLucideMusic class="size-3.5" />
             {{ t("common.totalSongs", { count: history.tracks.length }) }}
           </span>
         </div>
       </div>
-      <div class="flex items-center justify-between gap-4">
+      <div class="flex items-center justify-between gap-4 modern-page-toolbar">
         <div class="flex items-center gap-3">
           <SButton
             type="primary"
@@ -104,7 +104,7 @@ onMounted(() => {
             </template>
           </SDropdownMenu>
         </div>
-        <div class="relative h-9 w-40 shrink-0">
+        <div class="relative h-9 w-40 shrink-0 modern-page-search">
           <SInput
             v-model="searchQuery"
             :placeholder="t('common.search')"
@@ -146,7 +146,7 @@ onMounted(() => {
         />
       </div>
       <div v-else key="empty" class="flex-1 flex items-center justify-center">
-        <div class="text-center text-on-surface-variant/50">
+        <div class="text-center text-on-surface-variant/50 modern-empty">
           <IconLucideHistory class="size-12 mx-auto mb-3 opacity-30" />
           <div class="text-sm">{{ t("history.empty") }}</div>
         </div>

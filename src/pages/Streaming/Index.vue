@@ -133,8 +133,8 @@ const handleMoreMenu = (key: string): void => {
 <template>
   <div class="flex flex-col h-full">
     <!-- 顶栏 -->
-    <div class="shrink-0 px-5 pb-2">
-      <div class="flex items-center justify-between mt-2 mb-4 gap-4">
+    <div class="shrink-0 px-5 pb-2 modern-page-head">
+      <div class="flex items-center justify-between mt-2 mb-4 gap-4 modern-page-toolbar">
         <!-- 标题 + 数量统计 -->
         <div class="flex items-baseline gap-4 min-w-0">
           <h1
@@ -147,7 +147,7 @@ const handleMoreMenu = (key: string): void => {
             <span
               v-if="activeServer"
               :key="activeTab"
-              class="flex items-center gap-1.5 text-sm text-on-surface-variant/50 truncate"
+              class="flex items-center gap-1.5 text-sm text-on-surface-variant/50 truncate modern-page-chip"
             >
               <component :is="countMeta.icon" class="size-3.5 shrink-0" />
               {{ countMeta.text }}
@@ -190,7 +190,7 @@ const handleMoreMenu = (key: string): void => {
     </div>
     <!-- 空状态：未配置服务器 -->
     <div v-if="servers.length === 0" class="flex-1 flex items-center justify-center">
-      <div class="text-center text-on-surface-variant/60">
+      <div class="text-center text-on-surface-variant/60 modern-empty">
         <IconLucideServer class="size-12 mx-auto mb-3 opacity-30" />
         <div class="text-sm mb-1">{{ t("streaming.empty.noServer") }}</div>
         <div class="text-xs mb-4 opacity-70">{{ t("streaming.empty.addHint") }}</div>
@@ -201,7 +201,7 @@ const handleMoreMenu = (key: string): void => {
     </div>
     <!-- 已配置服务器但未连接 -->
     <div v-else-if="!isConnected" class="flex-1 flex items-center justify-center">
-      <div class="text-center text-on-surface-variant/60 max-w-md px-6">
+      <div class="text-center text-on-surface-variant/60 max-w-md px-6 modern-empty">
         <IconLucideUnplug class="size-12 mx-auto mb-3 opacity-30" />
         <div class="text-sm mb-1">{{ t("streaming.empty.notConnected") }}</div>
         <div

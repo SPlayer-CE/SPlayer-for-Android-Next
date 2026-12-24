@@ -837,6 +837,7 @@
       "diagnostics": "诊断",
       "developers": "开发人员",
       "community": "社区与资讯",
+      "feedback": "问题反馈与新功能建议",
       "update": "更新",
       "language": "语言",
       "playControl": "播放控制",
@@ -860,6 +861,7 @@
       "font": "字体",
       "playerBar": "播放栏",
       "nowPlaying": "播放页",
+      "mobileUi": "移动端界面",
       "mobilePlayer": "播放器进度样式",
       "lanShare": "局域网分享",
       "media": "媒体控制",
@@ -894,7 +896,9 @@
       "checking": "检查中",
       "newVersion": "发现新版本",
       "openLogs": "打开日志",
-      "officialSite": "官方网站",
+      "officialSite": "官网",
+      "qqGroup": "QQ 群",
+      "feishu": "飞书",
       "showMore": "更多贡献者",
       "collapse": "收起",
       "commit": "提交",
@@ -1843,6 +1847,12 @@
       "fullCover": "全屏封面",
       "fullLyric": "全屏歌词",
       "apple": "AM 风格"
+    },
+    "mobileUiStyle": {
+      "label": "移动端界面风格",
+      "description": "为手机与平板选择导航和页面框架样式，新版界面经过触控与平板分栏适配，播放器界面保持不变",
+      "classic": "经典界面",
+      "modern": "现代界面"
     },
     "wavyProgressBar": {
       "label": "波浪进度条",

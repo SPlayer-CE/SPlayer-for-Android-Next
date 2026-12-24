@@ -34,7 +34,7 @@ const handlePlayAll = (): void => {
 
 <template>
   <div class="flex flex-col h-full">
-    <div class="shrink-0 px-5 py-2 flex items-center justify-between">
+    <div class="shrink-0 px-5 py-2 flex items-center justify-between modern-page-toolbar">
       <SButton
         type="primary"
         variant="secondary"
@@ -47,7 +47,7 @@ const handlePlayAll = (): void => {
         </template>
         {{ t("common.playAll") }}
       </SButton>
-      <div class="relative h-9 w-40 shrink-0">
+      <div class="relative h-9 w-40 shrink-0 modern-page-search">
         <SInput
           v-model="searchQuery"
           :placeholder="t('common.search')"
@@ -66,7 +66,7 @@ const handlePlayAll = (): void => {
       <SongList :items="songs" :search-query="searchQuery" source="streaming" />
     </div>
     <div v-else class="flex-1 flex items-center justify-center">
-      <div class="text-center text-on-surface-variant/60">
+      <div class="text-center text-on-surface-variant/60" :class="!loading ? 'modern-empty' : ''">
         <IconLucideMusic class="size-12 mx-auto mb-3 opacity-30" />
         <div class="text-sm">
           {{ loading ? t("common.loading") : t("streaming.empty.noResults") }}

@@ -99,8 +99,8 @@ onMounted(async () => {
 
 <template>
   <div class="flex flex-col h-full">
-    <div class="shrink-0 px-5 pb-2">
-      <div class="flex items-center justify-between gap-4 mt-2 mb-4">
+    <div class="shrink-0 px-5 pb-2 modern-page-head">
+      <div class="flex items-center justify-between gap-4 mt-2 mb-4 modern-page-toolbar">
         <div class="flex items-baseline gap-4">
           <h1
             class="font-bold text-on-surface text-balance"
@@ -110,7 +110,7 @@ onMounted(async () => {
           </h1>
           <span
             v-if="items.length > 0"
-            class="flex items-center gap-1 text-sm text-on-surface-variant/50"
+            class="flex items-center gap-1 text-sm text-on-surface-variant/50 modern-page-chip"
           >
             <component :is="config.countIcon" class="size-3.5" />
             {{ config.countLabel }}
@@ -139,7 +139,7 @@ onMounted(async () => {
         @click="handleClick"
       />
       <div v-else class="h-full flex items-center justify-center">
-        <div class="text-center text-on-surface-variant/50">
+        <div class="text-center text-on-surface-variant/50 modern-empty">
           <component :is="config.emptyIcon" class="size-12 mx-auto mb-3 opacity-30" />
           <div class="text-sm mb-1">{{ t("library.noLocalData") }}</div>
           <div class="text-xs mb-4 opacity-70">{{ t("library.noLocalDataHint") }}</div>

@@ -114,8 +114,8 @@ onMounted(async () => {
 
 <template>
   <div class="flex flex-col h-full">
-    <div class="shrink-0 px-5 pb-2">
-      <div class="flex items-baseline gap-4 mt-2 mb-4">
+    <div class="shrink-0 px-5 pb-2 modern-page-head">
+      <div class="flex items-baseline gap-4 mt-2 mb-4 modern-page-toolbar">
         <h1
           class="font-bold text-on-surface text-balance"
           :class="useMobileLayout ? 'text-2xl' : 'text-3xl'"
@@ -124,7 +124,7 @@ onMounted(async () => {
         </h1>
         <div
           v-if="trackCount > 0"
-          class="flex items-center gap-3 text-sm text-on-surface-variant/50"
+          class="flex items-center gap-3 text-sm text-on-surface-variant/50 modern-page-chip"
         >
           <span class="flex items-center gap-1">
             <IconLucideFolder class="size-3.5" />
@@ -137,10 +137,10 @@ onMounted(async () => {
         </div>
       </div>
     </div>
-    <div v-if="folderTree.length > 0" class="flex-1 min-h-0 flex">
+    <div v-if="folderTree.length > 0" class="flex-1 min-h-0 flex modern-folders-layout">
       <!-- 文件夹树 -->
       <div
-        class="w-64 shrink-0 bg-surface-panel border border-solid border-primary/12 rounded-xl ml-3 mb-3 overflow-hidden"
+        class="modern-folders-tree w-64 shrink-0 bg-surface-panel border border-solid border-primary/12 rounded-xl ml-3 mb-3 overflow-hidden"
       >
         <STree
           v-model="selectedFolder"
@@ -169,7 +169,7 @@ onMounted(async () => {
         </STree>
       </div>
       <!-- 歌曲列表 -->
-      <div class="flex-1 min-w-0">
+      <div class="flex-1 min-w-0 modern-folders-list">
         <SongList
           v-if="selectedFolder && selectedTracks.length > 0"
           ref="songListRef"
@@ -222,7 +222,7 @@ onMounted(async () => {
           </template>
         </SongList>
         <div v-else class="h-full flex items-center justify-center">
-          <div class="text-center text-on-surface-variant/50">
+          <div class="text-center text-on-surface-variant/50 modern-empty">
             <IconLucideMusic class="size-10 mx-auto mb-2 opacity-30" />
             <div class="text-sm">{{ t("common.noData") }}</div>
           </div>
@@ -231,7 +231,7 @@ onMounted(async () => {
     </div>
     <!-- 空状态 -->
     <div v-else class="flex-1 flex items-center justify-center">
-      <div class="text-center text-on-surface-variant/50">
+      <div class="text-center text-on-surface-variant/50 modern-empty">
         <IconLucideFolder class="size-12 mx-auto mb-3 opacity-30" />
         <div class="text-sm mb-1">{{ t("library.noLocalData") }}</div>
         <div class="text-xs mb-4 opacity-70">{{ t("library.noLocalDataHint") }}</div>

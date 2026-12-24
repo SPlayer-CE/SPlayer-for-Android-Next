@@ -23,9 +23,18 @@ const data = useDataStore();
 const status = useStatusStore();
 const { useMobileLayout, isPhonePortrait } = useResponsiveLayout();
 
+const props = withDefaults(
+  defineProps<{
+    /** 移动端通栏搜索框 */
+    wide?: boolean;
+  }>(),
+  { wide: false },
+);
+
 const SEARCH_EXPANDED_WIDTH = "23rem";
 const SEARCH_EXPANDED_RIGHT = "-1.5rem";
-const MOBILE_SEARCH_EXPANDED_WIDTH = "calc(var(--page-zoom-100vw, 100vw) - 24px)";
+const MOBILE_SEARCH_EXPANDED_WIDTH =
+  "calc(var(--page-zoom-100vw, 100vw) - var(--modern-rail-width, 0px) - 24px)";
 const SEARCH_PANEL_COLLAPSE_MS = 250;
 const SEARCH_INPUT_TRANSITION_MS = 250;
 
@@ -368,13 +377,16 @@ onUnmounted(() => {
   <!-- 顶栏展开态搜索框 + 嵌入式结果面板 -->
   <div
     ref="wrapperRef"
-    class="app-no-drag relative shrink-0"
-    :class="searchLayerActive ? 'z-[999]' : ''"
+    class="app-no-drag relative"
+    :class="[
+      props.wide && useMobileLayout ? 'flex-1 min-w-0' : 'shrink-0',
+      searchLayerActive ? 'z-[999]' : '',
+    ]"
   >
     <!-- 触发器 / 展开态输入框 -->
     <div
       class="relative cursor-pointer"
-      :class="useMobileLayout ? 'h-11 w-11' : 'h-10 w-60'"
+      :class="useMobileLayout ? (props.wide ? 'h-11 w-full' : 'h-11 w-11') : 'h-10 w-60'"
       @click="onTriggerClick"
     >
       <SInput

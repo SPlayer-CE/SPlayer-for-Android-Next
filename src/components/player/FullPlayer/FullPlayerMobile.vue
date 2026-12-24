@@ -1761,6 +1761,19 @@ watch(
             :tablet="isAndroidTablet"
             @update:open="onQuickActionsOpenChange"
           />
+          <button
+            v-if="!fmMode"
+            class="mobile-queue-trigger"
+            :class="{ open: status.fullQueueOpen }"
+            type="button"
+            aria-label="播放列表"
+            @click.stop="status.fullQueueOpen = !status.fullQueueOpen"
+          >
+            <IconLucideListMusic :size="20" />
+            <span v-if="queueLength > 0" class="landscape-queue-badge">
+              {{ landscapeQueueBadgeText }}
+            </span>
+          </button>
         </div>
 
         <div class="lyric-floating-progress">
@@ -1895,19 +1908,6 @@ watch(
           <span>{{ lyricPageToggleAction === "close" ? "封面" : "歌词" }}</span>
         </button>
 
-        <button
-          v-if="!fmMode"
-          class="mobile-queue-trigger"
-          :class="{ open: status.fullQueueOpen }"
-          type="button"
-          aria-label="播放列表"
-          @click.stop="status.fullQueueOpen = !status.fullQueueOpen"
-        >
-          <IconLucideListMusic :size="20" />
-          <span v-if="queueLength > 0" class="landscape-queue-badge">
-            {{ landscapeQueueBadgeText }}
-          </span>
-        </button>
       </div>
     </Transition>
 
@@ -2645,12 +2645,10 @@ watch(
 }
 
 .mobile-queue-trigger {
-  position: absolute;
-  right: 36px;
-  bottom: calc(16px + var(--mobile-safe-bottom, var(--android-fullscreen-safe-bottom, 0px)));
-  z-index: 2;
-  width: 42px;
-  height: 42px;
+  position: relative;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
   border: 1px solid rgb(var(--s-cover) / 0.18);
   border-radius: 999px;
   display: inline-flex;

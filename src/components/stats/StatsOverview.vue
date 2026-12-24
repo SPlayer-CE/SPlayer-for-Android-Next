@@ -101,7 +101,7 @@ const overviewCards = computed<OverviewCard[]>(() => {
 </script>
 
 <template>
-  <div class="grid grid-cols-2 gap-5 md:grid-cols-3 lg:grid-cols-5">
+  <div class="stats-overview-grid grid grid-cols-2 gap-5 md:grid-cols-3 lg:grid-cols-5">
     <SCard
       v-for="card in overviewCards"
       :key="card.key"

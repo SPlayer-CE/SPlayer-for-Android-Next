@@ -837,6 +837,7 @@
       "diagnostics": "Diagnostics",
       "developers": "Developers",
       "community": "Community",
+      "feedback": "Feedback & Feature Suggestions",
       "update": "Update",
       "language": "Language",
       "playControl": "Playback Control",
@@ -860,6 +861,7 @@
       "font": "Fonts",
       "playerBar": "Player Bar",
       "nowPlaying": "Now Playing",
+      "mobileUi": "Mobile Interface",
       "mobilePlayer": "Player Progress Style",
       "appIcon": "App Icon",
       "lanShare": "LAN Sharing",
@@ -895,7 +897,9 @@
       "checking": "Checking",
       "newVersion": "Update Available",
       "openLogs": "Open Logs",
-      "officialSite": "Official Site",
+      "officialSite": "Website",
+      "qqGroup": "QQ Group",
+      "feishu": "Feishu",
       "showMore": "More Contributors",
       "collapse": "Collapse",
       "commit": "Commit",
@@ -1844,6 +1848,12 @@
       "fullCover": "Fullscreen Cover",
       "fullLyric": "Fullscreen Lyrics",
       "apple": "AM Style"
+    },
+    "mobileUiStyle": {
+      "label": "Mobile UI Style",
+      "description": "Choose the navigation and page shell style for phones and tablets; the modern interface is tuned for touch and tablet layouts while the player interface stays unchanged",
+      "classic": "Classic",
+      "modern": "Modern"
     },
     "wavyProgressBar": {
       "label": "Wavy Progress Bar",

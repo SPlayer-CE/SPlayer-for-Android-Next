@@ -94,9 +94,9 @@ onMounted(async () => {
 <template>
   <div class="flex flex-col h-full">
     <!-- 顶栏 -->
-    <div class="shrink-0 pb-2" :class="useMobileLayout ? 'px-4' : 'px-5'">
+    <div class="shrink-0 pb-2 modern-page-head" :class="useMobileLayout ? 'px-4' : 'px-5'">
       <div
-        class="flex items-center justify-between gap-4"
+        class="flex items-center justify-between gap-4 modern-page-toolbar"
         :class="useMobileLayout ? 'mt-1 mb-3' : 'mt-2 mb-4'"
       >
         <div class="flex items-baseline gap-4 min-w-0">
@@ -110,7 +110,7 @@ onMounted(async () => {
             <span
               v-if="!isOnlineNotLogin"
               :key="tab"
-              class="flex items-center gap-1.5 text-sm text-on-surface-variant/50 truncate"
+              class="flex items-center gap-1.5 text-sm text-on-surface-variant/50 truncate modern-page-chip"
             >
               <IconLucideListMusic class="size-3.5 shrink-0" />
               {{ t("common.totalPlaylists", { count: currentItems.length }) }}
@@ -129,7 +129,7 @@ onMounted(async () => {
           {{ t("myPlaylists.create") }}
         </SButton>
       </div>
-      <div :class="useMobileLayout ? 'w-full' : 'w-64'">
+      <div class="modern-page-tabs" :class="useMobileLayout ? 'w-full' : 'w-64'">
         <STabs v-model="tab" :tabs="tabs" type="segment" round />
       </div>
     </div>
@@ -137,7 +137,7 @@ onMounted(async () => {
     <!-- 内容 -->
     <Transition name="fade" mode="out-in" :duration="150">
       <div v-if="isOnlineNotLogin" key="login" class="flex-1 flex items-center justify-center">
-        <div class="text-center text-on-surface-variant/50 px-8">
+        <div class="text-center text-on-surface-variant/50 px-8 modern-empty">
           <IconLucideListMusic class="size-12 mx-auto mb-3 opacity-30" />
           <div class="text-sm">{{ t("myPlaylists.needLogin") }}</div>
         </div>
@@ -164,7 +164,7 @@ onMounted(async () => {
         />
       </div>
       <div v-else key="empty" class="flex-1 flex items-center justify-center">
-        <div class="text-center text-on-surface-variant/50 px-8">
+        <div class="text-center text-on-surface-variant/50 px-8 modern-empty">
           <IconLucideListMusic class="size-12 mx-auto mb-3 opacity-30" />
           <div class="text-sm mb-4">{{ emptyText }}</div>
           <SButton v-if="canCreate" type="primary" variant="secondary" round @click="handleCreate">

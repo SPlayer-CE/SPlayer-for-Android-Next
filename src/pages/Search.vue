@@ -201,8 +201,8 @@ const playbackContext = computed<PlaybackContext>(() => ({
 <template>
   <div class="flex flex-col h-full">
     <!-- 顶栏 -->
-    <div class="shrink-0 px-5 pb-2">
-      <div class="mt-2 mb-4 flex items-end justify-between gap-4">
+    <div class="shrink-0 px-5 pb-2 modern-page-head">
+      <div class="mt-2 mb-4 flex items-end justify-between gap-4 modern-page-toolbar">
         <h1 class="min-w-0 flex items-baseline pr-3">
           <span
             class="min-w-0 truncate font-bold text-on-surface"
@@ -218,7 +218,7 @@ const playbackContext = computed<PlaybackContext>(() => ({
           </span>
         </h1>
         <!-- 平台切换 -->
-        <div class="shrink-0 w-40">
+        <div class="shrink-0 w-40 modern-page-tabs">
           <STabs
             :model-value="status.searchPlatform"
             :tabs="platformTabs"
@@ -232,14 +232,14 @@ const playbackContext = computed<PlaybackContext>(() => ({
     </div>
     <!-- 空关键词 -->
     <div v-if="!keyword" class="flex-1 flex items-center justify-center">
-      <div class="text-center text-on-surface-variant/60">
+      <div class="text-center text-on-surface-variant/60 modern-empty">
         <IconLucideSearch class="size-14 mx-auto mb-4 opacity-30" />
         <div class="text-sm">{{ t("search.emptyKeyword") }}</div>
       </div>
     </div>
     <!-- 错误态 -->
     <div v-else-if="error" class="flex-1 flex items-center justify-center px-6">
-      <div class="text-center flex flex-col items-center">
+      <div class="text-center flex flex-col items-center modern-empty">
         <div class="text-red-500/85 mb-4">
           <IconLucideTriangleAlert class="size-14 mx-auto mb-3 opacity-50" />
           <div class="text-sm font-medium mb-1">{{ t("search.errorTitle") }}</div>
@@ -267,7 +267,7 @@ const playbackContext = computed<PlaybackContext>(() => ({
     </div>
     <!-- 无结果 -->
     <div v-else-if="isEmptyResult" class="flex-1 flex items-center justify-center">
-      <div class="text-center text-on-surface-variant/60">
+      <div class="text-center text-on-surface-variant/60 modern-empty">
         <IconLucideSearchX class="size-14 mx-auto mb-4 opacity-30" />
         <div class="text-sm mb-1">{{ t("search.noResults") }}</div>
         <div class="text-xs opacity-70">{{ t("search.noResultsHint") }}</div>

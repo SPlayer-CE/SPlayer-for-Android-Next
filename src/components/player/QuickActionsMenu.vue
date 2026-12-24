@@ -793,7 +793,7 @@ const onVolumeChange = (val: number): void => {
 }
 
 /* 安卓触摸设备移除 hover 背景变化 */
-:global(html.is-android) .qa-row:hover {
+:global(html.is-android .qa-row:hover) {
   background: transparent;
 }
 </style>

@@ -7,8 +7,6 @@ import { openExternal } from "@/utils/url";
 import {
   REPO_URL,
   REPO_NAME,
-  HOMEPAGE_URL,
-  COPYRIGHT_HOLDER,
   IS_APPX,
   COMMIT_HASH,
   COMMIT_DATE,
@@ -16,7 +14,9 @@ import {
 } from "@/utils/config";
 import IconLucideRefreshCw from "~icons/lucide/refresh-cw";
 import IconLucideGithub from "~icons/lucide/github";
-import IconLucideRss from "~icons/lucide/rss";
+import IconLucideGlobe from "~icons/lucide/globe";
+import IconLucideMessageCircle from "~icons/lucide/message-circle";
+import IconLucideClipboardList from "~icons/lucide/clipboard-list";
 import IconLucideArrowUpRight from "~icons/lucide/arrow-up-right";
 import IconLucideChevronDown from "~icons/lucide/chevron-down";
 
@@ -103,10 +103,37 @@ const dependencies: Dependency[] = [
   },
 ];
 
-/** 社区与资讯入口 */
+/** 社区与资讯入口（指向本分支官方社区与站点，避免使用 package.json 中的上游地址） */
 const community = computed(() => [
-  { name: REPO_NAME, url: REPO_URL, icon: IconLucideGithub },
-  { name: t("settings.about.officialSite"), url: HOMEPAGE_URL, icon: IconLucideRss },
+  {
+    name: t("settings.about.qqGroup"),
+    url: "https://qm.qq.com/q/JsmX82XpS0",
+    icon: IconLucideMessageCircle,
+  },
+  {
+    name: "GitHub",
+    url: "https://github.com/SPlayer-CE/SPlayer-for-Android-Next",
+    icon: IconLucideGithub,
+  },
+  {
+    name: t("settings.about.officialSite"),
+    url: "https://next.sfa.kuromo.dev/",
+    icon: IconLucideGlobe,
+  },
+]);
+
+/** 问题反馈与新功能建议入口 */
+const feedbackLinks = computed(() => [
+  {
+    name: "GitHub",
+    url: "https://github.com/SPlayer-CE/SPlayer-for-Android-Next/issues",
+    icon: IconLucideGithub,
+  },
+  {
+    name: t("settings.about.feishu"),
+    url: "https://beiyuxingchen.feishu.cn/share/base/form/shrcnm9sC0nFZSAhkuGtM8WhCSf",
+    icon: IconLucideClipboardList,
+  },
 ]);
 
 const developers = ref<Contributor[]>([]);
@@ -220,9 +247,7 @@ onMounted(async () => {
           />
           <div class="min-w-0">
             <div class="text-sm font-medium text-on-surface truncate">{{ dev.login }}</div>
-            <div class="text-xs text-on-surface-variant/60 truncate">
-              {{ dev.login === COPYRIGHT_HOLDER ? "Author" : "Contributor" }}
-            </div>
+            <div class="text-xs text-on-surface-variant/60 truncate">Contributor</div>
           </div>
         </SCard>
       </div>
@@ -252,6 +277,28 @@ onMounted(async () => {
       <div class="grid grid-cols-3 gap-2.5">
         <SCard
           v-for="item in community"
+          :key="item.name"
+          variant="settings"
+          hoverable
+          :bordered="false"
+          class="flex items-center gap-2.5"
+          @click="openExternal(item.url)"
+        >
+          <component :is="item.icon" class="size-5 text-on-surface-variant shrink-0" />
+          <span class="text-sm font-medium text-on-surface truncate">{{ item.name }}</span>
+        </SCard>
+      </div>
+    </section>
+
+    <!-- 问题反馈与新功能建议 -->
+    <section>
+      <h3 class="flex items-center gap-2 text-lg font-semibold text-on-surface mb-3 px-1">
+        <span class="w-0.75 h-4 rounded-full bg-primary" />
+        {{ t("settings.section.feedback") }}
+      </h3>
+      <div class="grid grid-cols-3 gap-2.5">
+        <SCard
+          v-for="item in feedbackLinks"
           :key="item.name"
           variant="settings"
           hoverable

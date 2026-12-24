@@ -121,7 +121,7 @@ onUnmounted(() => {
 <template>
   <div class="flex flex-col h-full">
     <!-- 顶栏 -->
-    <div class="shrink-0 pb-2" :class="useMobileLayout ? 'px-4' : 'px-5'">
+    <div class="shrink-0 pb-2 modern-page-head" :class="useMobileLayout ? 'px-4' : 'px-5'">
       <div
         class="flex items-center justify-between mb-4"
         :class="useMobileLayout ? 'mt-1' : 'mt-2'"
@@ -138,7 +138,7 @@ onUnmounted(() => {
             <div
               v-if="scanning && scanProgress"
               key="progress"
-              class="flex items-center gap-2 text-sm text-on-surface-variant/50"
+              class="flex items-center gap-2 text-sm text-on-surface-variant/50 modern-page-chip"
             >
               <SLoading class="size-3.5 text-primary shrink-0" />
               <span class="tabular-nums">
@@ -154,7 +154,7 @@ onUnmounted(() => {
             <div
               v-else-if="tracks.length > 0"
               key="stats"
-              class="flex items-center gap-3 text-sm text-on-surface-variant/50"
+              class="flex items-center gap-3 text-sm text-on-surface-variant/50 modern-page-chip"
             >
               <span class="flex items-center gap-1">
                 <IconLucideMusic class="size-3.5" />
@@ -168,7 +168,7 @@ onUnmounted(() => {
           </Transition>
         </div>
       </div>
-      <div class="relative flex items-center justify-between gap-4">
+      <div class="relative flex items-center justify-between gap-4 modern-page-toolbar">
         <div class="flex items-center gap-3">
           <SButton
             type="primary"
@@ -202,7 +202,7 @@ onUnmounted(() => {
             </template>
           </SDropdownMenu>
         </div>
-        <div class="relative h-9 w-40 shrink-0">
+        <div class="relative h-9 w-40 shrink-0 modern-page-search">
           <SInput
             v-model="searchQuery"
             :placeholder="t('common.search')"
@@ -245,7 +245,7 @@ onUnmounted(() => {
     </div>
     <!-- 空状态：无目录或无歌曲 -->
     <div v-else class="flex-1 flex items-center justify-center">
-      <div class="text-center text-on-surface-variant/50">
+      <div class="text-center text-on-surface-variant/50 modern-empty">
         <IconLucideMusic class="size-12 mx-auto mb-3 opacity-30" />
         <div class="text-sm mb-1">{{ t("library.empty") }}</div>
         <div class="text-xs mb-4 opacity-70">{{ t("library.emptyHint") }}</div>

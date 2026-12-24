@@ -58,6 +58,12 @@ watchEffect(() => {
 });
 
 watchEffect(() => {
+  document.documentElement.dataset.mobileUi = isAndroid
+    ? settingsStore.appearance.mobileUiStyle
+    : "classic";
+});
+
+watchEffect(() => {
   const root = document.documentElement.dataset;
   root.device = deviceMode.value;
   root.layout = layoutMode.value;

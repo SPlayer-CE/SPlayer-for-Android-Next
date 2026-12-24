@@ -658,10 +658,12 @@ class PlaybackManager private constructor(
      * Media3 默认按 min(750ms, max(250ms, 4 × 设备最小缓冲)) 取值，在原生 burst 很小
      * （如 framesPerBuffer=144）的设备上会落到 250ms 下限；高负载下偶发 micro-underrun
      * 会被 AudioTrack#getUnderrunCount() 捕获并使音频渲染器短暂未就绪，表现为偶发顿挫。
-     * 抬高上下限并放大倍数，给足播放线程被系统调度延迟时的缓冲余量。
+     * 真机日志出现过 1s 缓冲下 sinceLastFeed≈1.2s 的 underrun（息屏降频 / 切歌 CPU 尖峰
+     * 都会拉长喂数间隔），故把下限抬到 2.5s、上限 5s：音乐场景暂停 / 切歌都会 flush，
+     * 增大缓冲只增加内存（2.5s≈440KB），不引入可感知延迟。
      */
-    private const val AUDIO_TRACK_MIN_BUFFER_US = 1_000_000
-    private const val AUDIO_TRACK_MAX_BUFFER_US = 2_000_000
+    private const val AUDIO_TRACK_MIN_BUFFER_US = 2_500_000
+    private const val AUDIO_TRACK_MAX_BUFFER_US = 5_000_000
     private const val AUDIO_TRACK_BUFFER_MULTIPLIER = 8
 
     /** 预加载下一曲开头的时长（微秒；PreloadStatus 参数单位为 us）。 */
@@ -1720,11 +1722,27 @@ class PlaybackManager private constructor(
     // 共享 mediaSourceFactory/renderersFactory/trackSelector/allocator/bandwidthMeter，
     // 使 player.setMediaSource 能复用预加载好的 PreloadMediaSource（timeline/tracks/SampleQueue）。
     // 播放线程由 preloadLooperProvider 提供（禁止主线程），所有引擎交互已在播放线程收口。
+    // DefaultPreloadManager.buildExoPlayer 会用 Builder 自带的 LoadControl 覆盖 ExoPlayer.Builder 上的实例，
+    // 必须在 preloadManagerBuilder 上显式传入同一个 LoadControl 才能生效。
+    // prioritizeTimeOverSizeThresholds=true：预载与播放共享 allocator 时分配块字节数会包含非当前播放期的占用，
+    // 按字节上限限流会出现已分配块达到 12.5MB 但缓冲时长不足 0.5s 而停加载的情况（FLAC 断粮欠流），故只按缓冲时长阈值调度。
+    val loadControl =
+      DefaultLoadControl
+        .Builder()
+        // 起播/欠流重缓冲门槛从默认 2.5s/5s 收敛，缩短弱网下的无声等待；最大缓冲仍保留 50s
+        .setBufferDurationsMs(
+          LOAD_CONTROL_MIN_BUFFER_MS,
+          LOAD_CONTROL_MAX_BUFFER_MS,
+          LOAD_CONTROL_BUFFER_FOR_PLAYBACK_MS,
+          LOAD_CONTROL_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+        ).setPrioritizeTimeOverSizeThresholds(true)
+        .build()
     val preloadManagerBuilder =
       DefaultPreloadManager
         .Builder(appContext, preloadTargetStatusControl)
         .setMediaSourceFactory(mediaSourceFactory)
         .setRenderersFactory(renderersFactory)
+        .setLoadControl(loadControl)
         .setPreloadLooper(playbackThread.looper)
 
     preloadManager = preloadManagerBuilder.build()
@@ -1732,17 +1750,8 @@ class PlaybackManager private constructor(
       preloadManagerBuilder.buildExoPlayer(
         ExoPlayer
           .Builder(appContext, renderersFactory)
-          .setLoadControl(
-            DefaultLoadControl
-              .Builder()
-              // 起播/欠流重缓冲门槛从默认 2.5s/5s 收敛，缩短弱网下的无声等待；最大缓冲仍保留 50s
-              .setBufferDurationsMs(
-                LOAD_CONTROL_MIN_BUFFER_MS,
-                LOAD_CONTROL_MAX_BUFFER_MS,
-                LOAD_CONTROL_BUFFER_FOR_PLAYBACK_MS,
-                LOAD_CONTROL_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
-              ).build(),
-          ).setAudioAttributes(
+          .setLoadControl(loadControl)
+          .setAudioAttributes(
             AudioAttributes
               .Builder()
               .setUsage(C.USAGE_MEDIA)

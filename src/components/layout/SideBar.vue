@@ -23,6 +23,14 @@ import IconSpHeartMode from "~icons/sp/heart-mode";
 import SButton from "@/components/ui/SButton.vue";
 import SPopselect from "@/components/ui/SPopselect.vue";
 
+const props = withDefaults(
+  defineProps<{
+    /** 抽屉等场景强制展开，忽略折叠设置 */
+    forceExpanded?: boolean;
+  }>(),
+  { forceExpanded: false },
+);
+
 const { t } = useI18n();
 const router = useRouter();
 const route = useRoute();
@@ -34,6 +42,7 @@ const downloadStore = useDownloadStore();
 const together = useTogetherStore();
 const { enterHeartMode } = useHeartMode();
 const settingsDialog = useSettingsDialog();
+const sidebarCollapsed = computed(() => !props.forceExpanded && appearance.sidebarCollapsed);
 
 /** 心动模式 */
 const toggleHeartMode = useThrottleFn((): void => {
@@ -363,21 +372,19 @@ onMounted(() => {
 
 <template>
   <div class="flex flex-col h-full">
-    <SideBarLogo :collapsed="appearance.sidebarCollapsed" />
+    <SideBarLogo :collapsed="sidebarCollapsed" />
     <SContextMenu :items="contextMenuItems" @select="onContextMenuSelect">
       <div
         class="flex-1 min-h-0 pb-3 overflow-y-auto transition-[padding] duration-300"
         :class="
-          appearance.sidebarCollapsed
-            ? 'px-2 [&::-webkit-scrollbar]:hidden'
-            : 'px-3 [scrollbar-gutter:stable]'
+          sidebarCollapsed ? 'px-2 [&::-webkit-scrollbar]:hidden' : 'px-3 [scrollbar-gutter:stable]'
         "
         @contextmenu.capture="onMenuContextMenu"
       >
         <SMenu
           :items="menuItems"
           :model-value="activeKey"
-          :collapsed="appearance.sidebarCollapsed"
+          :collapsed="sidebarCollapsed"
           @select="onSelect"
         />
       </div>

@@ -72,7 +72,7 @@ watch(
 <template>
   <div class="flex flex-col h-full">
     <!-- 顶栏 -->
-    <div class="shrink-0 px-5 pb-2">
+    <div class="shrink-0 px-5 pb-2 modern-page-head">
       <div class="flex items-center justify-between mt-2 mb-4">
         <div class="flex items-baseline gap-4 min-w-0">
           <h1
@@ -83,7 +83,7 @@ watch(
           </h1>
           <div
             v-if="user.isLoggedIn && trackCount > 0"
-            class="flex items-center gap-4 text-sm text-on-surface-variant/50 truncate"
+            class="flex items-center gap-4 text-sm text-on-surface-variant/50 truncate modern-page-chip"
           >
             <span class="flex items-center gap-1">
               <IconLucideCloud class="size-3.5" />
@@ -104,7 +104,7 @@ watch(
           </div>
         </div>
       </div>
-      <div class="relative flex items-center justify-between gap-4">
+      <div class="relative flex items-center justify-between gap-4 modern-page-toolbar">
         <div class="flex items-center gap-3">
           <SButton
             type="primary"
@@ -139,7 +139,7 @@ watch(
             </template>
           </SDropdownMenu>
         </div>
-        <div class="relative h-9 w-40 shrink-0">
+        <div class="relative h-9 w-40 shrink-0 modern-page-search">
           <SInput
             v-model="searchQuery"
             :placeholder="t('common.search')"
@@ -159,7 +159,7 @@ watch(
     <Transition name="fade" mode="out-in" :duration="150">
       <!-- 未登录 -->
       <div v-if="!user.isLoggedIn" key="login" class="flex-1 flex items-center justify-center">
-        <div class="text-center text-on-surface-variant/50">
+        <div class="text-center text-on-surface-variant/50 modern-empty">
           <IconLucideCloud class="size-12 mx-auto mb-3 opacity-30" />
           <div class="text-sm">{{ t("cloud.needLogin") }}</div>
         </div>
@@ -190,7 +190,7 @@ watch(
       </div>
       <!-- 空 -->
       <div v-else key="empty" class="flex-1 flex items-center justify-center">
-        <div class="text-center text-on-surface-variant/50">
+        <div class="text-center text-on-surface-variant/50 modern-empty">
           <IconLucideCloud class="size-12 mx-auto mb-3 opacity-30" />
           <div class="text-sm">{{ t("cloud.empty") }}</div>
         </div>

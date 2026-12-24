@@ -2,6 +2,7 @@ import { cp, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/p
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
+import { ensureCmake16kFile, realignElf16k } from "./lib/align-elf-16k";
 
 const currentFile = fileURLToPath(import.meta.url);
 const rootDir = path.resolve(path.dirname(currentFile), "..");
@@ -61,7 +62,9 @@ const inflateLibnodeBinaries = async (targetRoot: string) => {
     const gzPath = path.join(targetRoot, "libnode", "bin", abi, "libnode.so.gz");
     const soPath = path.join(targetRoot, "libnode", "bin", abi, "libnode.so");
     const gzBuffer = await readFile(gzPath);
-    await writeFile(soPath, gunzipSync(gzBuffer));
+    const raw = gunzipSync(gzBuffer);
+    // 上游预编译 libnode.so 为 4KB 对齐，重排 ELF 文件段偏移与对齐粒度至 16KB（虚拟地址不变）
+    await writeFile(soPath, realignElf16k(raw) ?? raw);
   }
 };
 
@@ -138,7 +141,10 @@ for (const targetRoot of targetRoots) {
     verbatimSymlinks: true,
   });
   await inflateLibnodeBinaries(targetRoot);
+  await ensureCmake16kFile(path.join(targetRoot, "CMakeLists.txt"));
 }
+await ensureCmake16kFile(path.join(generatedBridgeRoot, "CMakeLists.txt")).catch(() => false);
+await ensureCmake16kFile(path.join(pluginRoot, "src", "android", "CMakeLists.txt"));
 
 await ensureNodeJsPatched();
 await syncEmbeddedNodeAssets();

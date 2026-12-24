@@ -159,12 +159,17 @@ const handleLyricSeek = async (timeMs: number): Promise<void> => {
   if (!status.isPlaying) await player.play();
 };
 
-// 使用页面缩放补偿后的视口高度，避免缩放时字号被二次缩小
-const lyricFontSize = computed(() =>
-  settings.lyric.adaptiveFontSize
+const { isAndroidTablet, isPhoneLandscape } = useResponsiveLayout();
+
+// 手机横屏走 LAYOUTS 布局而非 FullPlayerMobile，需在此接入独立的横屏字号；
+// 滑块 16~40px 直接对应实际 CSS 像素，不套用桌面 1080p 视口高度缩放。
+// 其余场景使用页面缩放补偿后的视口高度，避免缩放时字号被二次缩小。
+const lyricFontSize = computed(() => {
+  if (isPhoneLandscape.value) return `${settings.lyric.fontSizeLandscape}px`;
+  return settings.lyric.adaptiveFontSize
     ? `calc(${settings.lyric.fontSize} / 1080 * var(--page-zoom-100vh, 100vh))`
-    : `${settings.lyric.fontSize}px`,
-);
+    : `${settings.lyric.fontSize}px`;
+});
 
 const lyricSubFontSize = computed(() => {
   if (settings.lyric.translationFontSizeFollowMain) return "max(0.5em, 12px)";
@@ -174,7 +179,6 @@ const lyricSubFontSize = computed(() => {
 });
 
 // 平板横屏歌词左右留白，与手机版横屏保持一致
-const { isAndroidTablet } = useResponsiveLayout();
 const tabletPadding = computed(() =>
   isAndroidTablet.value ? settings.lyric.landscapeLyricPaddingX : 0,
 );

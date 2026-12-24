@@ -278,9 +278,9 @@ watch(
 <template>
   <div class="flex flex-col h-full">
     <!-- 顶栏 -->
-    <div class="shrink-0 pb-2" :class="useMobileLayout ? 'px-4' : 'px-5'">
+    <div class="shrink-0 pb-2 modern-page-head" :class="useMobileLayout ? 'px-4' : 'px-5'">
       <div
-        class="flex items-center gap-4 min-w-0"
+        class="flex items-center gap-4 min-w-0 modern-page-toolbar"
         :class="useMobileLayout ? 'mt-1 mb-3' : 'mt-2 mb-4'"
       >
         <div class="flex items-baseline gap-4 min-w-0">
@@ -294,14 +294,14 @@ watch(
             <span
               v-if="activeTab === 'liked' || user.isLoggedIn"
               :key="`${activeTab}-${playlistGroup}`"
-              class="flex items-center gap-1.5 text-sm text-on-surface-variant/50 truncate"
+              class="flex items-center gap-1.5 text-sm text-on-surface-variant/50 truncate modern-page-chip"
             >
               <component :is="countMeta.icon" class="size-3.5 shrink-0" />
               {{ countMeta.text }}
             </span>
           </Transition>
         </div>
-        <div class="ml-auto relative h-9 w-40 shrink-0">
+        <div class="ml-auto relative h-9 w-40 shrink-0 modern-page-search">
           <SInput
             v-model="searchQuery"
             :placeholder="t('common.search')"
@@ -361,7 +361,7 @@ watch(
       v-if="activeTab !== 'liked' && !user.isLoggedIn"
       class="flex-1 flex items-center justify-center"
     >
-      <div class="text-center text-on-surface-variant/60">
+      <div class="text-center text-on-surface-variant/60 modern-empty">
         <IconMaterialSymbolsFavoriteOutline class="size-12 mx-auto mb-3 opacity-30" />
         <div class="text-sm">{{ t("favorites.notLogin") }}</div>
       </div>
@@ -398,7 +398,7 @@ watch(
           </div>
         </div>
         <div v-else class="flex-1 flex items-center justify-center h-full">
-          <div class="text-center text-on-surface-variant/50">
+          <div class="text-center text-on-surface-variant/50 modern-empty">
             <IconMaterialSymbolsFavoriteOutline class="size-12 mx-auto mb-3 opacity-30" />
             <div class="text-sm">{{ emptyText }}</div>
           </div>
@@ -424,7 +424,7 @@ watch(
         />
       </div>
       <div v-else key="empty" class="flex-1 flex items-center justify-center">
-        <div class="text-center text-on-surface-variant/50">
+        <div class="text-center text-on-surface-variant/50 modern-empty">
           <IconMaterialSymbolsFavoriteOutline class="size-12 mx-auto mb-3 opacity-30" />
           <div class="text-sm">{{ emptyText }}</div>
         </div>

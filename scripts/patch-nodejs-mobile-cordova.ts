@@ -1,6 +1,7 @@
 import { readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ensureCmake16kFile } from "./lib/align-elf-16k";
 
 const currentFile = fileURLToPath(import.meta.url);
 const rootDir = path.resolve(path.dirname(currentFile), "..");
@@ -186,5 +187,9 @@ if (originalNativeLib.includes("max_pending")) {
     "nodejs-mobile-cordova native-lib.cpp redirect() block not found; line-buffer patch skipped.",
   );
 }
+
+// 原生桥接库按 16KB 页对齐链接，满足 Android 15+ 16KB 页大小要求
+const cmakeFile = path.join(pluginRoot, "src", "android", "CMakeLists.txt");
+await ensureCmake16kFile(cmakeFile);
 
 console.log(`Patched nodejs-mobile-cordova for Capacitor compatibility: ${pluginRoot}`);

@@ -120,11 +120,14 @@ watch(
 <template>
   <div class="flex h-full flex-col">
     <!-- 顶栏 -->
-    <div class="shrink-0" :class="useMobileLayout ? 'px-4 pt-1 pb-2' : 'px-5 pt-2 pb-3'">
+    <div
+      class="shrink-0 modern-page-head"
+      :class="useMobileLayout ? 'px-4 pt-1 pb-2' : 'px-5 pt-2 pb-3'"
+    >
       <div class="flex items-center" :class="useMobileLayout ? 'gap-3' : 'gap-5'">
         <!-- 日历磁贴 -->
         <div
-          class="flex shrink-0 flex-col items-center justify-center rounded-2xl border border-solid border-primary/15 bg-primary/8"
+          class="modern-calendar-tile flex shrink-0 flex-col items-center justify-center rounded-2xl border border-solid border-primary/15 bg-primary/8"
           :class="useMobileLayout ? 'size-20' : 'size-28'"
         >
           <template v-if="selectedDay">
@@ -161,7 +164,7 @@ watch(
             </h1>
             <span
               v-if="selectedDay && selectedDay.tracks.length > 0"
-              class="flex items-center gap-1 text-on-surface-variant/50"
+              class="flex items-center gap-1 text-on-surface-variant/50 modern-page-chip"
               :class="useMobileLayout ? 'text-xs' : 'text-sm'"
             >
               <IconLucideMusic class="size-3.5" />
@@ -177,7 +180,7 @@ watch(
             }}
           </p>
           <!-- 操作行 -->
-          <div class="mt-1 flex items-center justify-between gap-3">
+          <div class="mt-1 flex items-center justify-between gap-3 modern-page-toolbar">
             <div class="flex items-center gap-2">
               <SButton
                 type="primary"
@@ -224,7 +227,7 @@ watch(
     <Transition name="fade" mode="out-in" :duration="150">
       <!-- 未登录 -->
       <div v-if="!user.isLoggedIn" key="login" class="flex flex-1 items-center justify-center">
-        <div class="text-center text-on-surface-variant/50">
+        <div class="text-center text-on-surface-variant/50 modern-empty">
           <IconLucideCalendarDays class="mx-auto mb-3 size-12 opacity-30" />
           <div class="text-sm">{{ t("daily.needLogin") }}</div>
         </div>
@@ -251,7 +254,7 @@ watch(
       </div>
       <!-- 空 -->
       <div v-else key="empty" class="flex flex-1 items-center justify-center">
-        <div class="text-center text-on-surface-variant/50">
+        <div class="text-center text-on-surface-variant/50 modern-empty">
           <IconLucideCalendarDays class="mx-auto mb-3 size-12 opacity-30" />
           <div class="text-sm">{{ t("daily.empty") }}</div>
         </div>

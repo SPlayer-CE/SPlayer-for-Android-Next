@@ -48,7 +48,7 @@ const handleClick = (item: CoverItem): void => {
       @click="handleClick"
     />
     <div v-else class="h-full flex items-center justify-center">
-      <div class="text-center text-on-surface-variant/60">
+      <div class="text-center text-on-surface-variant/60" :class="!loading ? 'modern-empty' : ''">
         <IconLucideUserRound class="size-12 mx-auto mb-3 opacity-30" />
         <div class="text-sm">
           {{ loading ? t("common.loading") : t("streaming.empty.noResults") }}

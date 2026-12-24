@@ -276,7 +276,11 @@ const albumItems = computed<CoverItem[]>(() => {
 <template>
   <div class="flex flex-col h-full">
     <!-- 头部信息 -->
-    <div v-if="artist" class="shrink-0" :class="useMobileLayout ? 'px-4 pb-1' : 'pb-2 px-5'">
+    <div
+      v-if="artist"
+      class="shrink-0 modern-page-head modern-detail-head"
+      :class="useMobileLayout ? 'px-4 pb-1' : 'pb-2 px-5'"
+    >
       <div
         class="flex mt-2 transition-[gap,margin] duration-300"
         :class="[
@@ -295,7 +299,7 @@ const albumItems = computed<CoverItem[]>(() => {
           :fallback="artistFallback"
           :alt="artist.name"
           cache-type="list-covers"
-          class="shrink-0 rounded-full transition-[width,height] duration-300"
+          class="modern-detail-avatar shrink-0 rounded-full transition-[width,height] duration-300"
           :class="[
             collapsed
               ? useMobileLayout
@@ -326,7 +330,7 @@ const albumItems = computed<CoverItem[]>(() => {
               :class="collapsed ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100'"
             >
               <div
-                class="overflow-hidden flex items-center leading-none text-on-surface-variant/50"
+                class="overflow-hidden flex items-center leading-none text-on-surface-variant/50 modern-detail-meta"
                 :class="[useMobileLayout ? 'flex-wrap gap-x-2 text-xs' : 'gap-3 text-sm']"
               >
                 <span class="flex items-center gap-1">
@@ -345,7 +349,10 @@ const albumItems = computed<CoverItem[]>(() => {
             </div>
           </div>
           <!-- 操作栏 -->
-          <div v-if="!useMobileLayout" class="mt-auto flex items-center justify-between gap-4">
+          <div
+            v-if="!useMobileLayout"
+            class="mt-auto flex items-center justify-between gap-4 modern-page-toolbar"
+          >
             <div class="flex items-center gap-1.5">
               <SButton
                 type="primary"
@@ -387,7 +394,10 @@ const albumItems = computed<CoverItem[]>(() => {
                 </template>
               </SDropdownMenu>
             </div>
-            <div class="relative h-9 shrink-0" :class="useMobileLayout ? 'w-full' : 'w-40'">
+            <div
+              class="relative h-9 shrink-0 modern-page-search"
+              :class="useMobileLayout ? 'w-full' : 'w-40'"
+            >
               <SInput
                 v-model="searchQuery"
                 :placeholder="t('common.search')"
@@ -555,7 +565,7 @@ const albumItems = computed<CoverItem[]>(() => {
       </div>
       <!-- 空状态 -->
       <div v-else-if="artist" key="empty" class="flex-1 flex items-center justify-center">
-        <div class="text-center text-on-surface-variant/50">
+        <div class="text-center text-on-surface-variant/50 modern-empty">
           <IconLucideMusic class="size-12 mx-auto mb-3 opacity-30" />
           <div class="text-sm">{{ t("collection.empty") }}</div>
         </div>

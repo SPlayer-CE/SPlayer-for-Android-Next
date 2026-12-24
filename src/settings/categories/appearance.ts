@@ -127,6 +127,22 @@ const appearanceCategory: SettingCategory = {
       ],
     },
     {
+      id: "mobileUi",
+      platform: "android",
+      items: [
+        {
+          key: "mobileUiStyle",
+          type: "select",
+          binding: { store: "settings", path: "appearance.mobileUiStyle" },
+          options: [
+            { value: "classic", labelKey: "settings.mobileUiStyle.classic" },
+            { value: "modern", labelKey: "settings.mobileUiStyle.modern" },
+          ],
+          defaultValue: "classic",
+        },
+      ],
+    },
+    {
       id: "mobilePlayer",
       platform: "android",
       items: [

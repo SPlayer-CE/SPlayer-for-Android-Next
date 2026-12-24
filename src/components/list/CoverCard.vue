@@ -27,7 +27,8 @@ const coverAspectClass = computed(() =>
   props.item.aspect === "video" ? "aspect-video" : "aspect-square",
 );
 const cardClass = computed(() => [
-  "cursor-pointer rounded-xl transition-colors duration-300",
+  "cover-card cursor-pointer rounded-xl transition-colors duration-300",
+  props.type === "artist" && "cover-card--artist",
   !isAndroid && "group",
   !isAndroid && props.type !== "artist" && "hover:bg-primary/10",
 ]);
@@ -51,7 +52,7 @@ const playButtonClass = computed(() => [
 <template>
   <div :class="cardClass" @click="$emit('click')">
     <!-- 封面 -->
-    <div class="relative overflow-hidden" :class="coverRounded">
+    <div class="cover-card__cover relative overflow-hidden" :class="coverRounded">
       <SImg
         :src="item.cover"
         :fallback="actualFallback"
@@ -75,7 +76,7 @@ const playButtonClass = computed(() => [
     </div>
     <!-- 信息 -->
     <div
-      class="flex flex-col gap-0.5 px-2.5 py-2.5"
+      class="cover-card__meta flex flex-col gap-0.5 px-2.5 py-2.5"
       :class="type === 'artist' ? 'items-center' : ''"
     >
       <div

@@ -61,7 +61,7 @@ onMounted(() => void downloadStore.init());
 <template>
   <div class="flex flex-col h-full">
     <!-- 顶栏 -->
-    <div class="shrink-0 px-5 pb-2">
+    <div class="shrink-0 px-5 pb-2 modern-page-head">
       <div class="flex items-baseline gap-4 mt-2 mb-4 min-w-0">
         <h1
           class="font-bold text-on-surface shrink-0 text-balance"
@@ -69,12 +69,14 @@ onMounted(() => void downloadStore.init());
         >
           {{ t("download.title") }}
         </h1>
-        <span class="flex items-center gap-1.5 text-sm text-on-surface-variant/50 shrink-0">
+        <span
+          class="flex items-center gap-1.5 text-sm text-on-surface-variant/50 shrink-0 modern-page-chip"
+        >
           <IconLucideMusic class="size-3.5" />
           {{ t("common.totalSongs", { count: currentTasks.length }) }}
         </span>
       </div>
-      <div class="flex items-center justify-between gap-4">
+      <div class="flex items-center justify-between gap-4 modern-page-toolbar">
         <STabs
           :model-value="tab"
           :tabs="tabs"
@@ -106,7 +108,7 @@ onMounted(() => void downloadStore.init());
     <div class="flex-1 min-h-0">
       <DownloadList v-if="currentTasks.length > 0" ref="listRef" :tasks="currentTasks" />
       <div v-else class="h-full flex items-center justify-center">
-        <div class="text-center text-on-surface-variant/50">
+        <div class="text-center text-on-surface-variant/50 modern-empty">
           <IconLucideDownload class="size-12 mx-auto mb-3 opacity-30" />
           <div class="text-sm">{{ emptyText }}</div>
         </div>
