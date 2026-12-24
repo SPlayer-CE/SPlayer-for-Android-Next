@@ -1910,7 +1910,6 @@ watch(
             <span>{{ lyricPageToggleAction === "close" ? "封面" : "歌词" }}</span>
           </button>
         </div>
-
       </div>
     </Transition>
 

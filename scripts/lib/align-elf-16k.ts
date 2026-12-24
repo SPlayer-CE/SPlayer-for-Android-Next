@@ -24,7 +24,13 @@ const alignUp = (value: number, alignment: number): number =>
  * 返回 null 表示所有 PT_LOAD 已经满足 16KB 对齐（幂等跳过）。
  */
 export const realignElf16k = (data: Buffer): Buffer | null => {
-  if (data.length < 64 || data[0] !== 0x7f || data[1] !== 0x45 || data[2] !== 0x4c || data[3] !== 0x46) {
+  if (
+    data.length < 64 ||
+    data[0] !== 0x7f ||
+    data[1] !== 0x45 ||
+    data[2] !== 0x4c ||
+    data[3] !== 0x46
+  ) {
     throw new Error("Invalid ELF header");
   }
   const is64 = data[4] === 2;
@@ -193,10 +199,7 @@ const CMAKE_16K_SNIPPET =
 /** 为 CMakeLists.txt 注入 16KB 链接参数（幂等），返回是否有修改 */
 export const ensureCmake16kContent = (content: string): string => {
   if (content.includes("max-page-size=16384")) return content;
-  return content.replace(
-    /(cmake_minimum_required\([^\n]*\)\r?\n)/i,
-    `$1\n${CMAKE_16K_SNIPPET}`,
-  );
+  return content.replace(/(cmake_minimum_required\([^\n]*\)\r?\n)/i, `$1\n${CMAKE_16K_SNIPPET}`);
 };
 
 export const ensureCmake16kFile = async (filePath: string): Promise<boolean> => {
