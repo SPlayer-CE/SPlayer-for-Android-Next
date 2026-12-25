@@ -2841,21 +2841,25 @@ watch(
   color: rgb(var(--s-cover) / 0.9);
 }
 
-.pad-portrait .cover-region {
+.pad-portrait .cover-region:not(.has-together) {
   margin-top: calc(72px + var(--mobile-safe-top, var(--safe-area-top, 0px)));
   margin-bottom: 24px;
-  min-height: clamp(300px, calc(var(--page-zoom-100vh, 100vh) * 0.44), 520px);
 }
 
-.pad-portrait .cover-shell {
-  width: clamp(320px, 72vw, 520px);
+.pad-portrait .cover-region:not(.has-together) .cover-shell {
+  width: clamp(
+    240px,
+    min(calc(var(--page-zoom-100vw, 100vw) * 0.72), calc(var(--page-zoom-100vh, 100vh) * 0.42)),
+    520px
+  );
 }
 
 .pad-portrait .info-page {
-  padding-right: clamp(32px, 6vw, 56px);
-  padding-left: clamp(32px, 6vw, 56px);
+  padding-right: clamp(32px, calc(var(--page-zoom-100vw, 100vw) * 0.06), 56px);
+  padding-left: clamp(32px, calc(var(--page-zoom-100vw, 100vw) * 0.06), 56px);
   padding-bottom: calc(
-    32px + var(--mobile-safe-bottom, var(--android-fullscreen-safe-bottom, 0px))
+    clamp(232px, calc(var(--page-zoom-100vh, 100vh) * 0.24), 256px) +
+      var(--mobile-safe-bottom, var(--android-fullscreen-safe-bottom, 0px))
   );
 }
 
