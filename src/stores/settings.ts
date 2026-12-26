@@ -20,6 +20,7 @@ import { ALL_PLATFORMS } from "@shared/types/platform";
 import { defaultSystemConfig } from "@shared/defaults/settings";
 import { setByPath } from "@shared/utils/path";
 import { isAndroid } from "@/services/bridge";
+import { TABLET_MIN_SHORT_EDGE } from "@/composables/useResponsiveLayout";
 import bridge, { pushDynamicIslandConfig } from "@/services/bridge";
 import { AndroidCache } from "@/plugins/androidCache";
 
@@ -98,6 +99,12 @@ const reconcilePlaylistOrder = (stored: unknown): SidebarPlaylistOrder => {
     subscribed: orderOf(record.subscribed),
   };
 };
+
+/** 默认主行字号：Android 手机关闭自适应后默认 48 折行过多改为 32，Android 平板与桌面保持 48 */
+export const defaultLyricFontSize = ((): number => {
+  if (!isAndroid || typeof window === "undefined") return 48;
+  return Math.min(window.innerWidth, window.innerHeight) < TABLET_MIN_SHORT_EDGE ? 32 : 48;
+})();
 
 export const useSettingsStore = defineStore(
   "settings",
@@ -203,7 +210,7 @@ export const useSettingsStore = defineStore(
       cjkTransform: "none",
       // Android 默认固定字号，避免平板横竖屏及手机长句缩放差异过大
       adaptiveFontSize: !isAndroid,
-      fontSize: 48,
+      fontSize: defaultLyricFontSize,
       translationFontSizeFollowMain: true,
       translationFontSize: 24,
       fontSizeLandscape: 25,

@@ -1,6 +1,6 @@
 import type { SettingCategory } from "@/types/settings-schema";
 import { ALL_PLATFORMS } from "@shared/types/platform";
-import { useSettingsStore } from "@/stores/settings";
+import { defaultLyricFontSize, useSettingsStore } from "@/stores/settings";
 import { isAndroid } from "@/services/bridge";
 import { lyricHdrSupported, loadHdrCapability } from "@/plugins/androidMainLyric";
 import AmllDbServerConfig from "@/components/settings/custom/AmllDbServerConfig.vue";
@@ -198,7 +198,7 @@ const lyricCategory: SettingCategory = {
           min: 12,
           max: 80,
           step: 1,
-          defaultValue: 48,
+          defaultValue: defaultLyricFontSize,
           marks: { 12: "12", 48: "48", 80: "80" },
         },
         {
