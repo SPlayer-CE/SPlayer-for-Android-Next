@@ -6,13 +6,16 @@ import { useSettingsStore } from "@/stores/settings";
  * 同步更新 --page-zoom-* 系列 CSS 变量供子组件使用。
  * Electron 端走 webContents.setZoomFactor，不走此 composable。
  */
+/** Android 基准缩放系数：设置项显示 100% 时对应实际 0.9 缩放 */
+const ANDROID_BASE_ZOOM_RATIO = 0.9;
+
 export const usePageZoom = (): void => {
   if (!isAndroid) return;
 
   const store = useSettingsStore();
 
   const apply = (percent: number): void => {
-    const ratio = Math.max(0.5, Math.min(2, percent / 100));
+    const ratio = Math.max(0.5, Math.min(2, (percent / 100) * ANDROID_BASE_ZOOM_RATIO));
     const app = document.getElementById("app");
     if (!app) return;
 
