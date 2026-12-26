@@ -4,14 +4,7 @@ import { useCopyText } from "@/composables/useCopyText";
 import { useUpdateStore } from "@/stores/update";
 import { appVersion } from "@/services/appVersion";
 import { openExternal } from "@/utils/url";
-import {
-  REPO_URL,
-  REPO_NAME,
-  IS_APPX,
-  COMMIT_HASH,
-  COMMIT_DATE,
-  isAndroidTarget,
-} from "@/utils/config";
+import { REPO_NAME, IS_APPX, COMMIT_HASH, COMMIT_DATE, isAndroidTarget } from "@/utils/config";
 import IconLucideRefreshCw from "~icons/lucide/refresh-cw";
 import IconLucideGithub from "~icons/lucide/github";
 import IconLucideGlobe from "~icons/lucide/globe";
@@ -19,6 +12,9 @@ import IconLucideMessageCircle from "~icons/lucide/message-circle";
 import IconLucideClipboardList from "~icons/lucide/clipboard-list";
 import IconLucideArrowUpRight from "~icons/lucide/arrow-up-right";
 import IconLucideChevronDown from "~icons/lucide/chevron-down";
+
+/** 本仓库地址（避免使用 package.json 中指向上游仓库的 REPO_URL） */
+const APP_REPO_URL = "https://github.com/SPlayer-CE/SPlayer-for-Android-Next";
 
 const { t } = useI18n();
 const { copy } = useCopyText();
@@ -60,7 +56,7 @@ const envItems = computed<EnvItem[]>(() => [
   {
     label: t("settings.about.commit"),
     value: COMMIT_HASH,
-    url: `${REPO_URL}/commit/${COMMIT_HASH}`,
+    url: `${APP_REPO_URL}/commit/${COMMIT_HASH}`,
   },
   {
     label: t("settings.about.date"),
@@ -112,7 +108,7 @@ const community = computed(() => [
   },
   {
     name: "GitHub",
-    url: "https://github.com/SPlayer-CE/SPlayer-for-Android-Next",
+    url: APP_REPO_URL,
     icon: IconLucideGithub,
   },
   {
