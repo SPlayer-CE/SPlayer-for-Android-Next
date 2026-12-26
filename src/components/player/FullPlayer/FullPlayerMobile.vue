@@ -2031,7 +2031,7 @@ watch(
   align-items: center;
   padding: 0 20px
     calc(
-      clamp(204px, 23vh, 248px) +
+      clamp(236px, calc(var(--page-zoom-100vh, 100vh) * 0.25), 260px) +
         var(--mobile-safe-bottom, var(--android-fullscreen-safe-bottom, 0px))
     );
   transition:
@@ -2856,10 +2856,6 @@ watch(
 .pad-portrait .info-page {
   padding-right: clamp(32px, calc(var(--page-zoom-100vw, 100vw) * 0.06), 56px);
   padding-left: clamp(32px, calc(var(--page-zoom-100vw, 100vw) * 0.06), 56px);
-  padding-bottom: calc(
-    clamp(232px, calc(var(--page-zoom-100vh, 100vh) * 0.24), 256px) +
-      var(--mobile-safe-bottom, var(--android-fullscreen-safe-bottom, 0px))
-  );
 }
 
 .pad-portrait .lyric-page {
