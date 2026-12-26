@@ -1608,11 +1608,10 @@ watch(
         <div
           class="lyric-body"
           :style="{
-            /* 手机端使用 vmin 缩放（/ 430 * 100vmin），
-               保证竖屏/横屏物理大小一致，防止横屏压缩成一条线；
-               不加 clamp 上限——与桌面端行为一致。 */
+            /* 手机竖屏以 / 430 * 100vmin 为基准；平板短边接近横屏高度，
+               改用与横屏一致的 / 1080 * 短边基准，避免开启自适应后竖屏字号远大于横屏 */
             fontSize: settings.lyric.adaptiveFontSize
-              ? `calc(${settings.lyric.fontSize} / 430 * 100vmin)`
+              ? `calc(${settings.lyric.fontSize} / ${isAndroidTablet ? 1080 : 430} * 100vmin)`
               : `${settings.lyric.fontSize}px`,
             fontWeight: String(settings.lyric.fontWeight),
             fontFamily: settings.lyric.fontFamily || undefined,

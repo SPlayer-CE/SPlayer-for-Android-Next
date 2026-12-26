@@ -11,6 +11,7 @@ import IconLucideHighlighter from "~icons/lucide/highlighter";
 import IconLucideCloud from "~icons/lucide/cloud";
 import IconLucideVolume2 from "~icons/lucide/volume-2";
 import IconLucideALargeSmall from "~icons/lucide/a-large-small";
+import IconLucideScaling from "~icons/lucide/scaling";
 import IconLucideWaves from "~icons/lucide/waves";
 import IconLucideImage from "~icons/lucide/image";
 import IconLucideEyeOff from "~icons/lucide/eye-off";
@@ -264,6 +265,14 @@ const lyricBlur = computed<boolean>({
   },
 });
 
+/** 自适应字号（手机横屏使用独立固定字号，不提供该开关） */
+const adaptiveFontSize = computed<boolean>({
+  get: () => settings.lyric.adaptiveFontSize,
+  set: (v) => {
+    settings.lyric.adaptiveFontSize = v;
+  },
+});
+
 /** Android 返回键关闭面板 */
 const onPopoverOpenChange = (val: boolean): void => {
   open.value = val;
@@ -402,6 +411,14 @@ const onVolumeChange = (val: number): void => {
             :cover="popoverCover"
             @change="onVolumeChange"
           />
+        </div>
+
+        <div v-if="!isLandscape" class="qa-row">
+          <div class="qa-row-label">
+            <IconLucideScaling :size="18" class="qa-row-icon" />
+            <span>{{ t("quickToggle.adaptiveFontSize") }}</span>
+          </div>
+          <SSwitch v-model="adaptiveFontSize" class="qa-switch" :round="false" />
         </div>
 
         <!-- 歌词字号 -->

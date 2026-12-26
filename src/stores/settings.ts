@@ -201,7 +201,8 @@ export const useSettingsStore = defineStore(
       preferPluginLyric: false,
       detectBackgroundLyrics: true,
       cjkTransform: "none",
-      adaptiveFontSize: true,
+      // Android 默认固定字号，避免平板横竖屏及手机长句缩放差异过大
+      adaptiveFontSize: !isAndroid,
       fontSize: 48,
       translationFontSizeFollowMain: true,
       translationFontSize: 24,

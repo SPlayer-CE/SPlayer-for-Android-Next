@@ -182,7 +182,7 @@ const lyricCategory: SettingCategory = {
           key: "adaptiveFontSize",
           type: "switch",
           binding: { store: "settings", path: "lyric.adaptiveFontSize" },
-          defaultValue: true,
+          defaultValue: !isAndroid,
         },
         {
           key: "lyricGeneralManualInput",

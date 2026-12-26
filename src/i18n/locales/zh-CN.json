@@ -553,6 +553,7 @@
     "onlineTTML": "在线 TTML 歌词",
     "volume": "音量",
     "fontSize": "歌词字号",
+    "adaptiveFontSize": "自适应字号",
     "fontSizeLandscape": "横屏字号",
     "landscapeCoverOffset": "横屏封面",
     "landscapeLyricPadding": "横屏边距",
@@ -1281,7 +1282,7 @@
     },
     "adaptiveFontSize": {
       "label": "自适应字号",
-      "description": "歌词字号根据窗口大小与歌词长度自动调整"
+      "description": "开启后字号随窗口大小缩放并自动收窄长句；关闭后使用固定字号"
     },
     "lyricGeneralManualInput": {
       "label": "手动输入此栏数值",

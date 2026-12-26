@@ -553,6 +553,7 @@
     "onlineTTML": "Online TTML Lyrics",
     "volume": "Volume",
     "fontSize": "Lyric Font Size",
+    "adaptiveFontSize": "Adaptive Font Size",
     "fontSizeLandscape": "Landscape Font Size",
     "landscapeCoverOffset": "Landscape Cover Position",
     "landscapeLyricPadding": "Landscape Lyric Margin",
@@ -1282,7 +1283,7 @@
     },
     "adaptiveFontSize": {
       "label": "Adaptive Font Size",
-      "description": "Auto-adjust lyric font size based on window size and line length"
+      "description": "Scale font size with window size and shrink long lines when on; fixed font size when off"
     },
     "lyricGeneralManualInput": {
       "label": "Manual Input For This Section",
