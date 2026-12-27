@@ -15,6 +15,7 @@ import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import * as player from "@/core/player";
 import { formatTime } from "@/utils/time";
 import { getQualityLabel } from "@/utils/quality";
+import { getValidArtists } from "@shared/utils/track";
 import { isAndroid, isAndroidNative, isAndroidPreview, resolveCoverUrl } from "@/services/bridge";
 
 import PlayerCover from "./PlayerCover.vue";
@@ -91,18 +92,43 @@ const {
 
 const mobileStart = ref<HTMLElement | null>(null);
 const infoCoverRef = ref<HTMLElement | null>(null);
+const infoSongDataRef = ref<HTMLElement | null>(null);
 /** PlayerData 实例：Hero 文案层取「标题顶 → 歌手底」并集矩形用 */
 const infoPlayerDataRef = ref<InstanceType<typeof PlayerData> | null>(null);
 const lyricCoverRef = ref<HTMLElement | null>(null);
+const lyricTitleBlockRef = ref<HTMLElement | null>(null);
 
 const pageTransitionDisabled = ref(false);
 const savedPageType = ref<MobilePageType>(status.mobileFullPlayerPage);
 const DIRECTION_LOCK_TOLERANCE = 8;
-const HERO_TRANSITION = "all 0.5s cubic-bezier(0.25, 1, 0.5, 1)";
-/** Hero 封面专用过渡：只跑合成器属性（transform + 圆角），动画期间零布局零重绘 */
+/** Hero 文案专用过渡：仅跑合成器 transform，避免 transition: all 引起几何布局抖动 */
+const HERO_TRANSITION = "transform 0.5s cubic-bezier(0.25, 1, 0.5, 1)";
+/** Hero 封面专用过渡：同步过渡 transform、圆角与缩放补偿后的阴影，消除落地交接时的底部阴影跳变 */
 const HERO_COVER_TRANSITION =
-  "transform 0.5s cubic-bezier(0.25, 1, 0.5, 1), border-radius 0.5s cubic-bezier(0.25, 1, 0.5, 1)";
+  "transform 0.5s cubic-bezier(0.25, 1, 0.5, 1), border-radius 0.5s cubic-bezier(0.25, 1, 0.5, 1), box-shadow 0.5s cubic-bezier(0.25, 1, 0.5, 1)";
+
+interface HeroShadowSpec {
+  y: number;
+  blur: number;
+  spread: number;
+  alpha: number;
+}
+
+const HERO_LYRIC_COVER_SHADOW: HeroShadowSpec = { y: 8, blur: 24, spread: 0, alpha: 0.18 };
+const getInfoCoverShadow = (playing: boolean): HeroShadowSpec =>
+  playing ? { y: 0, blur: 20, spread: 10, alpha: 0.1 } : { y: 0, blur: 18, spread: 9, alpha: 0.1 };
+const interpolateHeroShadow = (
+  from: HeroShadowSpec,
+  to: HeroShadowSpec,
+  t: number,
+): HeroShadowSpec => ({
+  y: from.y + (to.y - from.y) * t,
+  blur: from.blur + (to.blur - from.blur) * t,
+  spread: from.spread + (to.spread - from.spread) * t,
+  alpha: from.alpha + (to.alpha - from.alpha) * t,
+});
 const HERO_TRANSITION_DURATION_MS = 560;
+const validArtists = computed(() => getValidArtists(media.track?.artists));
 
 const hasLyric = computed(() => media.parsedLyric.length > 0 || media.lyricLoading);
 const pageTypes = computed<MobilePageType[]>(() => (hasLyric.value ? ["info", "lyric"] : ["info"]));
@@ -229,6 +255,7 @@ const isPhonePortraitLyricOpen = computed(
 );
 const heroTransitionActive = ref(false);
 const heroTransitionDirection = ref<"open" | "close">("open");
+const heroArtistTransitionEnabled = ref(false);
 /** Hero 文案层当前状态：info = 信息页大标题居中，lyric = 歌词页小标题左对齐 */
 const heroSongState = ref<"info" | "lyric">("lyric");
 const heroCoverStyle = ref<CSSProperties>({});
@@ -237,16 +264,38 @@ const heroArtistStyle = ref<CSSProperties>({});
 /** 信息页元信息行（Hero 不飞行的注释/标签/专辑/播放来源行）显隐：歌词页停留期间保持隐藏 */
 const infoMetaVisible = ref(currentPageType.value !== "lyric");
 const pendingLyricControlsReveal = ref(false);
+const heroLayerRef = ref<HTMLElement | null>(null);
 const heroCoverLayerRef = ref<HTMLElement | null>(null);
 const heroTitleRef = ref<HTMLElement | null>(null);
 const heroArtistRef = ref<HTMLElement | null>(null);
+const heroArtistIconRef = ref<HTMLElement | null>(null);
 const lyricTitleRef = ref<HTMLElement | null>(null);
 const lyricArtistRef = ref<HTMLElement | null>(null);
 let heroTransitionTimer = 0;
 let heroTransitionFrame = 0;
 
+/**
+ * 将 getBoundingClientRect() 的视口坐标换算回 Hero 容器的未缩放局部坐标系。
+ * Android 端 #app 默认带有 transform: scale(0.9)（以及用户页面缩放），
+ * 若直接使用视口缩放后的矩形写入 #app 内部浮层，会导致二次缩放而产生位置左上偏移、
+ * 双封面错位重影，以及标题/歌手宽度被缩窄 10% 提前截断为省略号并在落地瞬间跳变。
+ */
+const toHeroLocalRect = (rect: DOMRect | null | undefined): DOMRect | undefined => {
+  const host = heroLayerRef.value ?? mobileStart.value;
+  if (!rect || !host) return rect ?? undefined;
+  const hostRect = host.getBoundingClientRect();
+  const sx = host.offsetWidth > 0 && hostRect.width > 0 ? hostRect.width / host.offsetWidth : 1;
+  const sy = host.offsetHeight > 0 && hostRect.height > 0 ? hostRect.height / host.offsetHeight : 1;
+  return new DOMRect(
+    (rect.left - hostRect.left) / sx,
+    (rect.top - hostRect.top) / sy,
+    rect.width / sx,
+    rect.height / sy,
+  );
+};
+
 const getHeroStyle = (rect: DOMRect, transition = "none"): CSSProperties => ({
-  position: "fixed",
+  position: "absolute",
   left: `${rect.left}px`,
   top: `${rect.top}px`,
   width: `${rect.width}px`,
@@ -261,12 +310,34 @@ const getHeroFlightStyles = (
     transition: string;
     sourceRadius?: number;
     targetRadius?: number;
+    sourceShadow?: HeroShadowSpec;
+    targetShadow?: HeroShadowSpec;
     proportional?: boolean;
+    baseHeight?: number;
+    layoutWidth?: number;
   },
 ): { init: CSSProperties; flight: CSSProperties } => {
-  const { transition, sourceRadius = 0, targetRadius = 0, proportional = false } = options;
-  const layoutRect = sourceRect.height >= targetRect.height ? sourceRect : targetRect;
-  const toStyle = (rect: DOMRect, radius: number, trans: string): CSSProperties => {
+  const {
+    transition,
+    sourceRadius = 0,
+    targetRadius = 0,
+    sourceShadow,
+    targetShadow,
+    proportional = false,
+    baseHeight,
+    layoutWidth,
+  } = options;
+  const anchorRect = sourceRect.height >= targetRect.height ? sourceRect : targetRect;
+  const resolvedHeight =
+    proportional && baseHeight && baseHeight > 0 ? baseHeight : anchorRect.height;
+  const resolvedWidth = layoutWidth ?? anchorRect.width;
+  const layoutRect = new DOMRect(anchorRect.x, anchorRect.y, resolvedWidth, resolvedHeight);
+  const toStyle = (
+    rect: DOMRect,
+    radius: number,
+    shadow: HeroShadowSpec | undefined,
+    trans: string,
+  ): CSSProperties => {
     const scaleY = rect.height / layoutRect.height;
     const scaleX = proportional ? scaleY : rect.width / layoutRect.width;
     const dx = rect.left - layoutRect.left;
@@ -274,13 +345,65 @@ const getHeroFlightStyles = (
     return {
       ...getHeroStyle(layoutRect, trans),
       borderRadius: radius ? `${radius / scaleX}px` : undefined,
+      boxShadow: shadow
+        ? `0 ${shadow.y / scaleX}px ${shadow.blur / scaleX}px ${shadow.spread / scaleX}px rgba(0, 0, 0, ${shadow.alpha})`
+        : undefined,
       transformOrigin: "0 0",
       transform: `translate3d(${dx}px, ${dy}px, 0) scale(${scaleX}, ${scaleY})`,
     };
   };
   return {
-    init: toStyle(sourceRect, sourceRadius, "none"),
-    flight: toStyle(targetRect, targetRadius, transition),
+    init: toStyle(sourceRect, sourceRadius, sourceShadow, "none"),
+    flight: toStyle(targetRect, targetRadius, targetShadow, transition),
+  };
+};
+
+/**
+ * 计算 Hero 标题与歌手在未缩放基准字号下的安全可用宽度：
+ * 既避免紧贴文本实测宽度引发亚像素截断省略号，又确保长文本不会越过信息页右边距或歌词页收藏按钮。
+ */
+const resolveHeroTextFlightMetrics = (
+  infoTitleRect: DOMRect,
+  infoArtistRect: DOMRect,
+  lyricTitleRect: DOMRect,
+  lyricArtistRect: DOMRect,
+): {
+  titleBaseHeight: number;
+  titleLayoutWidth: number;
+  artistBaseHeight: number;
+  artistLayoutWidth: number;
+} => {
+  const infoSongDataRect = toHeroLocalRect(infoSongDataRef.value?.getBoundingClientRect());
+  const lyricBlockRect = toHeroLocalRect(lyricTitleBlockRef.value?.getBoundingClientRect());
+  const iconOffset = heroArtistIconRef.value?.offsetWidth ?? 0;
+
+  const titleBaseHeight = infoTitleRect.height;
+  const titleLyricScale = titleBaseHeight > 0 ? lyricTitleRect.height / titleBaseHeight : 1;
+  const titleInfoMaxWidth = infoSongDataRect
+    ? infoSongDataRect.right - infoTitleRect.left
+    : infoTitleRect.width;
+  const titleLyricMaxWidth =
+    lyricBlockRect && titleLyricScale > 0
+      ? lyricBlockRect.width / titleLyricScale
+      : infoTitleRect.width;
+  const titleLayoutWidth = Math.min(titleInfoMaxWidth, titleLyricMaxWidth);
+
+  const artistBaseHeight = infoArtistRect.height;
+  const artistLyricScale = artistBaseHeight > 0 ? lyricArtistRect.height / artistBaseHeight : 1;
+  const artistInfoMaxWidth = infoSongDataRect
+    ? infoSongDataRect.right - infoArtistRect.left
+    : infoArtistRect.width;
+  const artistLyricMaxWidth =
+    lyricBlockRect && artistLyricScale > 0
+      ? lyricBlockRect.width / artistLyricScale + iconOffset
+      : infoArtistRect.width;
+  const artistLayoutWidth = Math.min(artistInfoMaxWidth, artistLyricMaxWidth);
+
+  return {
+    titleBaseHeight,
+    titleLayoutWidth,
+    artistBaseHeight,
+    artistLayoutWidth,
   };
 };
 
@@ -305,7 +428,7 @@ onBeforeUnmount(() => {
 
 const getVisibleCoverRect = (containerEl: HTMLElement | null): DOMRect | undefined => {
   const coverEl = containerEl?.firstElementChild as HTMLElement | null;
-  return coverEl?.getBoundingClientRect() ?? containerEl?.getBoundingClientRect();
+  return toHeroLocalRect(coverEl?.getBoundingClientRect() ?? containerEl?.getBoundingClientRect());
 };
 
 const getActiveHeroRect = (
@@ -313,7 +436,7 @@ const getActiveHeroRect = (
   fallbackRectResolver: () => DOMRect | undefined,
 ): DOMRect | undefined => {
   if (heroTransitionActive.value) {
-    const activeRect = heroEl?.getBoundingClientRect();
+    const activeRect = toHeroLocalRect(heroEl?.getBoundingClientRect());
     if (activeRect) return activeRect;
   }
   return fallbackRectResolver();
@@ -324,15 +447,11 @@ const finishHeroTransition = (): void => {
   heroTransitionTimer = 0;
   clearHeroTransitionFrame();
   heroTransitionActive.value = false;
-  if (heroTransitionDirection.value === "close") {
-    // 元信息行在返程开始时已开始淡入，落地即完整，无需在此补显
-    pendingLyricControlsReveal.value = false;
-  } else if (pendingLyricControlsReveal.value && currentPageType.value === "lyric") {
-    pendingLyricControlsReveal.value = false;
-    requestAnimationFrame(() => {
-      showLyricControls();
-    });
+  heroArtistTransitionEnabled.value = false;
+  if (pendingLyricControlsReveal.value && currentPageType.value === "lyric") {
+    scheduleHeroTransitionFrame(showLyricControls);
   }
+  pendingLyricControlsReveal.value = false;
 };
 
 const openLyricPage = async (): Promise<void> => {
@@ -345,54 +464,90 @@ const openLyricPage = async (): Promise<void> => {
   }
   // 元信息行在整段飞行里淡出：空带随标题/歌手收拢一起消失，不会被瞬间隐藏成硬空洞
   infoMetaVisible.value = false;
+  if (settings.reducedMotion) {
+    finishHeroTransition();
+    pageIndex.value = pageTypes.value.indexOf("lyric");
+    showLyricControls();
+    return;
+  }
+  const infoTitleRect = toHeroLocalRect(infoPlayerDataRef.value?.getHeroTitleRect());
+  const infoArtistRect = toHeroLocalRect(infoPlayerDataRef.value?.getHeroArtistRect());
   const sourceCoverRect = getActiveHeroRect(heroCoverLayerRef.value, () =>
     getVisibleCoverRect(infoCoverRef.value),
   );
   // 信息页标题/歌手是居中排版，Hero 行得先落在它们的真实横向位置上
-  const sourceTitleRect = getActiveHeroRect(
-    heroTitleRef.value,
-    () => infoPlayerDataRef.value?.getHeroTitleRect() ?? undefined,
-  );
-  const sourceArtistRect = getActiveHeroRect(
-    heroArtistRef.value,
-    () => infoPlayerDataRef.value?.getHeroArtistRect() ?? undefined,
-  );
-  if (!sourceCoverRect || !sourceTitleRect || !sourceArtistRect) {
+  const sourceTitleRect = getActiveHeroRect(heroTitleRef.value, () => infoTitleRect);
+  const sourceArtistRect = getActiveHeroRect(heroArtistRef.value, () => infoArtistRect);
+  if (
+    !sourceCoverRect ||
+    !sourceTitleRect ||
+    !sourceArtistRect ||
+    !infoTitleRect ||
+    !infoArtistRect
+  ) {
     pageIndex.value = pageTypes.value.indexOf("lyric");
     showLyricControls();
     return;
   }
   // 歌词页常驻在 DOM（仅透明度为 0），终点矩形在切页前测量即可，无需等一次提交
   const targetCoverRect = getVisibleCoverRect(lyricCoverRef.value);
-  const targetTitleRect = lyricTitleRef.value?.getBoundingClientRect();
-  const targetArtistRect = lyricArtistRef.value?.getBoundingClientRect();
+  const targetTitleRect = toHeroLocalRect(lyricTitleRef.value?.getBoundingClientRect());
+  const targetArtistRect = toHeroLocalRect(lyricArtistRef.value?.getBoundingClientRect());
   if (!targetCoverRect || !targetTitleRect || !targetArtistRect) {
     pageIndex.value = pageTypes.value.indexOf("lyric");
     showLyricControls();
     return;
   }
+  const textMetrics = resolveHeroTextFlightMetrics(
+    infoTitleRect,
+    infoArtistRect,
+    targetTitleRect,
+    targetArtistRect,
+  );
   pendingLyricControlsReveal.value = true;
   window.clearTimeout(heroTransitionTimer);
   heroTransitionDirection.value = "open";
+  const fullInfoCoverRect = getVisibleCoverRect(infoCoverRef.value);
+  const infoCoverRadius = isPlaying.value ? 32 : 28.8;
+  const infoCoverShadow = getInfoCoverShadow(isPlaying.value);
+  const openCoverSpan = (fullInfoCoverRect?.width ?? sourceCoverRect.width) - targetCoverRect.width;
+  const openProgressFromLyric =
+    openCoverSpan > 1
+      ? Math.max(0, Math.min(1, (sourceCoverRect.width - targetCoverRect.width) / openCoverSpan))
+      : 1;
   const coverFlight = getHeroFlightStyles(sourceCoverRect, targetCoverRect, {
     transition: HERO_COVER_TRANSITION,
-    sourceRadius: 32,
+    sourceRadius: 6 + (infoCoverRadius - 6) * openProgressFromLyric,
     targetRadius: 6,
+    sourceShadow: interpolateHeroShadow(
+      HERO_LYRIC_COVER_SHADOW,
+      infoCoverShadow,
+      openProgressFromLyric,
+    ),
+    targetShadow: HERO_LYRIC_COVER_SHADOW,
   });
   const titleFlight = getHeroFlightStyles(sourceTitleRect, targetTitleRect, {
     transition: HERO_TRANSITION,
     proportional: true,
+    baseHeight: textMetrics.titleBaseHeight,
+    layoutWidth: textMetrics.titleLayoutWidth,
   });
   const artistFlight = getHeroFlightStyles(sourceArtistRect, targetArtistRect, {
     transition: HERO_TRANSITION,
     proportional: true,
+    baseHeight: textMetrics.artistBaseHeight,
+    layoutWidth: textMetrics.artistLayoutWidth,
   });
 
   // Hero 首帧必须与切页落在同一次布局里：分两次提交时中间会画出信息页整块元信息
   //（标题跑马灯还在滚动），即转场开始处看到的残留
+  const wasHeroActive = heroTransitionActive.value;
+  if (!wasHeroActive) {
+    heroArtistTransitionEnabled.value = false;
+    heroSongState.value = "info";
+  }
   heroTransitionActive.value = true;
   heroCoverStyle.value = coverFlight.init;
-  heroSongState.value = "info";
   heroTitleStyle.value = titleFlight.init;
   heroArtistStyle.value = artistFlight.init;
   pageIndex.value = pageTypes.value.indexOf("lyric");
@@ -401,7 +556,9 @@ const openLyricPage = async (): Promise<void> => {
   // 强制一次同步样式解析，让 init 成为过渡基线，否则 RAF 内直接写成 flight 不会触发过渡
   heroCoverLayerRef.value?.getBoundingClientRect();
   heroTitleRef.value?.getBoundingClientRect();
+  heroArtistRef.value?.getBoundingClientRect();
   scheduleHeroTransitionFrame(() => {
+    heroArtistTransitionEnabled.value = true;
     heroSongState.value = "lyric";
     heroCoverStyle.value = coverFlight.flight;
     heroTitleStyle.value = titleFlight.flight;
@@ -417,17 +574,28 @@ const closeLyricPage = async (): Promise<void> => {
   ) {
     return;
   }
+  if (settings.reducedMotion) {
+    infoMetaVisible.value = true;
+    hideLyricControls();
+    pageIndex.value = pageTypes.value.indexOf("info");
+    finishHeroTransition();
+    return;
+  }
+  const lyricTitleLocalRect = toHeroLocalRect(lyricTitleRef.value?.getBoundingClientRect());
+  const lyricArtistLocalRect = toHeroLocalRect(lyricArtistRef.value?.getBoundingClientRect());
   const sourceCoverRect = getActiveHeroRect(heroCoverLayerRef.value, () =>
     getVisibleCoverRect(lyricCoverRef.value),
   );
   // 上一段 Hero 仍在飞行时从它当前的实时位置接续
-  const sourceTitleRect = getActiveHeroRect(heroTitleRef.value, () =>
-    lyricTitleRef.value?.getBoundingClientRect(),
-  );
-  const sourceArtistRect = getActiveHeroRect(heroArtistRef.value, () =>
-    lyricArtistRef.value?.getBoundingClientRect(),
-  );
-  if (!sourceCoverRect || !sourceTitleRect || !sourceArtistRect) {
+  const sourceTitleRect = getActiveHeroRect(heroTitleRef.value, () => lyricTitleLocalRect);
+  const sourceArtistRect = getActiveHeroRect(heroArtistRef.value, () => lyricArtistLocalRect);
+  if (
+    !sourceCoverRect ||
+    !sourceTitleRect ||
+    !sourceArtistRect ||
+    !lyricTitleLocalRect ||
+    !lyricArtistLocalRect
+  ) {
     infoMetaVisible.value = true;
     finishHeroTransition();
     pageIndex.value = pageTypes.value.indexOf("info");
@@ -436,7 +604,7 @@ const closeLyricPage = async (): Promise<void> => {
 
   // 歌词页常驻在 DOM（仅透明度为 0），终点矩形在切页前测量即可，无需等一次提交。
   // 但信息页此刻仍带着 .lyric-sheet-open 的 16px 上移位移，而 Hero 飞行期该位移会被归零，
-  // 直接量到的终点整体偏高：Hero 一撤、真实元素回到原位，封面 / 标题 / 歌手就会往下跳一下。
+  // 直接量到的终点整体偏高：先换算到局部坐标再扣除 infoPageShiftY，确保同一坐标系下零偏差。
   const infoPageEl = infoCoverRef.value?.closest<HTMLElement>(".info-page");
   const infoPageTransform = infoPageEl ? getComputedStyle(infoPageEl).transform : "none";
   const infoPageShiftY =
@@ -444,10 +612,24 @@ const closeLyricPage = async (): Promise<void> => {
       ? 0
       : new DOMMatrixReadOnly(infoPageTransform).m42;
   const toRestRect = (rect: DOMRect | null | undefined): DOMRect | undefined => {
-    if (!rect || infoPageShiftY === 0) return rect ?? undefined;
-    return new DOMRect(rect.x, rect.y - infoPageShiftY, rect.width, rect.height);
+    const localRect = toHeroLocalRect(rect);
+    if (!localRect || infoPageShiftY === 0) return localRect;
+    return new DOMRect(
+      localRect.x,
+      localRect.y - infoPageShiftY,
+      localRect.width,
+      localRect.height,
+    );
   };
-  const targetCoverRect = toRestRect(getVisibleCoverRect(infoCoverRef.value));
+  const targetCoverRect =
+    infoPageShiftY === 0
+      ? getVisibleCoverRect(infoCoverRef.value)
+      : (() => {
+          const rect = getVisibleCoverRect(infoCoverRef.value);
+          return rect
+            ? new DOMRect(rect.x, rect.y - infoPageShiftY, rect.width, rect.height)
+            : undefined;
+        })();
   // 信息页标题/歌手居中排版，返程末帧必须回到它们各自的真实横向位置
   const targetTitleRect = toRestRect(infoPlayerDataRef.value?.getHeroTitleRect());
   const targetArtistRect = toRestRect(infoPlayerDataRef.value?.getHeroArtistRect());
@@ -462,24 +644,60 @@ const closeLyricPage = async (): Promise<void> => {
     pageIndex.value = pageTypes.value.indexOf("info");
     return;
   }
+  const textMetrics = resolveHeroTextFlightMetrics(
+    targetTitleRect,
+    targetArtistRect,
+    lyricTitleLocalRect,
+    lyricArtistLocalRect,
+  );
+  const lyricRestCoverRect = getVisibleCoverRect(lyricCoverRef.value);
+  const infoCoverRadius = isPlaying.value ? 32 : 28.8;
+  const infoCoverShadow = getInfoCoverShadow(isPlaying.value);
+  const closeCoverSpan =
+    targetCoverRect.width - (lyricRestCoverRect?.width ?? sourceCoverRect.width);
+  const closeProgressFromLyric =
+    closeCoverSpan > 1
+      ? Math.max(
+          0,
+          Math.min(
+            1,
+            (sourceCoverRect.width - (lyricRestCoverRect?.width ?? sourceCoverRect.width)) /
+              closeCoverSpan,
+          ),
+        )
+      : 0;
   const coverFlight = getHeroFlightStyles(sourceCoverRect, targetCoverRect, {
     transition: HERO_COVER_TRANSITION,
-    sourceRadius: 6,
-    targetRadius: 32,
+    sourceRadius: 6 + (infoCoverRadius - 6) * closeProgressFromLyric,
+    targetRadius: infoCoverRadius,
+    sourceShadow: interpolateHeroShadow(
+      HERO_LYRIC_COVER_SHADOW,
+      infoCoverShadow,
+      closeProgressFromLyric,
+    ),
+    targetShadow: infoCoverShadow,
   });
   const titleFlight = getHeroFlightStyles(sourceTitleRect, targetTitleRect, {
     transition: HERO_TRANSITION,
     proportional: true,
+    baseHeight: textMetrics.titleBaseHeight,
+    layoutWidth: textMetrics.titleLayoutWidth,
   });
   const artistFlight = getHeroFlightStyles(sourceArtistRect, targetArtistRect, {
     transition: HERO_TRANSITION,
     proportional: true,
+    baseHeight: textMetrics.artistBaseHeight,
+    layoutWidth: textMetrics.artistLayoutWidth,
   });
 
   // Hero 首帧必须与切页落在同一次布局里，否则中间会画出信息页整块元信息（封面 + 标题 + 全部行）
+  const wasHeroActive = heroTransitionActive.value;
+  if (!wasHeroActive) {
+    heroArtistTransitionEnabled.value = false;
+    heroSongState.value = "lyric";
+  }
   heroTransitionActive.value = true;
   heroCoverStyle.value = coverFlight.init;
-  heroSongState.value = "lyric";
   heroTitleStyle.value = titleFlight.init;
   heroArtistStyle.value = artistFlight.init;
   pageIndex.value = pageTypes.value.indexOf("info");
@@ -487,7 +705,9 @@ const closeLyricPage = async (): Promise<void> => {
   // 强制一次同步样式解析，让 init 成为过渡基线，否则 RAF 内直接写成 flight 不会触发过渡
   heroCoverLayerRef.value?.getBoundingClientRect();
   heroTitleRef.value?.getBoundingClientRect();
+  heroArtistRef.value?.getBoundingClientRect();
   scheduleHeroTransitionFrame(() => {
+    heroArtistTransitionEnabled.value = true;
     heroSongState.value = "info";
     heroCoverStyle.value = coverFlight.flight;
     heroTitleStyle.value = titleFlight.flight;
@@ -502,6 +722,7 @@ watch(currentPageType, (value) => {
 });
 
 watch(pageTypes, (types) => {
+  if (heroTransitionActive.value) finishHeroTransition();
   const nextIndex = types.indexOf(savedPageType.value);
   const nextPage = types[nextIndex >= 0 ? nextIndex : 0];
   pageTransitionDisabled.value = true;
@@ -1577,7 +1798,10 @@ watch(
             <div ref="lyricCoverRef" class="lyric-cover">
               <SImg :src="media.track?.cover" class="size-full object-cover" decoding="async" />
             </div>
-            <div class="lyric-title-block min-w-0 flex-1 flex flex-col items-start">
+            <div
+              ref="lyricTitleBlockRef"
+              class="lyric-title-block min-w-0 flex-1 flex flex-col items-start"
+            >
               <div class="max-w-full flex flex-col items-start">
                 <div
                   ref="lyricTitleRef"
@@ -1586,7 +1810,15 @@ watch(
                   {{ media.track?.title }}
                 </div>
                 <div ref="lyricArtistRef" class="truncate text-[13px] text-cover/60 max-w-full">
-                  {{ media.track?.artists.map((a) => a.name).join(" / ") }}
+                  <template v-if="validArtists.length">
+                    <template v-for="(artist, index) in validArtists" :key="artist.id ?? index">
+                      <span>{{ artist.name }}</span>
+                      <span v-if="index < validArtists.length - 1" class="mx-0.5 opacity-50">
+                        /
+                      </span>
+                    </template>
+                  </template>
+                  <span v-else class="opacity-50">{{ t("playlist.unknownArtist") }}</span>
                 </div>
               </div>
             </div>
@@ -1671,27 +1903,44 @@ watch(
         </div>
       </div>
 
-      <div v-if="heroTransitionActive" class="lyric-hero-layer" aria-hidden="true">
-        <div
-          ref="heroCoverLayerRef"
-          class="lyric-hero-cover"
-          :class="{ 'is-closing': heroTransitionDirection === 'close' }"
-          :style="heroCoverStyle"
-        >
-          <!-- Hero 转场只需要和当前界面视觉一致，使用缩略图避免切页瞬间额外解码高清封面。 -->
-          <SImg :src="media.track?.cover" class="size-full object-cover" decoding="async" />
+      <div
+        ref="heroLayerRef"
+        class="lyric-hero-layer"
+        :class="{ 'is-active': heroTransitionActive }"
+        aria-hidden="true"
+      >
+        <div ref="heroCoverLayerRef" class="lyric-hero-cover" :style="heroCoverStyle">
+          <!-- 常驻挂载并与 PlayerCover 保持一致优先取高清封面缓存，避免大封面交接时发生 300px 缩略图与原图切换 -->
+          <SImg
+            :src="media.track?.coverOriginal || media.track?.cover"
+            class="size-full object-cover"
+            decoding="async"
+          />
         </div>
-        <div class="lyric-hero-song-data" :class="[`state-${heroSongState}`, heroSongState]">
+        <div
+          class="lyric-hero-song-data"
+          :class="[
+            `state-${heroSongState}`,
+            heroSongState,
+            { 'artist-transition-ready': heroArtistTransitionEnabled },
+          ]"
+        >
           <div ref="heroTitleRef" class="lyric-hero-title truncate" :style="heroTitleStyle">
             {{ media.track?.title }}
           </div>
           <div ref="heroArtistRef" class="lyric-hero-artist" :style="heroArtistStyle">
             <!-- 麦克风图标只存在于信息页那一行，飞向歌词页时渐隐，文本随之左移 -->
-            <span class="lyric-hero-artist-icon">
+            <span ref="heroArtistIconRef" class="lyric-hero-artist-icon">
               <IconLucideMic class="shrink-0 translate-y-px text-cover/40" />
             </span>
             <span class="lyric-hero-artist-text truncate">
-              {{ media.track?.artists.map((a) => a.name).join(" / ") }}
+              <template v-if="validArtists.length">
+                <template v-for="(artist, index) in validArtists" :key="artist.id ?? index">
+                  <span>{{ artist.name }}</span>
+                  <span v-if="index < validArtists.length - 1" class="mx-0.5 opacity-50">/</span>
+                </template>
+              </template>
+              <span v-else class="opacity-50">{{ t("playlist.unknownArtist") }}</span>
             </span>
           </div>
         </div>
@@ -2126,12 +2375,6 @@ watch(
   opacity: 0;
 }
 
-/* 关闭末段让真实封面延迟淡入，和 Hero 封面交接，掩盖最后一帧的补沉感。 */
-.lyric-hero-active.lyric-hero-close .cover-shell {
-  opacity: 1;
-  transition: opacity 0.12s linear 0.38s;
-}
-
 .song-data {
   position: relative;
   z-index: 10;
@@ -2271,32 +2514,31 @@ watch(
 }
 
 .lyric-hero-layer {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 120;
   pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+}
+
+.lyric-hero-layer.is-active {
+  visibility: visible;
+  opacity: 1;
 }
 
 .lyric-hero-cover {
+  position: absolute;
+  width: 50px;
+  height: 50px;
   overflow: hidden;
   border-radius: 32px;
   box-shadow: 0 0 20px 10px rgba(0, 0, 0, 0.1);
-  will-change: left, top, width, height, transform, border-radius;
   transform: translateZ(0);
 }
 
-.lyric-hero-cover.is-closing {
-  animation: hero-cover-close-fade 0.12s linear 0.38s forwards;
-}
-
-@keyframes hero-cover-close-fade {
-  from {
-    opacity: 1;
-  }
-
-  to {
-    opacity: 0;
-  }
+.lyric-hero-layer.is-active .lyric-hero-cover {
+  will-change: transform, border-radius, box-shadow;
 }
 
 .lyric-hero-song-data {
@@ -2305,8 +2547,8 @@ watch(
 }
 
 /* 两行直接采用绝对定位，由 JS 注入 `transform: scale` / `translate` 进行 FLIP 动画，避免布局抖动 */
-.lyric-hero-title,
-.lyric-hero-artist {
+.lyric-hero-layer.is-active .lyric-hero-title,
+.lyric-hero-layer.is-active .lyric-hero-artist {
   will-change: transform;
 }
 
@@ -2314,21 +2556,29 @@ watch(
   display: flex;
   align-items: center;
   color: rgb(var(--s-cover) / 0.6);
-  position: relative;
+  position: absolute;
 }
 
 /* 避免布局抖动：麦克风图标渐隐，文字向左平移，不改变真实容器布局 */
 .lyric-hero-artist-icon {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   width: calc(var(--hero-base-font) * 1.2 + 6px);
   overflow: hidden;
   opacity: 1;
-  transition: opacity var(--hero-transition-duration, 0.5s) cubic-bezier(0.25, 1, 0.5, 1);
 }
 
 .lyric-hero-artist-text {
   display: inline-block;
+  min-width: 0;
+}
+
+.lyric-hero-song-data.artist-transition-ready .lyric-hero-artist-icon {
+  transition: opacity var(--hero-transition-duration, 0.5s) cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+.lyric-hero-song-data.artist-transition-ready .lyric-hero-artist-text {
   transition: transform var(--hero-transition-duration, 0.5s) cubic-bezier(0.25, 1, 0.5, 1);
 }
 
