@@ -102,6 +102,11 @@ if (isAndroid) {
     }
     const keyboardOffset = Math.max(visualKeyboardOffset, stableLayoutHeight - window.innerHeight);
     const root = document.documentElement.style;
+    // Portal 弹窗直接使用可视区域，避免 WebView 已缩小时再次扣除键盘高度。
+    const visibleHeight = viewport?.height ?? window.innerHeight;
+    root.setProperty("--android-visual-height", `${visibleHeight}px`);
+    root.setProperty("--android-visual-top", `${viewport?.offsetTop ?? 0}px`);
+    document.documentElement.toggleAttribute("data-short-viewport", visibleHeight < 240);
     root.setProperty("--android-keyboard-offset", `${keyboardOffset}px`);
     root.setProperty("--android-layout-viewport-height", `${stableLayoutHeight}px`);
   };
