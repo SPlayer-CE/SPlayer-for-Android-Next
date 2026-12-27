@@ -239,6 +239,8 @@
       "playlist": "前往歌单「{id}」"
     },
     "messages": "好友消息",
+    "historyShort": "历史",
+    "favoritesShort": "收藏",
     "openSidebar": "打开侧边栏"
   },
   "recognition": {

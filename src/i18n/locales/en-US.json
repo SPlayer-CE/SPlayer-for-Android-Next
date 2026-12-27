@@ -239,6 +239,8 @@
       "playlist": "Go to playlist [{id}]"
     },
     "messages": "Friend Messages",
+    "historyShort": "History",
+    "favoritesShort": "Favorites",
     "openSidebar": "Open sidebar"
   },
   "recognition": {

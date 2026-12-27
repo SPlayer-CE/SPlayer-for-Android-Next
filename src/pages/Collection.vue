@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { Ref } from "vue";
 import type { PlaybackContext, TrackSource } from "@shared/types/player";
 import type { Collection, CollectionType } from "@/types/collection";
 import type { SongListSortKey } from "@/types/list";
@@ -6,6 +7,7 @@ import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { loadCollection as loadCollectionService } from "@/services/collection";
 import { getCollectionShareUrl } from "@/utils/format/shareUrl";
 import { useCopyText } from "@/composables/useCopyText";
+import { useStatusStore } from "@/stores/status";
 import { useCollectionSubscribe } from "@/composables/collection/useCollectionSubscribe";
 import { usePlaylistManage } from "@/composables/collection/usePlaylistManage";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
@@ -28,6 +30,8 @@ import IconCopy from "~icons/lucide/copy";
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
+const status = useStatusStore();
+const landscapeTools = inject<Ref<HTMLElement | null>>("landscapeTools");
 const { copy } = useCopyText();
 const { useMobileLayout } = useResponsiveLayout();
 
@@ -212,6 +216,7 @@ const moreMenuItems = computed<DropdownMenuItem[]>(() => {
   const isOnline = source !== "local" && source !== "streaming";
   const isLocal = source === "local";
   const list: DropdownMenuItem[] = [
+    { key: "globalSearch", label: t("nav.searchPlaceholder"), show: !!landscapeTools?.value },
     { key: "batchManage", label: t("songList.batch.manage"), icon: IconLucideListChecks },
     { key: "edit", label: editLabel.value, icon: IconLucidePencil, show: manage.canManage.value },
     {
@@ -251,6 +256,9 @@ const moreMenuItems = computed<DropdownMenuItem[]>(() => {
 
 const handleMoreMenu = (key: string) => {
   switch (key) {
+    case "globalSearch":
+      status.searchOpen = true;
+      break;
     case "batchManage":
       songListRef.value?.enterBatch();
       break;
@@ -293,7 +301,109 @@ onBeforeUnmount(() => {
 <template>
   <div class="flex flex-col h-full">
     <!-- 头部信息 -->
-    <div v-if="collection" class="shrink-0 px-5 pb-2 modern-page-head modern-detail-head">
+    <Teleport
+      v-if="landscapeTools && collection && route.name === 'collection'"
+      :to="landscapeTools"
+    >
+      <div class="landscape-collection flex items-center gap-1.5">
+        <button
+          v-if="!mobileSearchExpanded && !searchQuery"
+          class="collection-info flex items-center min-w-0 flex-1 gap-2 text-left"
+          type="button"
+          :disabled="!collection.description"
+          @click="descriptionOpen = true"
+        >
+          <SImg
+            :src="collection.cover"
+            :alt="collection.title"
+            cache-type="list-covers"
+            class="size-10 rounded-lg shrink-0"
+          />
+          <span class="min-w-0">
+            <span class="block truncate text-base font-semibold">{{ collection.title }}</span>
+            <span v-if="creatorText" class="block truncate text-xs text-on-surface-variant">
+              {{ creatorText }}
+            </span>
+          </span>
+        </button>
+        <div
+          v-if="mobileSearchExpanded || searchQuery"
+          ref="mobileSearchWrapperRef"
+          class="min-w-0 flex-1"
+        >
+          <SInput
+            ref="mobileSearchInputRef"
+            v-model="searchQuery"
+            round
+            clearable
+            :placeholder="t('common.search')"
+            @keydown.escape="collapseMobileSearchInput"
+            @click="expandMobileSearch"
+          >
+            <template #suffix>
+              <button
+                type="button"
+                class="collection-mobile-search__collapse"
+                :aria-label="t('common.close')"
+                @click.stop="
+                  searchQuery = '';
+                  collapseMobileSearchInput();
+                "
+              >
+                <IconLucideChevronDown class="size-4" />
+              </button>
+            </template>
+          </SInput>
+        </div>
+        <SButton
+          v-else
+          variant="tertiary"
+          circle
+          :size="42"
+          :aria-label="t('common.search')"
+          @click="expandMobileSearch"
+        >
+          <template #icon><IconLucideSearch /></template>
+        </SButton>
+        <button
+          type="button"
+          class="collection-mobile-action collection-mobile-action--primary"
+          :disabled="!collection.tracks.length"
+          :aria-label="t('common.playAll')"
+          @click="handlePlayAll"
+        >
+          <IconLucidePlay class="size-4 shrink-0" />
+          <span class="collection-mobile-action__label">{{ t("common.playAll") }}</span>
+        </button>
+        <SButton
+          v-if="subscribe.available.value"
+          variant="tertiary"
+          circle
+          :size="42"
+          :disabled="subscribe.busy.value"
+          :aria-label="
+            t(subscribe.isSubscribed.value ? 'collection.unsubscribe' : 'collection.subscribe')
+          "
+          @click="subscribe.toggle"
+        >
+          <template #icon>
+            <IconMaterialSymbolsFavoriteRounded
+              v-if="subscribe.isSubscribed.value"
+              class="text-primary"
+            />
+            <IconMaterialSymbolsFavoriteOutlineRounded v-else />
+          </template>
+        </SButton>
+        <SDropdownMenu :items="moreMenuItems" align="end" @select="handleMoreMenu">
+          <template #trigger>
+            <SButton variant="tertiary" circle :size="42" :aria-label="t('common.more')">
+              <template #icon><IconLucideEllipsis /></template>
+            </SButton>
+          </template>
+        </SDropdownMenu>
+      </div>
+    </Teleport>
+    <div v-else-if="collection" class="shrink-0 px-5 pb-2 modern-page-head modern-detail-head">
       <div
         class="flex mt-2 transition-[gap,margin] duration-300"
         :class="[
@@ -676,6 +786,37 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.collection-info {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+.collection-info:enabled {
+  cursor: pointer;
+}
+.collection-info:enabled:active {
+  opacity: 0.7;
+}
+.landscape-collection .collection-mobile-action {
+  flex: none;
+  min-width: 42px;
+  height: 42px;
+}
+@container landscape-tools (max-width: 385px) {
+  .landscape-collection .collection-mobile-action__label {
+    display: none;
+  }
+}
+@container landscape-tools (max-width: 305px) {
+  .collection-info > span {
+    display: none;
+  }
+  .landscape-collection {
+    gap: 3px;
+  }
+}
 .collection-mobile-action {
   height: 2.75rem;
   min-width: 0;

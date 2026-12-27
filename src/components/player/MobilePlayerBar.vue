@@ -8,11 +8,14 @@ import * as player from "@/core/player";
 import { useDragOpenPlayer } from "@/composables/useDragOpenPlayer";
 import { useTogetherEnabled } from "@/composables/useTogetherDialog";
 import { useTogetherPresence } from "@/composables/useTogetherPresence";
+import IconLucideSkipBack from "~icons/lucide/skip-back";
 import IconLucidePlay from "~icons/lucide/play";
 import IconLucidePause from "~icons/lucide/pause";
 import IconLucideSkipForward from "~icons/lucide/skip-forward";
 import IconLucideListMusic from "~icons/lucide/list-music";
 
+const props = defineProps<{ landscape?: boolean }>();
+const { t } = useI18n();
 const status = useStatusStore();
 const media = useMediaStore();
 const settings = useSettingsStore();
@@ -33,12 +36,12 @@ const avatarWidth = computed(() => {
 });
 
 // 上滑跟手开启全屏播放器（1:1 对齐 SPlayer-for-Android@70a5f861 drag-open 手势）
-const { bindPointer, horizontalSwipeDirection } = useDragOpenPlayer();
+const { bindPointer, horizontalSwipeDirection } = useDragOpenPlayer(!props.landscape);
 
 // 横向滑动切歌：左滑下一首，右滑上一首
 watch(horizontalSwipeDirection, (direction) => {
   if (direction === "left") void player.nextTrack(true);
-  if (direction === "right") void player.prevTrack();
+  if (direction === "right" && !status.fmMode) void player.prevTrack();
 });
 
 const guardClickAfterDrag = (e: MouseEvent): void => {
@@ -68,12 +71,13 @@ const liquidGlassStyle = computed(() => {
 
 <template>
   <div
-    class="relative overflow-hidden flex items-center h-16 rounded-[18px] shadow-xl px-2.5 mx-2.5 gap-3 cursor-pointer transition-transform active:scale-95 touch-none"
-    :class="
+    class="relative overflow-hidden flex items-center cursor-pointer transition-transform active:scale-95 touch-none"
+    :class="[
+      landscape ? 'landscape-player' : 'h-16 rounded-[18px] shadow-xl px-2.5 mx-2.5 gap-3',
       liquidGlassEnabled
         ? 'liquid-glass-bar'
-        : 'bg-surface-panel border border-solid border-primary/10'
-    "
+        : 'bg-surface-panel border border-solid border-primary/10',
+    ]"
     :style="liquidGlassStyle"
     @pointerdown="bindPointer.onDown"
     @pointermove="bindPointer.onMove"
@@ -105,7 +109,7 @@ const liquidGlassStyle = computed(() => {
     </div>
 
     <!-- 标题和歌手 -->
-    <div class="flex-1 min-w-0 flex flex-col justify-center">
+    <div class="bar-track flex-1 min-w-0 flex flex-col justify-center">
       <div class="text-[14px] font-medium text-on-surface truncate">
         {{ media.track ? media.track.title : "SPlayer" }}
       </div>
@@ -115,12 +119,30 @@ const liquidGlassStyle = computed(() => {
     </div>
 
     <!-- 控制按钮 -->
-    <div class="flex items-center gap-1 shrink-0" v-on="playbackPointers">
+    <div
+      class="flex items-center shrink-0"
+      :class="landscape ? 'ml-auto' : 'gap-1'"
+      v-on="playbackPointers"
+    >
+      <SButton
+        v-if="landscape"
+        type="cover"
+        variant="ghost"
+        circle
+        :size="40"
+        :icon-size="20"
+        class="bar-prev text-on-surface"
+        :disabled="!media.track || status.fmMode"
+        :aria-label="t('player.prev')"
+        @click.stop="player.prevTrack()"
+      >
+        <template #icon><IconLucideSkipBack fill="currentColor" /></template>
+      </SButton>
       <SButton
         type="cover"
         variant="ghost"
         circle
-        :size="36"
+        :size="landscape ? 40 : 36"
         :icon-size="20"
         :loading="trackLoading"
         class="text-on-surface"
@@ -135,10 +157,11 @@ const liquidGlassStyle = computed(() => {
         type="cover"
         variant="ghost"
         circle
-        :size="36"
+        :size="landscape ? 40 : 36"
         :icon-size="20"
         :disabled="!media.track"
         class="text-on-surface"
+        :aria-label="t('player.next')"
         @click.stop="player.nextTrack(true)"
       >
         <template #icon>
@@ -149,9 +172,10 @@ const liquidGlassStyle = computed(() => {
         type="cover"
         variant="ghost"
         circle
-        :size="36"
+        :size="landscape ? 40 : 36"
         :icon-size="20"
-        class="text-on-surface ml-1"
+        class="text-on-surface"
+        :class="landscape ? '' : 'ml-1'"
         @click.stop="openFullQueue"
       >
         <template #icon>
@@ -163,6 +187,32 @@ const liquidGlassStyle = computed(() => {
 </template>
 
 <style scoped>
+.landscape-player {
+  container: mini / inline-size;
+  width: clamp(176px, 41%, 360px);
+  height: 50px;
+  padding: 0 4px 0 6px;
+  gap: 6px;
+  border-radius: 16px;
+  flex: none;
+}
+@container mini (max-width: 285px) {
+  .landscape-player .bar-prev {
+    display: none;
+  }
+}
+@container mini (max-width: 224px) {
+  .bar-track {
+    display: none;
+  }
+}
+@container mini (max-width: 340px) {
+  .landscape-player .together-bar-cover {
+    max-width: 40px;
+    overflow: hidden;
+  }
+}
+
 .liquid-glass-bar {
   background-color: rgb(var(--s-surface-panel) / 0.5);
   backdrop-filter: blur(20px) saturate(1.8);
