@@ -24,14 +24,10 @@ const lyricVisible = computed(() => hasLyric.value && !status.fullQueueOpen);
   <PlayerTopBar>
     <template v-if="isPhoneLandscape && displayTrack" #left>
       <div
-        class="phone-full-lyric-top-meta absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 max-w-[54%] flex items-center gap-2.5 min-w-0"
+        class="phone-full-lyric-top-meta absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-2.5 min-w-0"
       >
         <div class="size-8 rounded-md overflow-hidden shrink-0 shadow-sm bg-cover/10">
-          <SImg
-            :src="displayTrack.coverOriginal || displayTrack.cover"
-            class="size-full object-cover"
-            decoding="async"
-          />
+          <SImg :src="displayTrack.cover" class="size-full object-cover" decoding="async" />
         </div>
         <PlayerData compact="lyric" />
       </div>

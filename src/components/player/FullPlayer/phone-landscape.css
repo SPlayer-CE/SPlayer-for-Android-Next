@@ -41,6 +41,15 @@
   height: 52px;
 }
 
+/* 一起听头像和文案不能侵入居中歌曲信息的 54% 区域。 */
+.phone-landscape-layout.is-layout-fullLyric [data-player-layout="top-bar"] > div:first-child {
+  max-width: calc(23% - 12px);
+}
+
+.phone-landscape-layout.is-layout-fullLyric .phone-full-lyric-top-meta {
+  max-width: min(54%, calc(100% - 224px));
+}
+
 .phone-landscape-layout.is-layout-classic [data-player-layout="bottom-bar"],
 .phone-landscape-layout.is-layout-fullCover [data-player-layout="bottom-bar"],
 .phone-landscape-layout.is-layout-fullLyric [data-player-layout="bottom-bar"] {
@@ -141,19 +150,50 @@
   );
 }
 
-/* 全屏封面：收窄桌面端 80px 右内边距，给右侧浓缩头部与歌词腾出横向防换行空间 */
+/* 原生歌词层位于 WebView 上方，右侧必须留出操作按钮及其边距。 */
+.phone-landscape-layout.is-layout-classic [data-player-lyric-column],
 .phone-landscape-layout.is-layout-fullCover [data-player-full-cover-column] {
-  padding-right: clamp(20px, calc(var(--landscape-viewport-w) * 0.035), 40px) !important;
+  padding-right: 56px !important;
 }
 
-/* 全屏歌词：顶栏歌曲胶囊水平居中，主舞台居中收束为舒适阅读栏宽（同时兼容原生 Kotlin 歌词层、AMLL 与 Web 歌词），
-   消除超宽屏左偏造成右侧大片空洞，又保持多语种副歌词左起阅读节奏一致 */
+.phone-landscape-layout [data-player-full-cover-column] {
+  container-type: size;
+}
+
+.phone-landscape-layout [data-player-cover-meta] {
+  padding-left: min(1.1em, 8%);
+  padding-bottom: 10px;
+}
+
+/* 放大界面后优先保留滚动歌名和可点击的歌词来源。 */
+@container (max-width: 192px) {
+  .phone-landscape-layout [data-player-quality] {
+    display: none;
+  }
+}
+
+/* 右栏不足以容纳两行信息和一行歌词时，借用左侧封面的空间。 */
+@container (max-height: 96px) {
+  .phone-landscape-layout [data-player-cover-meta] {
+    position: absolute;
+    right: calc(100% + 12px);
+    bottom: 0;
+    width: 100%;
+    padding: 6px;
+    border-radius: 8px;
+    background: rgb(var(--s-cover-base) / 0.82);
+  }
+}
+
+.phone-landscape-layout [data-player-stage] [data-player-lyric-actions] {
+  max-height: 100%;
+  gap: 2px;
+  overflow-y: auto;
+}
+
+/* 只收窄歌词内容，操作按钮仍然靠屏幕右侧。 */
 .phone-landscape-layout.is-layout-fullLyric [data-player-full-lyric-column] {
-  left: 0;
-  right: 0;
-  width: min(68%, 660px);
-  margin-inline: auto;
-  padding-inline: 0 !important;
+  padding-inline: max(56px, 16%, calc(50% - 330px));
 }
 
 /* ── 封面与控制区的竖向堆叠块 ──
@@ -201,18 +241,36 @@
 /* ── 经典布局：左栏封面与元信息同轴居中，消除靠左偏置造成的中间大片空洞 ── */
 .phone-landscape-layout.is-layout-classic [data-player-cover-stack] {
   width: 82% !important;
+  min-width: min(100%, 216px);
+  height: 100%;
+  container-type: size;
   transform: none !important;
 }
 
+/* 按歌曲信息的实际高度分配剩余空间，避免界面放大后专辑行盖住底栏。 */
+.phone-landscape-layout.is-layout-classic [data-player-cover-stack] > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+}
+
 .phone-landscape-layout.is-layout-classic [data-player-cover-stack] [data-player-cover="full"] {
-  width: min(calc(var(--landscape-viewport-h) * 0.41), 192px, 100%) !important;
-  margin-inline: auto;
+  flex-shrink: 1;
+  width: auto;
+  height: min(calc(var(--landscape-viewport-h) * 0.41), 192px);
+  max-height: 100cqw;
+  min-height: 0;
   border-radius: clamp(14px, calc(var(--landscape-viewport-h) * 0.042), 20px) !important;
 }
 
 /* 经典布局的歌曲信息原本绝对定位在封面下方，改为文档流后与封面整体垂直居中并收紧行距 */
 .phone-landscape-layout.is-layout-classic [data-player-track-info] {
   position: static;
+  flex-shrink: 0;
+  max-height: max(65%, calc(100% - 48px));
+  overflow-y: auto;
   padding-top: clamp(8px, calc(var(--landscape-viewport-h) * 0.022), 12px);
 }
 
@@ -222,6 +280,27 @@
 
 .phone-landscape-layout.is-layout-classic [data-player-badges] {
   margin-block: 1px;
+}
+
+@container (max-width: 216px) {
+  .phone-landscape-layout.is-layout-classic [data-player-badges] {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 2px;
+    font-size: 10px;
+    max-width: 100%;
+  }
+
+  .phone-landscape-layout.is-layout-classic [data-player-badges] > span {
+    padding-inline: 3px;
+  }
+}
+
+@container (max-height: 190px) {
+  .phone-landscape-layout.is-layout-classic [data-player-track-info] > div {
+    gap: 0;
+    line-height: 1.2;
+  }
 }
 
 .phone-landscape-layout.is-layout-classic [data-player-playback-source] {

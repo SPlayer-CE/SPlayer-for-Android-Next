@@ -48,7 +48,7 @@ const lyricVisible = computed(() => hasLyric.value && !status.fullQueueOpen);
     >
       <PlayerLyric :visible="lyricVisible">
         <template #header>
-          <div v-if="isPhoneLandscape" class="shrink-0 pb-2.5 pl-[1.1em] pr-16 min-w-0">
+          <div v-if="isPhoneLandscape" class="shrink-0 min-w-0" data-player-cover-meta>
             <PlayerData compact="cover" />
           </div>
           <div v-else class="shrink-0 pt-2 pb-6 pl-[calc(1em-0.5rem)]">

@@ -158,6 +158,7 @@ const alignItems = computed(() => {
       </SMarquee>
       <span
         v-if="compact === 'cover' && qualityLabel"
+        data-player-quality
         class="shrink-0 text-[10px] leading-none px-1.5 py-0.75 rounded border border-solid border-cover/30 text-cover/65"
       >
         {{ qualityLabel }}

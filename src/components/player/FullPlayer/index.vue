@@ -220,24 +220,28 @@ const collapse = (): void => {
 const SWIPE_THRESHOLD = 80;
 let touchStartY = 0;
 let touchStartX = 0;
-/** 触摸起点是否在歌词区域内（歌词有自己的滚动，不应触发下滑退出） */
-let touchInLyricArea = false;
+/** 歌词和横屏下可滚动的歌曲信息、操作区自行处理手势。 */
+let touchInScrollArea = false;
 
 const onTouchStart = (e: TouchEvent): void => {
   if (!isAndroid || useMobileLayout.value) return;
   const touch = e.touches[0];
   touchStartY = touch.clientY;
   touchStartX = touch.clientX;
-  // 歌词区域（AMLL / 原生宿主 / 物理引擎）有独立的滚动机制，标记后在 onTouchEnd 中跳过退出逻辑
   const target = e.target as HTMLElement;
-  touchInLyricArea = !!target?.closest?.(
-    '[data-player-layout="lyric"], .lp-root, .amll-lyrics-container, .lyric-body, .android-main-lyric-host',
-  );
+  const panel = isPhoneLandscape.value
+    ? target.closest<HTMLElement>("[data-player-track-info], [data-player-lyric-actions]")
+    : null;
+  touchInScrollArea =
+    (!!panel && panel.scrollHeight > panel.clientHeight) ||
+    !!target.closest(
+      '[data-player-layout="lyric"], .lp-root, .amll-lyrics-container, .lyric-body, .android-main-lyric-host',
+    );
 };
 
 const onTouchEnd = (e: TouchEvent): void => {
   if (!isAndroid || useMobileLayout.value) return;
-  if (touchInLyricArea) return;
+  if (touchInScrollArea) return;
   const touch = e.changedTouches[0];
   const deltaY = touch.clientY - touchStartY;
   const deltaX = Math.abs(touch.clientX - touchStartX);
