@@ -127,7 +127,6 @@ const interpolateHeroShadow = (
   alpha: from.alpha + (to.alpha - from.alpha) * t,
 });
 const HERO_TRANSITION_DURATION_MS = 560;
-const preferredReducedMotion = usePreferredReducedMotion();
 const validArtists = computed(() => getValidArtists(media.track?.artists));
 
 const hasLyric = computed(() => media.parsedLyric.length > 0 || media.lyricLoading);
@@ -330,8 +329,7 @@ const getHeroFlightStyles = (
   const anchorRect = sourceRect.height >= targetRect.height ? sourceRect : targetRect;
   const resolvedHeight =
     proportional && baseHeight && baseHeight > 0 ? baseHeight : anchorRect.height;
-  const resolvedWidth =
-    proportional && layoutWidth && layoutWidth > anchorRect.width ? layoutWidth : anchorRect.width;
+  const resolvedWidth = layoutWidth ?? anchorRect.width;
   const layoutRect = new DOMRect(anchorRect.x, anchorRect.y, resolvedWidth, resolvedHeight);
   const toStyle = (
     rect: DOMRect,
@@ -387,10 +385,7 @@ const resolveHeroTextFlightMetrics = (
     lyricBlockRect && titleLyricScale > 0
       ? lyricBlockRect.width / titleLyricScale
       : infoTitleRect.width;
-  const titleLayoutWidth = Math.max(
-    infoTitleRect.width,
-    Math.min(titleInfoMaxWidth, titleLyricMaxWidth),
-  );
+  const titleLayoutWidth = Math.min(titleInfoMaxWidth, titleLyricMaxWidth);
 
   const artistBaseHeight = infoArtistRect.height;
   const artistLyricScale = artistBaseHeight > 0 ? lyricArtistRect.height / artistBaseHeight : 1;
@@ -401,10 +396,7 @@ const resolveHeroTextFlightMetrics = (
     lyricBlockRect && artistLyricScale > 0
       ? lyricBlockRect.width / artistLyricScale + iconOffset
       : infoArtistRect.width;
-  const artistLayoutWidth = Math.max(
-    infoArtistRect.width,
-    Math.min(artistInfoMaxWidth, artistLyricMaxWidth),
-  );
+  const artistLayoutWidth = Math.min(artistInfoMaxWidth, artistLyricMaxWidth);
 
   return {
     titleBaseHeight,
@@ -455,15 +447,10 @@ const finishHeroTransition = (): void => {
   clearHeroTransitionFrame();
   heroTransitionActive.value = false;
   heroArtistTransitionEnabled.value = false;
-  if (heroTransitionDirection.value === "close") {
-    // 元信息行在返程开始时已开始淡入，落地即完整，无需在此补显
-    pendingLyricControlsReveal.value = false;
-  } else if (pendingLyricControlsReveal.value && currentPageType.value === "lyric") {
-    pendingLyricControlsReveal.value = false;
-    requestAnimationFrame(() => {
-      showLyricControls();
-    });
+  if (pendingLyricControlsReveal.value && currentPageType.value === "lyric") {
+    scheduleHeroTransitionFrame(showLyricControls);
   }
+  pendingLyricControlsReveal.value = false;
 };
 
 const openLyricPage = async (): Promise<void> => {
@@ -476,7 +463,7 @@ const openLyricPage = async (): Promise<void> => {
   }
   // 元信息行在整段飞行里淡出：空带随标题/歌手收拢一起消失，不会被瞬间隐藏成硬空洞
   infoMetaVisible.value = false;
-  if (preferredReducedMotion.value === "reduce") {
+  if (settings.reducedMotion) {
     finishHeroTransition();
     pageIndex.value = pageTypes.value.indexOf("lyric");
     showLyricControls();
@@ -586,11 +573,11 @@ const closeLyricPage = async (): Promise<void> => {
   ) {
     return;
   }
-  if (preferredReducedMotion.value === "reduce") {
+  if (settings.reducedMotion) {
     infoMetaVisible.value = true;
     hideLyricControls();
-    finishHeroTransition();
     pageIndex.value = pageTypes.value.indexOf("info");
+    finishHeroTransition();
     return;
   }
   const lyricTitleLocalRect = toHeroLocalRect(lyricTitleRef.value?.getBoundingClientRect());
