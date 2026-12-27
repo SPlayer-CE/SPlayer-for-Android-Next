@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useStatusStore } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
+import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import { useFullPlayer } from "../../context";
 import PlayerTopBar from "../../shared/PlayerTopBar.vue";
 import PlayerCover from "../../shared/PlayerCover.vue";
@@ -12,6 +13,7 @@ import QueuePanel from "../../shared/QueuePanel.vue";
 
 const status = useStatusStore();
 const media = useMediaStore();
+const { isPhoneLandscape } = useResponsiveLayout();
 const { immersive } = useFullPlayer();
 
 const hasLyric = computed(() => media.parsedLyric.length > 0 || media.lyricLoading);
@@ -37,15 +39,19 @@ const lyricVisible = computed(() => hasLyric.value && !status.fullQueueOpen);
     :class="immersive ? 'opacity-0' : 'opacity-100'"
   />
   <PlayerTopBar />
-  <div class="absolute top-14 inset-x-0 bottom-20">
+  <div class="absolute top-14 inset-x-0 bottom-20" data-player-stage>
     <!-- 右侧信息与歌词 -->
     <div
       class="group absolute inset-y-0 right-0 w-1/2 pr-20 flex flex-col transition-opacity duration-600 ease-[cubic-bezier(0.4,0,0.2,1)]"
       :class="status.fullQueueOpen ? 'opacity-0 pointer-events-none' : 'opacity-100'"
+      data-player-full-cover-column
     >
       <PlayerLyric :visible="lyricVisible">
         <template #header>
-          <div class="shrink-0 pt-2 pb-6 pl-[calc(1em-0.5rem)]">
+          <div v-if="isPhoneLandscape" class="shrink-0 min-w-0" data-player-cover-meta>
+            <PlayerData compact="cover" />
+          </div>
+          <div v-else class="shrink-0 pt-2 pb-6 pl-[calc(1em-0.5rem)]">
             <PlayerData align="left" simple />
           </div>
         </template>

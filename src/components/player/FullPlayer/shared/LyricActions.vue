@@ -51,6 +51,7 @@ const resetLyricOffset = (): void => writeOffset(0);
 
 <template>
   <div
+    data-player-lyric-actions
     class="absolute right-3 top-1/2 -translate-y-1/2 flex flex-col items-center gap-2 transition-opacity duration-300"
     :class="
       immersive

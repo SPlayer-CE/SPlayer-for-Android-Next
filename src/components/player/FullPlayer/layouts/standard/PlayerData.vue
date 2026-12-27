@@ -21,6 +21,8 @@ const props = withDefaults(
     align?: "center" | "left" | "right";
     /** 简单模式 */
     simple?: boolean;
+    /** 手机横屏的双行信息区 */
+    compact?: "cover" | "lyric";
   }>(),
   {
     align: "center",
@@ -146,7 +148,73 @@ const alignItems = computed(() => {
 
 <template>
   <div
-    v-if="displayTrack"
+    v-if="displayTrack && compact"
+    class="min-w-0 flex flex-col justify-center leading-tight"
+    :class="compact === 'cover' ? 'gap-1 text-[16px]' : 'text-[14px]'"
+  >
+    <div class="flex items-center gap-2 min-w-0">
+      <SMarquee fit class="min-w-0 max-w-full font-semibold text-cover">
+        {{ displayTrack.title }}
+      </SMarquee>
+      <span
+        v-if="compact === 'cover' && qualityLabel"
+        data-player-quality
+        class="shrink-0 text-[10px] leading-none px-1.5 py-0.75 rounded border border-solid border-cover/30 text-cover/65"
+      >
+        {{ qualityLabel }}
+      </span>
+      <SPopselect
+        v-model="settings.lyric.lyricSourcePreference"
+        :options="lyricSourceOptions"
+        side="bottom"
+        cover
+      >
+        <template #trigger>
+          <button
+            type="button"
+            :aria-label="t('settings.lyricSourcePreference.label')"
+            class="shrink-0 cursor-pointer bg-transparent text-[10px] leading-none px-1.5 py-1 rounded border border-solid border-cover/30 text-cover/65 hover:border-cover/60"
+          >
+            {{ lyricLabel }}
+          </button>
+        </template>
+      </SPopselect>
+    </div>
+    <div
+      class="flex items-center min-w-0 text-cover/60"
+      :class="compact === 'cover' ? 'text-[12px] leading-snug' : 'text-[11px]'"
+    >
+      <span class="truncate">
+        <template v-if="artists.length">
+          <template v-for="(artist, index) in artists" :key="artist.id ?? index">
+            <button
+              type="button"
+              class="border-none bg-transparent enabled:cursor-pointer enabled:hover:text-cover"
+              :disabled="!isArtistLinkable(artist)"
+              @click="goToResource(artistTarget(artist))"
+            >
+              {{ artist.name }}
+            </button>
+            <span v-if="index < artists.length - 1" class="mx-0.5 opacity-50">/</span>
+          </template>
+        </template>
+        <span v-else class="opacity-50">{{ t("playlist.unknownArtist") }}</span>
+      </span>
+      <template v-if="albumText">
+        <span class="mx-1 opacity-40">·</span>
+        <button
+          type="button"
+          class="truncate max-w-[50%] border-none bg-transparent opacity-80 enabled:cursor-pointer enabled:hover:text-cover"
+          :disabled="!isAlbumLinkable"
+          @click="goToResource(albumTarget)"
+        >
+          {{ albumText }}
+        </button>
+      </template>
+    </div>
+  </div>
+  <div
+    v-else-if="displayTrack"
     class="w-full flex flex-col gap-[0.5em] overflow-x-clip overflow-y-visible px-2"
     style="font-size: clamp(12px, calc(14 / 1080 * 100vh), 16px)"
     :class="alignItems"
@@ -163,7 +231,7 @@ const alignItems = computed(() => {
       {{ displayTrack.comment }}
     </div>
     <!-- 元信息标签行 -->
-    <div class="flex items-center gap-1.5 text-[1em] my-1 text-cover/60">
+    <div class="flex items-center gap-1.5 text-[1em] my-1 text-cover/60" data-player-badges>
       <span
         class="inline-flex items-center justify-center leading-none px-1.5 py-1.2 rounded-md border border-solid border-cover/30"
       >
@@ -226,6 +294,7 @@ const alignItems = computed(() => {
     <div
       v-if="!simple && settings.player.showPlaybackSource && playbackSourceText"
       class="max-w-full flex items-center gap-1.5 text-[1.2em] text-cover/60"
+      data-player-playback-source
     >
       <IconLucideLink2 class="shrink-0 translate-y-px text-cover/40" />
       <span
