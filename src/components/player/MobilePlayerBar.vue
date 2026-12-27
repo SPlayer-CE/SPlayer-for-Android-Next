@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { playbackPointers } from "@/components/player/playbackPointers";
 import { useStatusStore } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
 import { useSettingsStore } from "@/stores/settings";
@@ -114,7 +115,7 @@ const liquidGlassStyle = computed(() => {
     </div>
 
     <!-- 控制按钮 -->
-    <div class="flex items-center gap-1 shrink-0">
+    <div class="flex items-center gap-1 shrink-0" v-on="playbackPointers">
       <SButton
         type="cover"
         variant="ghost"

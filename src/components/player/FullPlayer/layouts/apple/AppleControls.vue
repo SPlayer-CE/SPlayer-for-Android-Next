@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { playbackPointers } from "@/components/player/playbackPointers";
 import type { Artist } from "@shared/types/player";
 import { useStatusStore } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
@@ -180,7 +181,7 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
       </div>
     </div>
     <!-- 播放控制 -->
-    <div class="flex items-center justify-between text-cover">
+    <div class="flex items-center justify-between text-cover" v-on="playbackPointers">
       <SButton
         type="cover"
         variant="ghost"

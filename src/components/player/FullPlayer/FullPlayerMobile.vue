@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { playbackPointers } from "@/components/player/playbackPointers";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { CSSProperties } from "vue";
 import { useSwipe } from "@vueuse/core";
@@ -1410,7 +1411,7 @@ watch(
         </div>
       </div>
       <div class="landscape-control-center">
-        <div class="landscape-buttons">
+        <div class="landscape-buttons" v-on="playbackPointers">
           <div
             class="btn-icon"
             @click="
@@ -1817,7 +1818,7 @@ watch(
           </div>
         </div>
 
-        <div class="lyric-floating-buttons">
+        <div class="lyric-floating-buttons" v-on="playbackPointers">
           <SButton
             type="cover"
             variant="ghost"
@@ -3278,12 +3279,13 @@ watch(
   color: rgb(var(--s-cover));
 }
 
-.btn-icon:hover {
+.landscape-buttons:not([data-playback-touch]) > .btn-icon:hover:not(:active) {
   transform: scale(1.1);
   background-color: rgb(var(--s-cover) / 0.14);
 }
 
 .btn-icon:active {
+  background-color: rgb(var(--s-cover) / 0.14);
   transform: scale(1);
 }
 
@@ -3300,8 +3302,8 @@ watch(
   background-color: rgb(var(--s-cover) / 0.14);
 }
 
-.btn-icon.play-pause:hover {
-  transform: scale(1.1);
+.landscape-buttons:not([data-playback-touch]) > .btn-icon.play-pause:hover,
+.btn-icon.play-pause:active {
   background-color: rgb(var(--s-cover) / 0.2);
 }
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { playbackPointers } from "@/components/player/playbackPointers";
 import type { QualityLevel } from "@/utils/quality";
 import { useStatusStore } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
@@ -130,7 +131,7 @@ const showComments = (): void => {
       </SDropdownMenu>
     </div>
     <div class="shrink-0 flex flex-col items-center gap-1 w-[clamp(360px,35%,480px)]">
-      <div class="flex items-center gap-3">
+      <div class="flex items-center gap-3" v-on="playbackPointers">
         <SButton
           type="cover"
           variant="ghost"
@@ -162,6 +163,7 @@ const showComments = (): void => {
         <SButton
           type="cover"
           variant="secondary"
+          data-playback-fill="cover"
           size="large"
           circle
           :loading="isLoading"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { playbackPointers } from "@/components/player/playbackPointers";
 import { useStatusStore } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
 import * as player from "@/core/player";
@@ -19,7 +20,7 @@ const hasTrack = computed(() => !!media.track);
 </script>
 
 <template>
-  <div class="flex items-center" :class="compact ? 'gap-0' : 'gap-2.5'">
+  <div class="flex items-center" :class="compact ? 'gap-0' : 'gap-2.5'" v-on="playbackPointers">
     <SButton
       class="will-change-transform"
       type="primary"
@@ -57,6 +58,7 @@ const hasTrack = computed(() => !!media.track);
     <SButton
       type="primary"
       variant="secondary"
+      data-playback-fill="primary"
       circle
       ripple
       :class="[compact ? 'mx-0.5' : 'mx-1', 'will-change-transform']"

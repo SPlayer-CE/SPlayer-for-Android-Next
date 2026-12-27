@@ -1,0 +1,12 @@
+/* 只覆盖触屏松手后的悬停色，保留按下反馈和播放键的常驻底色。 */
+[data-playback-touch] > .s-button:enabled:hover:not(:active) {
+  background-color: transparent;
+}
+
+[data-playback-touch] > .s-button[data-playback-fill="cover"]:enabled:hover:not(:active) {
+  background-color: rgb(var(--s-cover) / 0.16);
+}
+
+[data-playback-touch] > .s-button[data-playback-fill="primary"]:enabled:hover:not(:active) {
+  background-color: rgb(var(--s-primary) / 0.16);
+}
