@@ -205,6 +205,20 @@ class PlaybackManager private constructor(
   private var failedOfficialUrl: String? = null
   private var urlExpireRetriedSongId: Long = 0L
   private var urlExpireRetried: Boolean = false
+
+  /** 被暂停打断的过期刷新上下文：后台迟到的新链接可暂存复用，未返回时可在用户恢复播放后续跑同一轮刷新 */
+  private class InterruptedExpireRecovery(
+    val songId: Long,
+    val expiredUrl: String,
+    var positionMs: Long,
+    val expireCode: Int,
+    val errorCode: Int,
+    val errorMessage: String?,
+    var freshUrl: String? = null,
+  )
+
+  private var inFlightExpireRecovery: InterruptedExpireRecovery? = null
+  private var pausedExpireRecovery: InterruptedExpireRecovery? = null
   private val playbackQueue = PlaybackQueue()
 
   @Volatile
@@ -894,7 +908,7 @@ class PlaybackManager private constructor(
   private fun playInternal(): JSObject {
     ensureInitialized()
     ensureServiceRunning()
-    player?.play()
+    resumePlaybackInternal()
     updateNotification()
     emitPlaybackState(true)
     return buildState()
@@ -1890,14 +1904,15 @@ class PlaybackManager private constructor(
           playWhenReady: Boolean,
           reason: Int,
         ) {
-          // 界面暂停、通知栏/耳机暂停、音频焦点丢失均会经过此回调，立即作废在途恢复
-          if (!playWhenReady) cancelPendingRecovery()
+          // 界面暂停、通知栏/耳机暂停、音频焦点丢失均会经过此回调，立即作废在途恢复并保留可接续的过期刷新上下文
+          if (!playWhenReady) cancelPendingRecovery(fromPause = true)
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
           if (isPlaying) {
             trackStartedPlaying = true
             recoveryInFlight = false
+            pausedExpireRecovery = null
             startProgressUpdates()
             // 预载曲目首次出声：通知前端补记播放历史（所有起播入口都汇合于此）
             val pendingSongId = pendingHistorySongId
@@ -1992,7 +2007,7 @@ class PlaybackManager private constructor(
             emitCustomAction("play", null, null, null, null, true, null)
             return
           }
-          super.play()
+          runOnPlaybackThread { resumePlaybackInternal() }
         }
 
         override fun pause() {
@@ -2644,11 +2659,67 @@ class PlaybackManager private constructor(
     nativeRecoveryAttempts = 0
     urlExpireRetried = false
     urlExpireRetriedSongId = 0L
+    inFlightExpireRecovery = null
+    pausedExpireRecovery = null
   }
 
-  private fun cancelPendingRecovery() {
+  private fun cancelPendingRecovery(fromPause: Boolean = false) {
+    if (fromPause && recoveryInFlight) {
+      inFlightExpireRecovery?.let { ctx ->
+        if (ctx.songId == currentMetadata.songId && ctx.expiredUrl == currentSource) {
+          ctx.positionMs = max(0L, getPositionMs())
+          pausedExpireRecovery = ctx
+        }
+      }
+    } else if (!fromPause) {
+      pausedExpireRecovery = null
+    }
+    inFlightExpireRecovery = null
     recoveryGeneration++
     recoveryInFlight = false
+  }
+
+  /** 恢复播放入口：优先接续被暂停打断的过期刷新，避免在 STATE_IDLE 上裸调 play() 空转。 */
+  private fun resumePlaybackInternal() {
+    val p = player ?: return
+    val interrupted = pausedExpireRecovery
+    if (interrupted != null &&
+      interrupted.songId == currentMetadata.songId &&
+      interrupted.expiredUrl == currentSource &&
+      !remoteMode && !togetherRoomMode
+    ) {
+      pausedExpireRecovery = null
+      // STATE_IDLE 下 play() 不会出声，仅先把 playWhenReady 置 true 以满足恢复回调的播放意图判定
+      p.play()
+      val heldUrl = interrupted.freshUrl
+      if (!heldUrl.isNullOrEmpty()) {
+        Log.i(TAG, "resume interrupted expire recovery with held url songId=${interrupted.songId}")
+        if (!applyRecoveredUrl(heldUrl, interrupted.positionMs)) {
+          handlePlaybackFailure(interrupted.errorCode, interrupted.errorMessage)
+        }
+      } else {
+        Log.i(TAG, "restart interrupted expire recovery songId=${interrupted.songId}")
+        startUrlExpireRefresh(
+          interrupted.songId,
+          interrupted.expiredUrl,
+          interrupted.expireCode,
+          interrupted.positionMs,
+          interrupted.errorCode,
+          interrupted.errorMessage,
+        )
+      }
+      return
+    }
+    if (p.playbackState == Player.STATE_IDLE && currentSource.isNotEmpty()) {
+      // 其它原因取消恢复后停留在 STATE_IDLE：ExoPlayer 必须重新 prepare 才能起播
+      try {
+        p.setMediaItem(buildMediaItem(currentSource, currentMetadata), max(0L, p.currentPosition))
+        p.prepare()
+      } catch (e: Exception) {
+        Log.w(TAG, "rebuild idle player on resume failed", e)
+      }
+    }
+    p.play()
   }
 
   private fun canContinueRecovery(
@@ -2752,12 +2823,31 @@ class PlaybackManager private constructor(
     }
     urlExpireRetriedSongId = songId
     urlExpireRetried = true
+    startUrlExpireRefresh(
+      songId,
+      currentSource,
+      expireCode,
+      max(0L, getPositionMs()),
+      error.errorCode,
+      error.message,
+    )
+    return true
+  }
+
+  private fun startUrlExpireRefresh(
+    songId: Long,
+    expiredUrl: String,
+    expireCode: Int,
+    positionMs: Long,
+    errorCode: Int,
+    errorMessage: String?,
+  ) {
     recoveryInFlight = true
     val generation = ++recoveryGeneration
     val tokenSnapshot = resolveTokenCounter.get()
-    val expiredUrl = currentSource
+    val ctx = InterruptedExpireRecovery(songId, expiredUrl, positionMs, expireCode, errorCode, errorMessage)
+    inFlightExpireRecovery = ctx
     val expiredHost = sanitizeHostForLog(expiredUrl)
-    val positionMs = max(0L, getPositionMs())
     emitDiagnosticLog("DIAG-UrlExpireRetry", "songId=$songId host=$expiredHost code=$expireCode gen=$generation retry=1")
     Log.w(TAG, "url expired $expireCode songId=$songId host=$expiredHost gen=$generation, fetch fresh url")
     emitPlaybackState(true)
@@ -2770,26 +2860,33 @@ class PlaybackManager private constructor(
           null
         }
       playbackHandler.post {
-        if (!canContinueRecovery(generation, tokenSnapshot) || currentMetadata.songId != songId) return@post
+        if (!canContinueRecovery(generation, tokenSnapshot) || currentMetadata.songId != songId) {
+          // 被暂停打断后迟到的结果：仍匹配当前失效链接则暂存供用户恢复播放时复用，绝不自动起播
+          if (!freshUrl.isNullOrEmpty() && pausedExpireRecovery === ctx && currentSource == expiredUrl) {
+            ctx.freshUrl = freshUrl
+            Log.i(TAG, "url expire retry cached fresh url after pause songId=$songId")
+          }
+          return@post
+        }
+        if (inFlightExpireRecovery === ctx) inFlightExpireRecovery = null
         recoveryInFlight = false
         if (freshUrl.isNullOrEmpty()) {
           Log.w(TAG, "url expire retry no fresh url songId=$songId gen=$generation")
           failedOfficialUrl = expiredUrl
-          handlePlaybackFailure(error.errorCode, error.message ?: "url expired $expireCode, no fresh url")
+          handlePlaybackFailure(errorCode, errorMessage ?: "url expired $expireCode, no fresh url")
           return@post
         }
         val freshHost = sanitizeHostForLog(freshUrl)
         emitDiagnosticLog("DIAG-UrlExpireRetry", "songId=$songId freshHost=$freshHost gen=$generation apply")
         Log.i(TAG, "url expire retry apply fresh host=$freshHost songId=$songId gen=$generation")
         if (!applyRecoveredUrl(freshUrl, positionMs)) {
-          handlePlaybackFailure(error.errorCode, error.message)
+          handlePlaybackFailure(errorCode, errorMessage)
           return@post
         }
         nativeRecoverySongId = 0L
         nativeRecoveryAttempts = 0
       }
     }
-    return true
   }
 
   private fun recoverCurrentTrackAfterError(error: PlaybackException): Boolean {
