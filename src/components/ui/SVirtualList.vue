@@ -1,3 +1,14 @@
+<script lang="ts">
+/**
+ * 模块级滚动位置记忆表：跨组件实例销毁重建共享（不能放在 script setup 内，否则每次挂载都是新空表）。
+ * 键由「路由 fullPath + 宿主组件链路」组成。
+ */
+const scrollMemory = new Map<string, number>();
+
+/** 条目上限，超出后按写入顺序淘汰最早的一条 */
+const SCROLL_MEMORY_LIMIT = 50;
+</script>
+
 <script setup lang="ts" generic="T">
 export interface SVirtualListExposed {
   wrapperRef: HTMLElement | null;
@@ -210,15 +221,6 @@ const debouncedMeasure = useDebounceFn(measureItemHeights, 50);
 
 const route = useRoute();
 
-/**
- * 滚动位置记忆：存于模块级，页面未走 KeepAlive 缓存而直接销毁时依然可恢复。
- * 键由「路由 fullPath + 宿主组件链路」组成，宿主链路保证同一页面内的多个列表互不干扰。
- */
-const scrollMemory = new Map<string, number>();
-
-/** 条目上限，超出后按写入顺序淘汰最早的一条 */
-const SCROLL_MEMORY_LIMIT = 50;
-
 /** 宿主组件链路，实例销毁重建后保持稳定 */
 const hostInstancePath = ((): string => {
   const names: string[] = [];
@@ -247,6 +249,44 @@ const rememberScrollPosition = (key: string, top: number): void => {
 
 /** 待恢复的位置：列表内容高度不足时先挂起，等数据到位后重试 */
 let pendingRestoreTop = 0;
+let pendingRestoreObserver: ResizeObserver | null = null;
+let pendingRestoreTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** 停止挂起恢复的尺寸监听与兜底超时 */
+const stopPendingRestoreWatch = (): void => {
+  pendingRestoreObserver?.disconnect();
+  pendingRestoreObserver = null;
+  if (pendingRestoreTimer !== null) {
+    clearTimeout(pendingRestoreTimer);
+    pendingRestoreTimer = null;
+  }
+};
+
+/** 数据或容器尺寸到位后重试挂起的恢复 */
+const retryPendingRestore = (): void => {
+  if (pendingRestoreTop <= 0) return;
+  nextTick(() => {
+    if (pendingRestoreTop > 0) applyScrollPosition(pendingRestoreTop);
+  });
+};
+
+/** 挂起期间监听占位高度过渡：幂等启动，重试时不得重建 observer 或重置超时计时器 */
+const ensurePendingRestoreWatch = (): void => {
+  const scroll = scrollRef.value;
+  if (!scroll || pendingRestoreTop <= 0) return;
+  if (pendingRestoreObserver) {
+    if (scroll.firstElementChild) pendingRestoreObserver.observe(scroll.firstElementChild);
+    return;
+  }
+  pendingRestoreObserver = new ResizeObserver(() => retryPendingRestore());
+  pendingRestoreObserver.observe(scroll);
+  if (scroll.firstElementChild) pendingRestoreObserver.observe(scroll.firstElementChild);
+  // 超时计时只在首次挂起时启动一次，重试不重置，保证到点必停
+  pendingRestoreTimer = setTimeout(() => {
+    stopPendingRestoreWatch();
+    pendingRestoreTop = 0;
+  }, 4000);
+};
 
 /** 应用滚动位置，位置被内容高度钳制时挂起等待重试 */
 const applyScrollPosition = (target: number): void => {
@@ -259,20 +299,14 @@ const applyScrollPosition = (target: number): void => {
   scrollTop.value = element.scrollTop;
   calculateVisibleRange(element.scrollTop);
   pendingRestoreTop = Math.abs(element.scrollTop - target) <= 1 ? 0 : target;
+  if (pendingRestoreTop > 0) ensurePendingRestoreWatch();
+  else stopPendingRestoreWatch();
 };
 
 /** 读取记忆位置并应用 */
 const restoreScrollPosition = (): void => {
   const target = scrollMemory.get(scrollMemoryKey.value) ?? 0;
   if (target > 0) applyScrollPosition(target);
-};
-
-/** 数据或容器尺寸到位后重试挂起的恢复 */
-const retryPendingRestore = (): void => {
-  if (pendingRestoreTop <= 0) return;
-  const target = pendingRestoreTop;
-  pendingRestoreTop = 0;
-  nextTick(() => applyScrollPosition(target));
 };
 
 let rafId: number | null = null;
@@ -412,23 +446,15 @@ onMounted(() => {
   });
 });
 
-/** 记录当前滚动位置：DOM 已脱离文档时 scrollTop 会归零，此时退回最近一次事件值 */
-const rememberCurrentScrollPosition = (): void => {
-  const domTop = scrollRef.value?.scrollTop ?? 0;
-  // 优先用最近一次滚动事件时的键：卸载发生在路由切换之后，实时键已指向新页面
-  const key = pendingScrollKey || scrollMemoryKey.value;
-  rememberScrollPosition(key, domTop > 0 ? domTop : scrollTop.value);
-};
-
-onDeactivated(rememberCurrentScrollPosition);
-
-/** 恢复滚动位置并重算可见范围 */
+// 位置只在真实滚动事件（processScroll）中实时记忆；卸载/失活时 route 已切换，
+// 若在此刻写入会把旧实例的 scrollTop（常为 0）覆盖到新页面的记忆键上
 onActivated(() => {
   restoreScrollPosition();
 });
 
 onUnmounted(() => {
-  rememberCurrentScrollPosition();
+  stopPendingRestoreWatch();
+  pendingRestoreTop = 0;
   if (rafId !== null) {
     cancelAnimationFrame(rafId);
     rafId = null;
