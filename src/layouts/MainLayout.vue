@@ -14,6 +14,7 @@ import MobileFloatingNav from "@/components/layout/MobileFloatingNav.vue";
 import ModernHeader from "@/components/layout/ModernHeader.vue";
 import ModernNavRail from "@/components/layout/ModernNavRail.vue";
 import ModernBottomNav from "@/components/layout/ModernBottomNav.vue";
+import MobilePlayerBar from "@/components/player/MobilePlayerBar.vue";
 import MobileQueueOverlay from "@/components/player/MobileQueueOverlay.vue";
 import LanSyncReceiver from "@/components/layout/LanSyncReceiver.vue";
 import LanRoleChooser from "@/components/layout/LanRoleChooser.vue";
@@ -82,14 +83,29 @@ const showPlayerBar = computed(() => !!useMediaStore().track);
 const { isPlayerExpanded } = storeToRefs(status);
 const { appearance } = settings;
 const liquidGlassEnabled = computed(() => settings.appearance.advancedEffects);
-const { usePcLayout, useMobileLayout, isPadLayout, isPhoneLayout, isAndroidTablet, isLandscape } =
-  useResponsiveLayout();
+const {
+  usePcLayout,
+  useMobileLayout,
+  isPadLayout,
+  isPhoneLayout,
+  isAndroidTablet,
+  isLandscape,
+  isPhoneLandscape,
+} = useResponsiveLayout();
 const { open: settingsOpen } = useSettingsDialog();
 const { open: mobileSidebarOpen, hide: closeMobileSidebar } = useMobileSidebar();
 useBackClosable(mobileSidebarOpen);
 
 /** 新版移动端界面：手机 / 平板专属布局，经典界面保持原样 */
 const modernUiEnabled = computed(() => isAndroid && settings.appearance.mobileUiStyle === "modern");
+const classicLandscape = computed(() => isPhoneLandscape.value && !modernUiEnabled.value);
+const pageToolbar = computed(
+  () => classicLandscape.value && (route.name === "collection" || route.name === "search"),
+);
+const headerSearchOpen = ref(false);
+// 歌单和搜索页将操作栏挂到播放器左侧，保留页面内的列表与滚动状态。
+const landscapeTools = shallowRef<HTMLElement | null>(null);
+provide("landscapeTools", landscapeTools);
 /** 手机竖屏：底部标签栏 */
 const modernPhoneDock = computed(
   () => modernUiEnabled.value && !isAndroidTablet.value && !isLandscape.value,
@@ -101,7 +117,8 @@ const modernRailCompact = computed(() => modernRail.value && !isAndroidTablet.va
 const modernRailWidth = computed(() => "104px");
 
 watch(modernUiEnabled, (enabled) => {
-  if (!enabled) closeMobileSidebar();
+  if (enabled) headerSearchOpen.value = false;
+  else closeMobileSidebar();
 });
 
 // 路由切换、全屏播放器或设置弹窗打开时收起抽屉
@@ -114,6 +131,7 @@ watch([isPlayerExpanded, settingsOpen], ([expanded, settings]) => {
 const showFloatingNav = computed(
   () =>
     !modernUiEnabled.value &&
+    !classicLandscape.value &&
     useMobileLayout.value &&
     !isPlayerExpanded.value &&
     !settingsOpen.value &&
@@ -321,6 +339,7 @@ watch(isPlayerExpanded, (expanded) => {
       showPlayerBar ? 'show-player' : '',
       isPlayerExpanded ? 'show-full-player opacity-0 scale-90' : '',
       modernUiEnabled ? 'modern-shell' : '',
+      classicLandscape ? 'classic-landscape' : '',
     ]"
   >
     <!-- 侧边栏（PC / Android 平板显示） -->
@@ -355,9 +374,15 @@ watch(isPlayerExpanded, (expanded) => {
               : 'bg-surface-bright border border-solid border-outline-variant/20 shadow-2xl'
           "
           :style="{
-            top: 'calc(env(safe-area-inset-top, 0px) + 64px)',
-            maxHeight:
-              'calc(var(--page-zoom-100dvh, 100dvh) - env(safe-area-inset-top, 0px) - 96px)',
+            left: classicLandscape ? 'auto' : undefined,
+            right: classicLandscape ? 'calc(var(--landscape-right) + 76px)' : undefined,
+            transformOrigin: classicLandscape ? 'top right' : undefined,
+            top: classicLandscape
+              ? 'calc(var(--landscape-top) + 8px)'
+              : 'calc(env(safe-area-inset-top, 0px) + 64px)',
+            maxHeight: classicLandscape
+              ? 'calc(var(--page-zoom-100dvh) - var(--landscape-top) - var(--landscape-bottom) - 16px)'
+              : 'calc(var(--page-zoom-100dvh, 100dvh) - env(safe-area-inset-top, 0px) - 96px)',
           }"
         >
           <SideBar class="min-h-0 flex-1" />
@@ -422,9 +447,36 @@ watch(isPlayerExpanded, (expanded) => {
       </header>
       <header
         v-else
-        class="min-h-16 shrink-0 flex items-center px-3 pt-[env(safe-area-inset-top,0px)]"
+        class="shrink-0 flex items-center"
+        :class="
+          classicLandscape
+            ? 'landscape-header gap-2 px-2'
+            : 'min-h-16 px-3 pt-[env(safe-area-inset-top,0px)]'
+        "
       >
-        <NavHeader />
+        <!-- 旋转和切页时保留登录、识曲和账号同步所在的顶栏实例。 -->
+        <NavHeader
+          v-show="!pageToolbar || headerSearchOpen"
+          :landscape="classicLandscape"
+          @search-open="headerSearchOpen = $event"
+        />
+        <div
+          v-if="pageToolbar"
+          v-show="!headerSearchOpen"
+          class="flex flex-1 items-center min-w-0 gap-1"
+        >
+          <SButton
+            variant="ghost"
+            circle
+            :size="44"
+            :aria-label="t('common.back')"
+            @click="$router.back()"
+          >
+            <template #icon><IconLucideChevronLeft /></template>
+          </SButton>
+          <div ref="landscapeTools" class="landscape-tools flex-1 min-w-0" />
+        </div>
+        <MobilePlayerBar v-if="classicLandscape && showPlayerBar" landscape />
       </header>
 
       <!-- 主内容区（padding-bottom 为底栏/浮岛/安全区让出空间） -->
@@ -442,6 +494,7 @@ watch(isPlayerExpanded, (expanded) => {
         </RouterView>
       </main>
     </div>
+    <MobileFloatingNav v-if="classicLandscape" landscape />
   </div>
 
   <!-- 底部播放栏 -->
@@ -451,7 +504,11 @@ watch(isPlayerExpanded, (expanded) => {
     enter-from-class="translate-y-full"
     leave-to-class="translate-y-full"
   >
-    <div v-if="showPlayerBar" :class="playerBarWrapperClass" :style="playerBarOuterStyle">
+    <div
+      v-if="showPlayerBar && !classicLandscape"
+      :class="playerBarWrapperClass"
+      :style="playerBarOuterStyle"
+    >
       <footer :class="playerBarInnerClass" :style="pcPlayerBarStyle">
         <PlayerBar />
       </footer>
@@ -493,6 +550,24 @@ watch(isPlayerExpanded, (expanded) => {
 </template>
 
 <style scoped>
+.classic-landscape {
+  /* #app 由 transform 缩放，安全区需换算回布局坐标。 */
+  --landscape-top: calc(var(--safe-area-top) / var(--page-zoom-ratio, 1));
+  --landscape-right: calc(var(--safe-area-right) / var(--page-zoom-ratio, 1));
+  --landscape-bottom: calc(env(safe-area-inset-bottom, 0px) / var(--page-zoom-ratio, 1));
+  --landscape-left: calc(var(--safe-area-left) / var(--page-zoom-ratio, 1));
+  padding: var(--landscape-top) var(--landscape-right) var(--landscape-bottom) var(--landscape-left);
+  --phone-nav-total-height: 0px;
+  --phone-player-height: 0px;
+  --phone-player-gap: 0px;
+}
+.landscape-header {
+  height: 64px;
+  container: landscape-header / inline-size;
+}
+.landscape-tools {
+  container: landscape-tools / inline-size;
+}
 .modern-shell {
   background-image:
     radial-gradient(120% 60% at 50% -12%, rgb(var(--s-primary) / 0.12), transparent 62%),

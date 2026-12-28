@@ -164,7 +164,7 @@ export const onMobileLeave = (el: Element, done: () => void): void => {
  * <div @pointerdown="bindPointer.onDown" @pointermove="bindPointer.onMove"
  *      @pointerup="bindPointer.onEnd" @pointercancel="bindPointer.onEnd">
  */
-export const useDragOpenPlayer = () => {
+export const useDragOpenPlayer = (allowDragOpen = true) => {
   const status = useStatusStore();
   // 参考项目 MainPlayer.onPointerMove 以 isPhone 作为激活门禁（含手机与平板竖屏），
   // 与底栏仅在手机布局渲染的语义等价，但显式门禁更稳妥
@@ -419,6 +419,8 @@ export const useDragOpenPlayer = () => {
 
   const onDown = (e: PointerEvent): void => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
+    // 上次拖动可能没有合成 click，不能拦截新手势的点按。
+    consumeClickSuppression();
     // 新手势开始前取消上一轮异步清理；若挂起的关闭动作正在等待，立即落实
     cancelDragOpenTimers(true);
     // 兜底恢复：若全屏播放器标记为打开但容器残留内联 transform / pointer-events:none，
@@ -459,6 +461,10 @@ export const useDragOpenPlayer = () => {
     if (!dragOpenLocked) {
       if (Math.max(ax, ay) < 8) return;
       if (ay > ax) {
+        if (!allowDragOpen) {
+          dragOpenLocked = "v";
+          return;
+        }
         // 向上拖拽才进入开启流程
         if (dy <= 0) {
           dragOpenLocked = "h";
@@ -515,6 +521,11 @@ export const useDragOpenPlayer = () => {
       finishDragOpen(Math.max(dragLastDy, 0));
       return;
     }
+    if (e.type === "pointercancel") return;
+    if (!allowDragOpen && dragOpenLocked === "v") {
+      markSuppressClick();
+      return;
+    }
     // 横向滑动切换歌曲
     if (dragOpenLocked === "h" && horizontalSettled && horizontalDirection) {
       markSuppressClick();
@@ -526,7 +537,7 @@ export const useDragOpenPlayer = () => {
   };
 
   const onClick = (e: MouseEvent): void => {
-    if (!consumeClickSuppression()) return;
+    if (e.detail === 0 || !consumeClickSuppression()) return;
     e.preventDefault();
     e.stopPropagation();
   };

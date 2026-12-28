@@ -1,6 +1,8 @@
 <script setup lang="ts">
 defineOptions({ name: "SearchPage" });
 
+import type { Ref } from "vue";
+import NavSearch from "@/components/layout/NavSearch.vue";
 import type { PlaybackContext, Track } from "@shared/types/player";
 import { ALL_PLATFORMS, PLATFORM_SHORT_NAME, type Platform } from "@shared/types/platform";
 import type { CoverItem } from "@/types/artist";
@@ -12,10 +14,11 @@ import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import { navigateToAlbum, navigateToArtist, navigateToPlaylist } from "@/utils/navigate";
 
 const { useMobileLayout } = useResponsiveLayout();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const status = useStatusStore();
+const landscapeTools = inject<Ref<HTMLElement | null>>("landscapeTools");
 
 type TabKey = "songs" | "albums" | "artists" | "playlists";
 
@@ -201,7 +204,41 @@ const playbackContext = computed<PlaybackContext>(() => ({
 <template>
   <div class="flex flex-col h-full">
     <!-- 顶栏 -->
-    <div class="shrink-0 px-5 pb-2 modern-page-head">
+    <Teleport v-if="landscapeTools && route.name === 'search'" :to="landscapeTools">
+      <div
+        class="landscape-search flex items-center gap-1.5"
+        :class="{ 'use-menu': locale !== 'zh-CN' }"
+      >
+        <NavSearch wide landscape :keyword="keyword" />
+        <div class="search-categories">
+          <STabs
+            :model-value="activeTab"
+            :tabs="tabs"
+            justify-content="space-between"
+            @update:model-value="onTabSwitch"
+          />
+        </div>
+        <div class="search-category-menu">
+          <SDropdownMenu :items="tabs" @select="onTabSwitch">
+            <template #trigger>
+              <button class="search-filter" type="button">
+                {{ t(`search.tabs.${activeTab}`) }}
+                <IconLucideChevronDown class="size-4" />
+              </button>
+            </template>
+          </SDropdownMenu>
+        </div>
+        <SDropdownMenu :items="platformTabs" align="end" @select="onPlatformSwitch">
+          <template #trigger>
+            <button class="search-filter" type="button">
+              {{ PLATFORM_SHORT_NAME[status.searchPlatform] }}
+              <IconLucideChevronDown class="size-4" />
+            </button>
+          </template>
+        </SDropdownMenu>
+      </div>
+    </Teleport>
+    <div v-else class="shrink-0 px-5 pb-2 modern-page-head">
       <div class="mt-2 mb-4 flex items-end justify-between gap-4 modern-page-toolbar">
         <h1 class="min-w-0 flex items-baseline pr-3">
           <span
@@ -330,3 +367,55 @@ const playbackContext = computed<PlaybackContext>(() => ({
     </div>
   </div>
 </template>
+
+<style scoped>
+.search-categories {
+  width: 196px;
+}
+.search-categories :deep([role="tab"]) {
+  height: 40px;
+  padding: 0 8px;
+}
+.search-category-menu {
+  display: none;
+}
+.search-filter {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 42px;
+  padding: 0 9px;
+  appearance: none;
+  border: 0;
+  border-radius: 24px;
+  cursor: pointer;
+  font-size: 13px;
+  background: rgb(var(--s-on-surface) / 0.07);
+  white-space: nowrap;
+}
+.search-filter:active {
+  background: rgb(var(--s-primary) / 0.16);
+}
+.use-menu .search-categories {
+  display: none;
+}
+.use-menu .search-category-menu {
+  display: flex;
+}
+@container landscape-tools (max-width: 394px) {
+  .search-categories {
+    display: none;
+  }
+  .search-category-menu {
+    display: flex;
+  }
+}
+@container landscape-tools (max-width: 245px) {
+  .search-filter {
+    padding: 0 6px;
+  }
+  .search-filter svg {
+    display: none;
+  }
+}
+</style>

@@ -19,6 +19,8 @@ import IconMenu from "~icons/lucide/menu";
 import IconWifi from "~icons/lucide/wifi";
 import LanSharePanel from "@/components/settings/custom/LanSharePanel.vue";
 
+defineProps<{ landscape?: boolean }>();
+const emit = defineEmits<{ searchOpen: [open: boolean] }>();
 const router = useRouter();
 const { t } = useI18n();
 const { show: showSettings } = useSettingsDialog();
@@ -74,9 +76,12 @@ const onMenuSelect = (key: string): void => {
 <template>
   <div class="flex items-center justify-between flex-1 h-full min-w-0 app-drag-region relative">
     <!-- 左侧 -->
-    <div class="flex items-center gap-2 sm:gap-3 min-w-0 shrink-0">
+    <div
+      class="flex items-center min-w-0"
+      :class="landscape ? 'gap-1 flex-1' : 'gap-2 sm:gap-3 shrink-0'"
+    >
       <SButton
-        v-if="!useMobileLayout"
+        v-if="!useMobileLayout || landscape"
         class="app-no-drag shrink-0"
         variant="tertiary"
         circle
@@ -97,8 +102,13 @@ const onMenuSelect = (key: string): void => {
       >
         <template #icon><IconLucideChevronRight /></template>
       </SButton>
-      <NavSearch />
-      <template v-if="useMobileLayout">
+      <NavSearch
+        :wide="landscape"
+        :landscape="landscape"
+        :inactive="landscape && $route.name === 'search'"
+        @update:open="emit('searchOpen', $event)"
+      />
+      <template v-if="useMobileLayout && !landscape">
         <SButton
           class="app-no-drag relative"
           variant="tertiary"
@@ -150,9 +160,9 @@ const onMenuSelect = (key: string): void => {
       </SButton>
     </div>
     <!-- 中间 -->
-    <div class="flex-1 h-full min-w-4" />
+    <div v-if="!landscape" class="flex-1 h-full min-w-4" />
     <!-- 右侧 -->
-    <div class="flex items-center gap-2 sm:gap-3 shrink-0">
+    <div class="flex items-center shrink-0" :class="landscape ? 'gap-1 ml-1' : 'gap-2 sm:gap-3'">
       <NavUser />
       <SDropdownMenu :items="menuItems" @select="onMenuSelect">
         <template #trigger>

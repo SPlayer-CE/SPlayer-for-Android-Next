@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useBackClosable } from "@/composables/useAndroidBack";
 import { useDataStore } from "@/stores/data";
 import { useStatusStore } from "@/stores/status";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
@@ -27,14 +28,26 @@ const props = withDefaults(
   defineProps<{
     /** 移动端通栏搜索框 */
     wide?: boolean;
+    landscape?: boolean;
+    keyword?: string;
+    inactive?: boolean;
   }>(),
-  { wide: false },
+  { wide: false, landscape: false },
 );
 
+const emit = defineEmits<{ "update:open": [open: boolean] }>();
 const SEARCH_EXPANDED_WIDTH = "23rem";
 const SEARCH_EXPANDED_RIGHT = "-1.5rem";
 const MOBILE_SEARCH_EXPANDED_WIDTH =
   "calc(var(--page-zoom-100vw, 100vw) - var(--modern-rail-width, 0px) - 24px)";
+// 横屏搜索从返回键右侧展开，不覆盖右侧导航和屏幕开孔。
+const mobileSearchWidth = computed(() =>
+  props.landscape
+    ? props.keyword !== undefined
+      ? "100cqw"
+      : "calc(100cqw - 44px)"
+    : MOBILE_SEARCH_EXPANDED_WIDTH,
+);
 const SEARCH_PANEL_COLLAPSE_MS = 250;
 const SEARCH_INPUT_TRANSITION_MS = 250;
 
@@ -55,7 +68,7 @@ const searchPanelVisible = computed(() => panelOpen.value || panelCollapsing.val
 const searchBoxStyle = computed(() => ({
   width: inputExpanded.value
     ? useMobileLayout.value
-      ? MOBILE_SEARCH_EXPANDED_WIDTH
+      ? mobileSearchWidth.value
       : SEARCH_EXPANDED_WIDTH
     : "100%",
   right: useMobileLayout.value ? "auto" : inputExpanded.value ? SEARCH_EXPANDED_RIGHT : "0",
@@ -63,7 +76,7 @@ const searchBoxStyle = computed(() => ({
   height: useMobileLayout.value ? "2.75rem" : undefined,
 }));
 const searchPanelStyle = computed(() => ({
-  width: useMobileLayout.value ? MOBILE_SEARCH_EXPANDED_WIDTH : SEARCH_EXPANDED_WIDTH,
+  width: useMobileLayout.value ? mobileSearchWidth.value : SEARCH_EXPANDED_WIDTH,
   right: useMobileLayout.value ? "auto" : SEARCH_EXPANDED_RIGHT,
   left: useMobileLayout.value ? "0" : "auto",
   height: useMobileLayout.value ? "65vh" : undefined,
@@ -110,13 +123,34 @@ const collapseSearchInput = (): void => {
   closeSearch();
 };
 
-/** 快捷键打开：挂在 status store */
+useBackClosable(panelOpen, {
+  onBack: () => {
+    collapseSearchInput();
+    return true;
+  },
+});
+
+// 搜索结果页使用自己的输入框，隐藏的顶栏不能抢走全局搜索请求。
+watch(
+  () => props.inactive,
+  (inactive) => {
+    if (inactive) closeSearch();
+  },
+);
+
+/** 快捷键或歌单菜单打开全局搜索 */
 watch(
   () => status.searchOpen,
   (v) => {
-    if (v) {
+    if (v && !props.inactive) {
       openSearch();
       status.searchOpen = false;
+      // 歌单菜单在选中后的 nextTick 才释放焦点，等它关闭再聚焦可见的搜索框。
+      if (props.landscape) {
+        requestAnimationFrame(() => {
+          if (panelOpen.value && !props.inactive) searchInputRef.value?.focus();
+        });
+      }
     }
   },
 );
@@ -124,7 +158,7 @@ watch(
 /** 触发器点击 */
 const onTriggerClick = (): void => {
   openSearch();
-  if (isPhonePortrait.value) {
+  if (isPhonePortrait.value || props.landscape) {
     searchInputRef.value?.focus();
   }
 };
@@ -351,8 +385,9 @@ watch(trimmedQuery, (kw) => {
 });
 
 watch(panelOpen, (open) => {
+  emit("update:open", open);
   if (open) {
-    searchQuery.value = "";
+    searchQuery.value = props.keyword ?? "";
     loadHot();
     nextTick(() => document.addEventListener("pointerdown", onDocumentClick, true));
   } else {
@@ -391,9 +426,9 @@ onUnmounted(() => {
     >
       <SInput
         ref="searchInputRef"
-        v-model="searchQuery"
+        :model-value="!inputExpanded && keyword !== undefined ? keyword : searchQuery"
         :placeholder="t('nav.searchPlaceholder')"
-        clearable
+        :clearable="keyword === undefined || inputExpanded"
         round
         class="absolute top-0 overflow-hidden"
         :class="
@@ -402,8 +437,8 @@ onUnmounted(() => {
             : ''
         "
         :style="searchBoxStyle"
+        @update:model-value="searchQuery = $event"
         @keydown="onKeydown"
-        @keydown.enter="onSubmit"
         @keydown.escape="closeSearch"
       >
         <template #prefix>
@@ -592,6 +627,7 @@ onUnmounted(() => {
   </div>
   <!-- 听歌识曲（桌面用原生 audio-capture，Android 用 WebView 麦克风采集） -->
   <SButton
+    v-if="keyword === undefined"
     class="app-no-drag shrink-0"
     variant="tertiary"
     circle
