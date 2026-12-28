@@ -243,7 +243,7 @@ defineExpose({ getHeroTitleRect, getHeroArtistRect });
       <IconLucideMic class="shrink-0 translate-y-px text-cover/40" />
       <span class="truncate">
         <template v-if="artists.length">
-          <template v-for="(artist, index) in artists" :key="artist.id ?? index">
+          <template v-for="(artist, index) in artists" :key="`${artist.id ?? ''}-${index}`">
             <span
               :class="
                 isArtistLinkable(artist) ? 'cursor-pointer transition-colors hover:text-cover' : ''

@@ -1811,7 +1811,10 @@ watch(
                 </div>
                 <div ref="lyricArtistRef" class="truncate text-[13px] text-cover/60 max-w-full">
                   <template v-if="validArtists.length">
-                    <template v-for="(artist, index) in validArtists" :key="artist.id ?? index">
+                    <template
+                      v-for="(artist, index) in validArtists"
+                      :key="`${artist.id ?? ''}-${index}`"
+                    >
                       <span>{{ artist.name }}</span>
                       <span v-if="index < validArtists.length - 1" class="mx-0.5 opacity-50">
                         /
@@ -1935,7 +1938,10 @@ watch(
             </span>
             <span class="lyric-hero-artist-text truncate">
               <template v-if="validArtists.length">
-                <template v-for="(artist, index) in validArtists" :key="artist.id ?? index">
+                <template
+                  v-for="(artist, index) in validArtists"
+                  :key="`${artist.id ?? ''}-${index}`"
+                >
                   <span>{{ artist.name }}</span>
                   <span v-if="index < validArtists.length - 1" class="mx-0.5 opacity-50">/</span>
                 </template>

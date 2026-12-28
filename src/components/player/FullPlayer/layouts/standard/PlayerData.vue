@@ -186,7 +186,7 @@ const alignItems = computed(() => {
     >
       <span class="truncate">
         <template v-if="artists.length">
-          <template v-for="(artist, index) in artists" :key="artist.id ?? index">
+          <template v-for="(artist, index) in artists" :key="`${artist.id ?? ''}-${index}`">
             <button
               type="button"
               class="border-none bg-transparent enabled:cursor-pointer enabled:hover:text-cover"
@@ -264,7 +264,7 @@ const alignItems = computed(() => {
       <IconLucideMic class="shrink-0 translate-y-px text-cover/40" />
       <span class="truncate">
         <template v-if="artists.length">
-          <template v-for="(artist, index) in artists" :key="artist.id ?? index">
+          <template v-for="(artist, index) in artists" :key="`${artist.id ?? ''}-${index}`">
             <span
               :class="
                 isArtistLinkable(artist) ? 'cursor-pointer transition-colors hover:text-cover' : ''
