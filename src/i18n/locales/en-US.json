@@ -953,6 +953,12 @@
       "current": "Play Current Track Only",
       "all": "Play All Results"
     },
+    "songListPlayBehavior": {
+      "label": "Row Play Button Behavior",
+      "description": "Configure the play button at the start of each song row",
+      "current": "Play Current Track Only",
+      "all": "Play Whole List"
+    },
     "showLyricInBar": {
       "label": "Show Lyric While Playing",
       "description": "Replace artist name with current lyric in the bottom player bar"
@@ -1827,6 +1833,12 @@
       "default": "Classic",
       "sidebarFull": "Immersive Sidebar",
       "floating": "Dynamic Floating"
+    },
+    "songListStyle": {
+      "label": "Song List Style",
+      "description": "Display density of song lists",
+      "comfortable": "Comfortable",
+      "compact": "Compact"
     },
     "routeTransition": {
       "label": "Page Transition",

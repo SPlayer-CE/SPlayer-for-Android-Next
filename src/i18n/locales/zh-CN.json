@@ -952,6 +952,12 @@
       "current": "仅播放当前",
       "all": "播放全部"
     },
+    "songListPlayBehavior": {
+      "label": "行首播放按钮行为",
+      "description": "配置歌曲列表行首播放按钮的行为",
+      "current": "仅播放当前",
+      "all": "播放整个列表"
+    },
     "showLyricInBar": {
       "label": "播放时显示歌词",
       "description": "底部播放栏播放时将歌手名替换为当前歌词"
@@ -1826,6 +1832,12 @@
       "default": "经典布局",
       "sidebarFull": "沉浸侧栏",
       "floating": "灵动悬浮"
+    },
+    "songListStyle": {
+      "label": "歌曲列表样式",
+      "description": "配置歌曲列表的展示密度",
+      "comfortable": "舒适",
+      "compact": "紧凑"
     },
     "routeTransition": {
       "label": "页面切换动效",

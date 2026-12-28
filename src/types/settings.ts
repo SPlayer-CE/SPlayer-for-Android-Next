@@ -23,11 +23,14 @@ export type PlayerLayout = "classic" | "fullCover" | "fullLyric" | "apple";
 export type TimeFormat = "current-total" | "remaining-total" | "current-remaining";
 
 /**
- * 搜索页播放行为
+ * 列表播放行为
  * - current: 仅播放当前
  * - all: 播放全部
  */
 export type SearchPlayBehavior = "current" | "all";
+
+/** 歌曲列表样式 */
+export type SongListStyle = "comfortable" | "compact";
 
 /**
  * 歌词来源偏好
@@ -305,12 +308,16 @@ export interface PlayerSettings {
   preloadNextTrack: boolean;
   /** 搜索页播放行为 */
   searchPlayBehavior: SearchPlayBehavior;
+  /** 歌曲列表行首播放按钮的行为 */
+  songListPlayBehavior: SearchPlayBehavior;
 }
 
 /** 外观设置 */
 export interface AppearanceSettings {
   /** 布局模式 */
   layoutMode: LayoutMode;
+  /** 歌曲列表样式 */
+  songListStyle: SongListStyle;
   /** 移动端界面风格（仅 Android 生效） */
   mobileUiStyle: MobileUiStyle;
   /** 路由切换动效 */

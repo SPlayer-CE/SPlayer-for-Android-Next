@@ -115,6 +115,7 @@ export const useSettingsStore = defineStore(
     /** 外观 */
     const appearance = reactive<AppearanceSettings>({
       layoutMode: "default",
+      songListStyle: "comfortable",
       mobileUiStyle: "classic",
       routeTransition: "fade",
       seamlessTransition: false,
@@ -188,6 +189,7 @@ export const useSettingsStore = defineStore(
       togetherAvatarsInFullPlayer: true,
       preloadNextTrack: false,
       searchPlayBehavior: "current",
+      songListPlayBehavior: "all",
     });
 
     /** 强迫症设置 */
