@@ -44,7 +44,7 @@ const props = withDefaults(defineProps<SDialogProps>(), {
   closable: true,
   cover: false,
   width: "460px",
-  maxWidth: "calc(100vmin - 32px)",
+  maxWidth: "var(--dialog-max-width, calc(100vmin - 32px))",
   height: "auto",
   lazy: true,
   destroyOnClose: false,
@@ -57,13 +57,27 @@ const containerStyle = computed(() => ({
   width: props.width,
   maxWidth: props.maxWidth,
   height: props.height === "auto" ? undefined : props.height,
-  maxHeight: props.height === "auto" ? "75vmax" : undefined,
+  maxHeight: props.height === "auto" ? "var(--dialog-max-height, 75vmax)" : undefined,
   top: props.top,
 }));
 
 const emit = defineEmits<{
   "update:open": [value: boolean];
 }>();
+
+const bodyRef = useTemplateRef("bodyRef");
+// 键盘弹出后，已聚焦的输入框可能被挤出滚动区。
+useResizeObserver(bodyRef, () => {
+  const field = document.activeElement;
+  if (
+    (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) &&
+    bodyRef.value?.closest('[data-platform="android"] .s-dialog-auto') &&
+    bodyRef.value.contains(field) &&
+    bodyRef.value.scrollHeight > bodyRef.value.clientHeight
+  ) {
+    field.scrollIntoView({ block: "nearest" });
+  }
+});
 
 const isOpen = ref(props.open ?? false);
 const mounted = ref((!props.lazy && !props.destroyOnClose) || isOpen.value);
@@ -147,6 +161,7 @@ useBackClosable(isOpen, {
         :class="[
           'fixed left-1/2 -translate-x-1/2',
           top ? '' : 'top-1/2 -translate-y-1/2',
+          !top && height === 'auto' && 's-dialog-auto',
           'rounded-xl shadow-xl overflow-hidden',
           'flex flex-col',
           top
@@ -162,7 +177,7 @@ useBackClosable(isOpen, {
         @open-auto-focus="handleOpenAutoFocus"
       >
         <!-- 标题 + 描述 -->
-        <div v-if="title" class="shrink-0 px-5 pt-4 pb-3 pr-12">
+        <div v-if="title" class="s-dialog-header shrink-0 px-5 pt-4 pb-3 pr-12">
           <DialogTitle class="text-lg font-semibold">{{ title }}</DialogTitle>
           <DialogDescription
             v-if="description"
@@ -179,7 +194,8 @@ useBackClosable(isOpen, {
         </template>
         <!-- 内容 -->
         <div
-          class="flex-1 min-h-0 overflow-y-auto text-sm"
+          ref="bodyRef"
+          class="s-dialog-body flex-1 min-h-0 overflow-y-auto text-sm"
           :class="[
             height === 'auto' && 'px-5',
             height === 'auto' && !title && 'pt-4',
@@ -192,7 +208,7 @@ useBackClosable(isOpen, {
         <!-- 底部操作 -->
         <div
           v-if="$slots.footer"
-          class="shrink-0 px-5 pt-3 pb-4 flex items-center justify-end gap-2"
+          class="s-dialog-footer shrink-0 px-5 pt-3 pb-4 flex items-center justify-end gap-2"
         >
           <slot name="footer" :close="() => setOpen(false)" />
         </div>
@@ -214,3 +230,41 @@ useBackClosable(isOpen, {
     </DialogPortal>
   </DialogRoot>
 </template>
+
+<style>
+/* DialogPortal 挂在 body 下，按可视区域居中，不跟随 #app 的缩放。 */
+:root[data-platform="android"] .s-dialog-auto {
+  --dialog-inset-top: max(12px, var(--safe-area-top));
+  --dialog-inset-bottom: max(12px, var(--safe-area-bottom));
+  --dialog-space: calc(
+    var(--android-visual-height, 100vh) - var(--dialog-inset-top) - var(--dialog-inset-bottom)
+  );
+  --dialog-max-height: min(75vmax, var(--dialog-space));
+  top: calc(var(--android-visual-top, 0px) + var(--dialog-inset-top) + var(--dialog-space) / 2);
+}
+
+@media (orientation: landscape) {
+  :root[data-device="phone"] .s-dialog-auto {
+    --dialog-max-width: calc(100vw - 2 * max(16px, var(--safe-area-left), var(--safe-area-right)));
+  }
+}
+
+/* 横屏输入时给表单至少留出一行，极小窗口允许整层滚动。 */
+:root[data-short-viewport] .s-dialog-auto {
+  --dialog-inset-top: max(4px, var(--safe-area-top));
+  --dialog-inset-bottom: max(4px, env(safe-area-inset-bottom));
+  overflow-y: auto;
+}
+
+:root[data-short-viewport] .s-dialog-auto > .s-dialog-body {
+  min-height: 48px;
+}
+
+:root[data-short-viewport] .s-dialog-auto > :is(.s-dialog-header, .s-dialog-footer) {
+  padding-block: 6px;
+}
+
+:root[data-short-viewport] .s-dialog-auto > .s-button {
+  top: 4px;
+}
+</style>
