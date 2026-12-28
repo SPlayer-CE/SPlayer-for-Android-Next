@@ -96,8 +96,10 @@ export const handleEvent = async (event: PlayerEvent): Promise<void> => {
         notifyTogetherAudioUnavailable();
         break;
       }
-      // 原生三层自救（URL 过期重试 / 僵死缓冲重建 / 错误后重解析）耗尽后上抛：
-      // 自动重载当前曲一次，仍失败再跳下一首，效果等同手动切换音质
+      // Android：播放中途的失效刷新与兜底切歌由原生闭环（error 到达即原生已放弃或处于非自救模式），
+      // 这里只复位 UI 状态，与 ended 分支保持一致，避免 WebView 冻结或 idle 先到导致的漏恢复与竞态
+      if (isAndroidNative) break;
+      // 非 Android 端播放中途失效：自动重载当前曲一次，仍失败再跳下一首
       if (wasActive) void recoverFromSourceFailure();
       break;
     }
