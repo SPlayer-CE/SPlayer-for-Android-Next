@@ -325,6 +325,15 @@ class PlaybackUrlResolver(
     }
   }
 
+  /** 刷新失效直链：清缓存后走一遍下载 → 播放回退链，拒用与原失效链接相同的地址。 */
+  internal fun refreshExpiredUrl(
+    songId: Long,
+    expiredUrl: String,
+  ): String? {
+    clear(songId)
+    return resolveDownloadUrlSync(songId, usePlayback = false, expiredUrl = expiredUrl)?.url
+  }
+
   /**
    * 阻塞解析下载 URL，对齐 PC 端 [resolveNeteaseDownloadUrl] 流程：
    * 1. usePlayback=false 时先调 /song/download/url/v1（官方下载接口，占用每日下载次数）
@@ -332,11 +341,13 @@ class PlaybackUrlResolver(
    *
    * @param songId 网易云 songId
    * @param usePlayback true 时跳过下载接口、直接用播放接口（模拟播放下载）
+   * @param expiredUrl 刚失效的直链；若缓存或接口返回同一地址则拒用
    * @return 下载 URL 结果（含格式/体积）；无可用源返 null
    */
   fun resolveDownloadUrlSync(
     songId: Long,
     usePlayback: Boolean,
+    expiredUrl: String? = null,
   ): DownloadUrlResult? {
     if (songId <= 0) return null
     val level: String
@@ -354,13 +365,13 @@ class PlaybackUrlResolver(
 
     val dlCacheKey = "dl:$songId:$level"
     synchronized(cacheLock) {
-      downloadCache[dlCacheKey]?.let { return it }
+      downloadCache[dlCacheKey]?.takeIf { it.url != expiredUrl }?.let { return it }
     }
 
     // 1. 官方下载接口
     if (!usePlayback) {
       val downloadResult = fetchDownloadUrl(baseUrl, cookieValue, songId, level)
-      if (downloadResult != null) {
+      if (downloadResult != null && downloadResult.url != expiredUrl) {
         synchronized(cacheLock) {
           downloadCache[dlCacheKey] = downloadResult
         }
@@ -368,8 +379,8 @@ class PlaybackUrlResolver(
       }
     }
 
-    // 2. 回落播放接口（复用 resolveSync 的完整回落链）
-    val playUrl = resolveSync(songId)
+    // 2. 回落播放接口（复用 resolveSyncInternal 的完整回落链，同时过滤刚失效的直链）
+    val playUrl = resolveSyncInternal(songId, expiredUrl).resolvedUrl
     if (playUrl != null) {
       // 播放接口不返回格式/体积，仅 URL
       val result = DownloadUrlResult(url = playUrl)
@@ -431,22 +442,25 @@ class PlaybackUrlResolver(
   /**
    * 解析 track 的播放 URL，链序对齐 JS audioSource.resolveTrackSource：
    * url 就绪 → local → 歌曲缓存 → netease 官方（trial 捕获）→ 插件 → trial。
+   * 传入 [expiredUrl] 表示官方刷新链已走完，跳过刚失效直链与重复官方请求，仅尝试缓存和插件。
    */
-  fun resolveTrack(track: PlaybackQueue.Track?): String? {
+  fun resolveTrack(
+    track: PlaybackQueue.Track?,
+    expiredUrl: String? = null,
+  ): String? {
     if (track == null) return null
-    if (!track.url.isNullOrEmpty()) return track.url
+    if (!track.url.isNullOrEmpty() && track.url != expiredUrl) return track.url
     if (track.source == "local") return track.path
     lookupSongCache(track)?.let { return it }
-    val pluginSource = PLUGIN_SOURCES[track.source]
-    if (track.source == "netease" && track.songId > 0) {
-      val outcome = resolveSyncInternal(track.songId)
-      if (outcome.resolvedUrl != null) return outcome.resolvedUrl
-      resolveByPlugin(track, pluginSource)?.let { return it }
-      if (outcome.trialUrl != null && playSongDemo) return outcome.trialUrl
-      return null
-    }
-    resolveByPlugin(track, pluginSource)?.let { return it }
-    return null
+    val outcome =
+      if (expiredUrl == null && track.source == "netease" && track.songId > 0) {
+        resolveSyncInternal(track.songId)
+      } else {
+        null
+      }
+    return outcome?.resolvedUrl
+      ?: resolveByPlugin(track, PLUGIN_SOURCES[track.source], expiredUrl)
+      ?: outcome?.trialUrl?.takeIf { playSongDemo }
   }
 
   /** 歌曲缓存 key（对齐 JS cacheKeyForTrack）；无法生成返回 null。 */
@@ -480,6 +494,7 @@ class PlaybackUrlResolver(
   private fun resolveByPlugin(
     track: PlaybackQueue.Track,
     pluginSource: String?,
+    expiredUrl: String? = null,
   ): String? {
     if (pluginSource == null) return null
     val candidates = pluginSources[pluginSource] ?: return null
@@ -503,7 +518,7 @@ class PlaybackUrlResolver(
           val future = iterator.next()
           if (!future.isDone) continue
           val url = future.get()
-          if (!url.isNullOrEmpty()) {
+          if (!url.isNullOrEmpty() && url != expiredUrl) {
             Log.d(TAG, "plugin resolve ok songId=${track.songId} source=$pluginSource")
             return url
           }
@@ -614,7 +629,10 @@ class PlaybackUrlResolver(
    *
    * @return ResolveOutcome：resolvedUrl 优先正式 URL，trialUrl 仅为试听降级可用
    */
-  private fun resolveSyncInternal(songId: Long): ResolveOutcome {
+  private fun resolveSyncInternal(
+    songId: Long,
+    expiredUrl: String? = null,
+  ): ResolveOutcome {
     if (songId <= 0) return ResolveOutcome(null, null)
     val level: String
     val baseUrl: String
@@ -628,7 +646,7 @@ class PlaybackUrlResolver(
     val originalCacheKey = cacheKey
     synchronized(cacheLock) {
       val hit = cache[cacheKey]
-      if (hit != null) return ResolveOutcome(hit, null)
+      if (hit != null && hit != expiredUrl) return ResolveOutcome(hit, null)
       // 负缓存命中：TTL 内跳过重复网络调用。仅业务层“无可播 URL”入负缓存，
       // 网络异常/超时/HTTP 非 200 不入负缓存，以免临时故障吃掉后续 retry 机会。
       val failedAt = negativeCache[cacheKey]
@@ -655,6 +673,7 @@ class PlaybackUrlResolver(
     var resolvedUrl: String? = null
     var trialUrl: String? = null
     var hadBusinessResponse = false
+    var sawExpiredUrl = false
     var resolvedLevel = if (qualityData != null && !isPlayableQualityLevel(qualityData, level)) "hires" else level
     val requestLevels = filterRequestLevels(getRequestLevels(resolvedLevel), qualityData)
 
@@ -703,6 +722,10 @@ class PlaybackUrlResolver(
             if (first != null) {
               val url = normalizeMediaUrl(first.optString("url", ""))
               if (url != null && url.isNotEmpty() && "null" != url) {
+                if (url == expiredUrl) {
+                  sawExpiredUrl = true
+                  continue
+                }
                 if (!first.isNull("freeTrialInfo")) {
                   // trial 捕获后留给链尾决策，不缓存也不视为失败
                   if (trialUrl == null) trialUrl = url
@@ -733,7 +756,7 @@ class PlaybackUrlResolver(
       }
       return ResolveOutcome(resolvedUrl, null)
     }
-    if (hadBusinessResponse && trialUrl == null) {
+    if (hadBusinessResponse && trialUrl == null && !sawExpiredUrl) {
       synchronized(cacheLock) {
         negativeCache[originalCacheKey] = System.currentTimeMillis()
         negativeCache[cacheKey] = System.currentTimeMillis()
@@ -743,16 +766,18 @@ class PlaybackUrlResolver(
   }
 
   /**
-   * 在内部线程池上异步解析 songId 的播放 URL，结果通过回调返回（运行在池线程，调用方自行 post 主线程）。
+   * 在内部线程池上异步解析 track 的播放 URL，结果通过回调返回（运行在池线程，调用方自行 post 主线程）。
    *
    * <p>用于 NEXT/PREV 等需要立即播放的场景，避免共享 PlaybackManager 单线程 networkExecutor 与
    * favorite 请求互锁，同时享用 inFlight 去重 + cache 命中。
    *
-   * @param songId 待解析的 songId
+   * @param track 待解析的曲目
+   * @param expiredUrl 已失效的直链，避免重复请求官方或复用旧地址
    * @param callback 解析回调（参数为 URL 或 null）
    */
   fun submitResolve(
     track: PlaybackQueue.Track?,
+    expiredUrl: String? = null,
     callback: java.util.function.Consumer<String?>?,
   ) {
     if (track == null) {
@@ -760,7 +785,7 @@ class PlaybackUrlResolver(
       return
     }
     playExecutor.submit {
-      val url = resolveTrack(track)
+      val url = resolveTrack(track, expiredUrl)
       callback?.accept(url)
     }
   }

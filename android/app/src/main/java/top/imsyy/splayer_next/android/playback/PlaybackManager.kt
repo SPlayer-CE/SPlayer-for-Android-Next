@@ -43,6 +43,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -52,7 +53,11 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.preload.DefaultPreloadManager
+import androidx.media3.exoplayer.source.preload.PreloadException
+import androidx.media3.exoplayer.source.preload.PreloadManagerListener
 import androidx.media3.exoplayer.source.preload.TargetPreloadStatusControl
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
@@ -189,11 +194,15 @@ class PlaybackManager private constructor(
   private var nativeRecoveryAttempts = 0
 
   /**
-   * URL 过期（403/401/410）自愈重试状态。
-   * - retryGeneration 防并发重试打架：每次发起重试递增，后台回调比对 generation 丢弃过期任务
-   * - 按 track 重置：songId 变化时自动重置 urlExpireRetried 标记，同一 track 仅重试 Exactly 一次
+   * 播放中途自愈与兜底恢复状态（仅在播放线程访问）。
+   * - recoveryGeneration 统一保护在途的 URL 刷新、错误重解析与兜底切歌；暂停/停止/seek/换曲递增即作废
+   * - trackStartedPlaying 标记本轮装载是否已实际出声，起播阶段终局失败不触发兜底切歌
    */
-  private val urlExpireRetryGeneration = AtomicLong()
+  private var recoveryGeneration: Long = 0L
+  private var trackStartedPlaying: Boolean = false
+  private var recoveryInFlight: Boolean = false
+  private var fallbackReloadDone: Boolean = false
+  private var failedOfficialUrl: String? = null
   private var urlExpireRetriedSongId: Long = 0L
   private var urlExpireRetried: Boolean = false
   private val playbackQueue = PlaybackQueue()
@@ -480,8 +489,7 @@ class PlaybackManager private constructor(
                   stallErrorEmitted = true
                   clearSecondaryLoadsForRecovery()
                   Log.w(TAG, "playback stall watchdog exhausted, emit error")
-                  emitError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "playback stalled")
-                  updateNotification()
+                  handlePlaybackFailure(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "playback stalled")
                 }
               } else {
                 rebuildPlaybackPipeline("playback stalled")
@@ -588,8 +596,7 @@ class PlaybackManager private constructor(
           cancelBufferingWatchdog()
           clearSecondaryLoadsForRecovery()
           Log.w(TAG, "buffering watchdog exhausted, emit error")
-          emitError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "buffering timeout")
-          updateNotification()
+          handlePlaybackFailure(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "buffering timeout")
           return
         }
         if (rebuildPlaybackPipeline("buffering timeout")) {
@@ -665,6 +672,47 @@ class PlaybackManager private constructor(
     private const val AUDIO_TRACK_MIN_BUFFER_US = 2_500_000
     private const val AUDIO_TRACK_MAX_BUFFER_US = 5_000_000
     private const val AUDIO_TRACK_BUFFER_MULTIPLIER = 8
+
+    /**
+     * 循环解包异常 cause 链，查找 HttpDataSource.InvalidResponseCodeException。
+     * 仅 401/403/410 视为 URL 过期（签名失效），需换新鲜 URL 重试；其余 4xx/5xx 不按过期处理。
+     * 不做字符串匹配，避免误判；必须通过 responseCode 精确判断。
+     */
+    internal fun extractUrlExpireResponseCode(error: Throwable?): Int? {
+      var cause: Throwable? = error
+      while (cause != null) {
+        if (cause is HttpDataSource.InvalidResponseCodeException) {
+          val code = cause.responseCode
+          return if (
+            code == HttpURLConnection.HTTP_FORBIDDEN ||
+            code == HttpURLConnection.HTTP_UNAUTHORIZED ||
+            code == HttpURLConnection.HTTP_GONE
+          ) {
+            code
+          } else {
+            null
+          }
+        }
+        // 兼容部分厂商/Exo 版本将 InvalidResponseCodeException 包在 PlaybackException/ExoPlaybackException 内
+        cause = cause.cause
+      }
+      return null
+    }
+
+    /**
+     * Media3 加载错误处理策略：遇到 401/403/410 签名失效时立刻放弃无效退避重试，
+     * 尽快交由 [tryHandleUrlExpireRetry] 刷新直链，避免白等数秒甚至撞上 10s 缓冲看门狗；
+     * 其余网络超时与 5xx 保持默认重试。
+     */
+    internal fun createLoadErrorHandlingPolicy(): LoadErrorHandlingPolicy =
+      object : DefaultLoadErrorHandlingPolicy() {
+        override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+          if (extractUrlExpireResponseCode(loadErrorInfo.exception) != null) {
+            return C.TIME_UNSET
+          }
+          return super.getRetryDelayMsFor(loadErrorInfo)
+        }
+      }
 
     /** 预加载下一曲开头的时长（微秒；PreloadStatus 参数单位为 us）。 */
     private const val PRELOAD_RANGE_US = 10_000_000L
@@ -822,10 +870,7 @@ class PlaybackManager private constructor(
     clearPendingSeek()
     updateLastKnownPosition(0L)
     resolveTokenCounter.incrementAndGet()
-    // 切歌重置过期重试标记，避免旧 generation 误伤新 track；按 track 的 Exactly 一次语义由 tryHandleUrlExpireRetry 内 songId 比对保证
-    urlExpireRetryGeneration.incrementAndGet()
-    urlExpireRetried = false
-    urlExpireRetriedSongId = 0L
+    resetRecoveryState()
     pendingHistorySongId = 0L
     cancelSongCacheDownload()
 
@@ -871,6 +916,7 @@ class PlaybackManager private constructor(
   @Synchronized
   private fun stopInternal(): JSObject {
     ensureInitialized()
+    cancelPendingRecovery()
     player?.pause()
     player?.seekTo(0L)
     clearPendingSeek()
@@ -966,9 +1012,7 @@ class PlaybackManager private constructor(
     playbackQueue.replace(null, -1, PlaybackQueue.RepeatMode.OFF, false)
     durationCalibratedForSource = ""
     resolveTokenCounter.incrementAndGet()
-    urlExpireRetryGeneration.incrementAndGet()
-    urlExpireRetried = false
-    urlExpireRetriedSongId = 0L
+    resetRecoveryState()
     pendingHistorySongId = 0L
     cancelSongCacheDownload()
     stopProgressUpdates()
@@ -987,6 +1031,7 @@ class PlaybackManager private constructor(
   @Synchronized
   private fun seekInternal(positionMs: Long): JSObject {
     ensureInitialized()
+    cancelPendingRecovery()
     val safePositionMs = max(0L, positionMs)
     // seek 后播放侧要重新填缓冲：先摘掉下一曲预载避免其与播放侧争加载资源，
     // 缓冲补齐（READY）后由 onPlaybackStateChanged 重建
@@ -1046,6 +1091,7 @@ class PlaybackManager private constructor(
     // 仅曲目真正切换时作废歌词时间轴：标题/歌手被前端后补（详情、封面兜底）也会改 identity，
     // 按 identity 清空会让当前曲的原生时间轴凭空消失，锁屏后再也推不回来，歌词就此冻住
     if (next.songId != currentMetadata.songId) {
+      cancelPendingRecovery()
       carLyricState.clear()
     }
     currentMetadata = next
@@ -1105,6 +1151,7 @@ class PlaybackManager private constructor(
     controllerEnabled = controllerEnabledState
     desktopLyricButtonEnabled = desktopLyricButtonEnabledState
     desktopLyricEnabled = desktopLyricEnabledState
+    if (togetherRoomMode != togetherRoomModeState) cancelPendingRecovery()
     togetherRoomMode = togetherRoomModeState
 
     playbackQueue.replace(
@@ -1301,6 +1348,7 @@ class PlaybackManager private constructor(
   ) {
     ensureInitialized()
     ensureServiceRunning()
+    cancelPendingRecovery()
     remoteMode = true
     remoteIsPlaying = playing
     remotePositionMs = max(0L, positionMs)
@@ -1430,12 +1478,13 @@ class PlaybackManager private constructor(
     ensureInitialized()
     val state = JSObject()
     val p = player
+    val recovering = recoveryInFlight && p != null && p.playWhenReady
     state.put("src", currentSource)
     state.put("songId", currentMetadata.songId)
-    state.put("paused", p == null || !p.playWhenReady || !p.isPlaying)
+    state.put("paused", !recovering && (p == null || !p.playWhenReady || !p.isPlaying))
     state.put("ready", p != null && p.playbackState == Player.STATE_READY)
     state.put("playing", p?.isPlaying == true)
-    state.put("buffering", p != null && p.playbackState == Player.STATE_BUFFERING)
+    state.put("buffering", recovering || (p != null && p.playbackState == Player.STATE_BUFFERING))
     state.put("durationMs", getDurationMs())
     state.put("positionMs", getPositionMs())
     state.put("volume", p?.volume ?: 1f)
@@ -1561,7 +1610,7 @@ class PlaybackManager private constructor(
           emitCustomAction(if (playing) "pause" else "play", null, null, null, null, true, null)
         } else {
           val p = player ?: return
-          if (p.isPlaying) pauseInternal() else playInternal()
+          if (p.isPlaying || (recoveryInFlight && p.playWhenReady)) pauseInternal() else playInternal()
         }
       }
       PlaybackConstants.ACTION_NEXT -> {
@@ -1569,6 +1618,7 @@ class PlaybackManager private constructor(
           emitCustomAction("next", null, null, null, null, true, null)
           return
         }
+        cancelPendingRecovery()
         val next = playbackQueue.advanceRaw(false)
         if (next != null) {
           resolveAndPlayAsync(next, "next", true, 5)
@@ -1590,6 +1640,7 @@ class PlaybackManager private constructor(
           Log.d(TAG, "previous ignored in personal fm mode")
           return
         }
+        cancelPendingRecovery()
         val prev = playbackQueue.backRaw()
         if (prev != null) {
           resolveAndPlayAsync(prev, "previous", false, 3)
@@ -1716,7 +1767,7 @@ class PlaybackManager private constructor(
         DefaultExtractorsFactory()
           .setConstantBitrateSeekingEnabled(true)
           .setConstantBitrateSeekingAlwaysEnabled(true),
-      )
+      ).setLoadErrorHandlingPolicy(createLoadErrorHandlingPolicy())
 
     // 官方预加载集成：同一 Builder 构建 DefaultPreloadManager 与 ExoPlayer，
     // 共享 mediaSourceFactory/renderersFactory/trackSelector/allocator/bandwidthMeter，
@@ -1746,6 +1797,17 @@ class PlaybackManager private constructor(
         .setPreloadLooper(playbackThread.looper)
 
     preloadManager = preloadManagerBuilder.build()
+    preloadManager?.addListener(
+      object : PreloadManagerListener {
+        override fun onError(exception: PreloadException) {
+          if (exception.mediaItem == preloadedNextItem) {
+            // 预载遇到失效直链或异常时摘除失败的 MediaSource，保留 preloadedNextUrl 避免同一旧链接被反复重新入队
+            preloadManager?.remove(exception.mediaItem)
+            preloadedNextItem = null
+          }
+        }
+      },
+    )
     val newPlayer =
       preloadManagerBuilder.buildExoPlayer(
         ExoPlayer
@@ -1824,8 +1886,18 @@ class PlaybackManager private constructor(
           emitPlaybackState(true)
         }
 
+        override fun onPlayWhenReadyChanged(
+          playWhenReady: Boolean,
+          reason: Int,
+        ) {
+          // 界面暂停、通知栏/耳机暂停、音频焦点丢失均会经过此回调，立即作废在途恢复
+          if (!playWhenReady) cancelPendingRecovery()
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
           if (isPlaying) {
+            trackStartedPlaying = true
+            recoveryInFlight = false
             startProgressUpdates()
             // 预载曲目首次出声：通知前端补记播放历史（所有起播入口都汇合于此）
             val pendingSongId = pendingHistorySongId
@@ -1864,11 +1936,16 @@ class PlaybackManager private constructor(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+          if (recoveryInFlight) return
+          if (remoteMode || !newPlayer.playWhenReady) {
+            emitError(error.errorCode, error.message)
+            updateNotification()
+            return
+          }
           if (tryHandleUrlExpireRetry(error)) return
           if (rebuildAfterStuckBuffering(error)) return
           if (recoverCurrentTrackAfterError(error)) return
-          emitError(error.errorCode, error.message)
-          updateNotification()
+          handlePlaybackFailure(error.errorCode, error.message)
         }
       },
     )
@@ -1926,11 +2003,17 @@ class PlaybackManager private constructor(
           super.pause()
         }
 
+        override fun stop() {
+          cancelPendingRecovery()
+          super.stop()
+        }
+
         override fun seekTo(positionMs: Long) {
           if (togetherRoomMode) {
             emitRoomSeek(positionMs)
             return
           }
+          cancelPendingRecovery()
           super.seekTo(positionMs)
         }
       }
@@ -2155,16 +2238,24 @@ class PlaybackManager private constructor(
     source: String,
     forward: Boolean,
     remainAttempts: Int,
+    recoveryGen: Long? = null,
   ) {
     if (next == null) {
       if (forward && personalFmMode) {
-        requestFmRefill(source)
+        requestFmRefill(source, recoveryGen)
+      } else if (recoveryGen != null) {
+        stopAndEmitResolveFailure()
       } else {
         Log.w(TAG, "resolveAndPlayAsync terminal: no playable track, source=$source")
         // 终局无曲可播必须上抛 error：前端可能仍在等 trackChanged，trackLoading 只能靠事件复位
         emitError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "no playable track: $source")
         updateNotification()
       }
+      return
+    }
+    // 失败兜底绕回原曲时直接终止，避免单曲队列反复装载同一失效地址
+    if (recoveryGen != null && isFailedTrack(next)) {
+      stopAndEmitResolveFailure()
       return
     }
     if (next.playable()) {
@@ -2182,6 +2273,10 @@ class PlaybackManager private constructor(
     urlResolver.submitResolve(target) { url ->
       playbackHandler.post {
         if (myToken != resolveTokenCounter.get()) return@post
+        if (recoveryGen != null && !canContinueAdvance(recoveryGen)) {
+          recoveryInFlight = false
+          return@post
+        }
         if (url != null) {
           target.url = url
           playbackQueue.updateTrackUrl(target, url)
@@ -2190,11 +2285,11 @@ class PlaybackManager private constructor(
         } else if (forward) {
           Log.w(TAG, "resolveAndPlayAsync failed, skip forward")
           val again = playbackQueue.advanceRaw(false)
-          resolveAndPlayAsync(again, source, true, remainAttempts - 1)
+          resolveAndPlayAsync(again, source, true, remainAttempts - 1, recoveryGen)
         } else {
           Log.w(TAG, "resolveAndPlayAsync failed, skip backward")
           val again = playbackQueue.backRaw()
-          resolveAndPlayAsync(again, source, false, remainAttempts - 1)
+          resolveAndPlayAsync(again, source, false, remainAttempts - 1, recoveryGen)
         }
       }
     }
@@ -2202,11 +2297,13 @@ class PlaybackManager private constructor(
 
   /** 解析重试耗尽的终局：暂停播放并经 error 事件上抛，JS 仅做 UI 提示。 */
   private fun stopAndEmitResolveFailure() {
+    cancelPendingRecovery()
     Log.w(TAG, "resolve exhausted, stop playback")
     try {
       player?.pause()
     } catch (ignored: Exception) {
     }
+    emitPlaybackState(true)
     emitError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "resolve failed after retries")
     updateNotification()
   }
@@ -2278,11 +2375,7 @@ class PlaybackManager private constructor(
     stallErrorEmitted = false
     cancelBufferingWatchdog()
     stuckRebuildDone = false
-    nativeRecoverySongId = 0L
-    nativeRecoveryAttempts = 0
-    urlExpireRetryGeneration.incrementAndGet()
-    urlExpireRetried = false
-    urlExpireRetriedSongId = 0L
+    resetRecoveryState()
     pendingHistorySongId = track.songId
 
     val metadata = trackToMetadata(track)
@@ -2322,12 +2415,7 @@ class PlaybackManager private constructor(
     stallErrorEmitted = false
     cancelBufferingWatchdog()
     stuckRebuildDone = false
-    nativeRecoverySongId = 0L
-    nativeRecoveryAttempts = 0
-    // 切歌重置过期重试状态，下一首可重新获得 Exactly 一次机会；同时递增 generation 废弃旧重试回调
-    urlExpireRetryGeneration.incrementAndGet()
-    urlExpireRetried = false
-    urlExpireRetriedSongId = 0L
+    resetRecoveryState()
     // 正常切曲自带 trackChanged 记录，旧曲的预载待记标记作废
     pendingHistorySongId = 0L
     // WebView 冻结时切歌由原生完成，上一首歌词行/时间轴立即作废
@@ -2379,6 +2467,7 @@ class PlaybackManager private constructor(
   ) {
     ensureInitialized()
     ensureServiceRunning()
+    cancelPendingRecovery()
     Log.d(TAG, "playIndexAt index=$index positionMs=$positionMs fm=$personalFmMode preload=$preloadOnly")
     val track = playbackQueue.trackAt(index)
     if (track == null) {
@@ -2446,7 +2535,10 @@ class PlaybackManager private constructor(
    * FM 续池：拉取一批个人 FM 曲目追加进队列后继续推进；带护栏防止
    * 解析全失败时的无限续池循环。排除集在主线程快照，拉取在后台线程执行。
    */
-  private fun requestFmRefill(source: String) {
+  private fun requestFmRefill(
+    source: String,
+    recoveryGen: Long? = null,
+  ) {
     if (fmRefillGuard) {
       Log.w(TAG, "fm refill guarded, give up")
       stopAndEmitResolveFailure()
@@ -2454,12 +2546,18 @@ class PlaybackManager private constructor(
     }
     fmRefillGuard = true
     Log.d(TAG, "fm refill start, source=$source")
+    val tokenSnapshot = resolveTokenCounter.get()
     val exclude = playbackQueue.songIdSnapshot() + fmPlayedSongIds
     val baseUrlSnapshot = apiBaseUrl
     val cookieSnapshot = cookie
     networkExecutor.execute {
       val fetched = fmFetcher.fetch(baseUrlSnapshot, cookieSnapshot, exclude)
       playbackHandler.post {
+        if (recoveryGen != null && (tokenSnapshot != resolveTokenCounter.get() || !canContinueAdvance(recoveryGen))) {
+          fmRefillGuard = false
+          recoveryInFlight = false
+          return@post
+        }
         if (fetched.isEmpty()) {
           Log.w(TAG, "fm refill empty or failed")
           stopAndEmitResolveFailure()
@@ -2467,7 +2565,7 @@ class PlaybackManager private constructor(
         }
         playbackQueue.append(fetched)
         val next = playbackQueue.advanceRaw(false)
-        resolveAndPlayAsync(next, source, true, 5)
+        resolveAndPlayAsync(next, source, true, 5, recoveryGen)
       }
     }
   }
@@ -2527,25 +2625,6 @@ class PlaybackManager private constructor(
   }
 
   /**
-   * 循环解包 PlaybackException cause 链，查找 HttpDataSource.InvalidResponseCodeException。
-   * 仅 403/401/410 视为 URL 过期（签名失效），需换新鲜 URL 重试；其余 4xx/5xx 不按过期处理。
-   * 不做字符串匹配，避免误判；必须通过 responseCode 精确判断。
-   */
-  private fun extractUrlExpireResponseCode(error: PlaybackException): Int? {
-    var cause: Throwable? = error
-    while (cause != null) {
-      if (cause is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
-        val code = cause.responseCode
-        if (code == 403 || code == 401 || code == 410) return code
-        return null
-      }
-      // 兼容部分厂商/Exo 版本将 InvalidResponseCodeException 包在 PlaybackException/ExoPlaybackException 内
-      cause = cause.cause
-    }
-    return null
-  }
-
-  /**
    * 从 URL 提取 host 用于 diagnosticLog，避免泄露签名 query。
    */
   private fun sanitizeHostForLog(url: String): String =
@@ -2555,104 +2634,159 @@ class PlaybackManager private constructor(
       "unknown"
     }
 
+  private fun resetRecoveryState() {
+    recoveryGeneration++
+    trackStartedPlaying = false
+    recoveryInFlight = false
+    fallbackReloadDone = false
+    failedOfficialUrl = null
+    nativeRecoverySongId = 0L
+    nativeRecoveryAttempts = 0
+    urlExpireRetried = false
+    urlExpireRetriedSongId = 0L
+  }
+
+  private fun cancelPendingRecovery() {
+    recoveryGeneration++
+    recoveryInFlight = false
+  }
+
+  private fun canContinueRecovery(
+    generation: Long,
+    tokenSnapshot: Long,
+  ): Boolean =
+    generation == recoveryGeneration &&
+      tokenSnapshot == resolveTokenCounter.get() &&
+      !remoteMode &&
+      player?.playWhenReady == true
+
+  private fun canContinueAdvance(generation: Long): Boolean =
+    generation == recoveryGeneration && !remoteMode && !togetherRoomMode && player?.playWhenReady == true
+
+  private fun isFailedTrack(track: PlaybackQueue.Track): Boolean =
+    track.songId == currentMetadata.songId && (track.songId > 0 || track.url == currentSource)
+
+  private fun currentTrackForFallback(): PlaybackQueue.Track? {
+    playbackQueue.current()?.takeIf { it.songId == currentMetadata.songId }?.let { return it.copy() }
+    val meta = currentMetadata
+    if (meta.songId <= 0) return null
+    return PlaybackQueue.Track().apply {
+      songId = meta.songId
+      source = meta.source.ifEmpty { "netease" }
+      sourceId = meta.songId.toString()
+      title = meta.title
+      artist = meta.artist
+      album = meta.album
+      coverUrl = meta.coverUrl
+      durationMs = meta.durationMs
+      canLike = meta.canLike
+      liked = meta.liked
+    }
+  }
+
+  /**
+   * 播放中途三层自救耗尽后的原生兜底闭环：
+   * 先用缓存/插件（或普通错误时的完整解析链）最多重载当前曲一次，仍失败则切下一首。
+   * 未起播、已暂停、远控或一起听模式下直接上抛终局错误，不做自治恢复。
+   */
+  private fun handlePlaybackFailure(
+    errorCode: Int,
+    message: String?,
+  ) {
+    if (!trackStartedPlaying || remoteMode || togetherRoomMode || player?.playWhenReady != true) {
+      recoveryInFlight = false
+      emitPlaybackState(true)
+      emitError(errorCode, message)
+      updateNotification()
+      return
+    }
+    val generation = ++recoveryGeneration
+    val track = currentTrackForFallback()
+    if (!fallbackReloadDone && track != null && track.source != "local") {
+      fallbackReloadDone = true
+      recoveryInFlight = true
+      val tokenSnapshot = resolveTokenCounter.get()
+      val positionMs = max(0L, getPositionMs())
+      track.url = null
+      emitPlaybackState(true)
+      urlResolver.submitResolve(track, expiredUrl = failedOfficialUrl) { url ->
+        playbackHandler.post {
+          if (!canContinueRecovery(generation, tokenSnapshot) || togetherRoomMode || track.songId != currentMetadata.songId) {
+            return@post
+          }
+          recoveryInFlight = false
+          if (url.isNullOrEmpty() || !applyRecoveredUrl(url, positionMs)) {
+            advanceAfterFailure(generation)
+          }
+        }
+      }
+      return
+    }
+    advanceAfterFailure(generation)
+  }
+
+  private fun advanceAfterFailure(generation: Long) {
+    if (playbackQueue.size() == 0 && !personalFmMode) {
+      stopAndEmitResolveFailure()
+      return
+    }
+    recoveryInFlight = true
+    emitPlaybackState(true)
+    resolveAndPlayAsync(playbackQueue.advanceRaw(false), "next", true, 5, generation)
+  }
+
   /**
    * URL 过期自愈：当 cause 链含 InvalidResponseCodeException 且 code 为 403/401/410 时，
-   * 用 songId 经 urlResolver 取新鲜 URL 重试 Exactly 一次。
-   * - 必须换新鲜 URL，禁止复用 currentSource
-   * - 单次重试标记按 track 重置（songId 变化自动重置）
-   * - 引入 retryGeneration 防并发重试打架
-   * - 后台线程 resolve，禁止主线程同步阻塞
-   * - 重试时打 diagnosticLog（含 songId+host，不含签名 query）；重试仍失败才上抛 UI
+   * 经 urlResolver 走一遍下载 → 播放回退链取新鲜 URL（每次装载最多一次，拒用原失效直链）。
    */
   @Synchronized
   private fun tryHandleUrlExpireRetry(error: PlaybackException): Boolean {
     val expireCode = extractUrlExpireResponseCode(error) ?: return false
     val songId = currentMetadata.songId
-    if (songId <= 0) return false
-    if (currentSource.isEmpty()) return false
-    // 按 track 重置 Exactly 一次语义
-    if (urlExpireRetriedSongId != songId) {
-      urlExpireRetriedSongId = songId
-      urlExpireRetried = false
+    if (songId <= 0 || currentSource.isEmpty()) return false
+    if (urlExpireRetried && urlExpireRetriedSongId == songId) {
+      // 刷新得到的新链接再次被拒绝时不再落入普通网络重试，直接走失败兜底
+      failedOfficialUrl = currentSource
+      handlePlaybackFailure(error.errorCode, error.message)
+      return true
     }
-    if (urlExpireRetried) {
-      Log.d(TAG, "url expire retry already done for songId=$songId, skip")
-      return false
-    }
+    urlExpireRetriedSongId = songId
     urlExpireRetried = true
-    val generation = urlExpireRetryGeneration.incrementAndGet()
-    val expiredHost = sanitizeHostForLog(currentSource)
+    recoveryInFlight = true
+    val generation = ++recoveryGeneration
     val tokenSnapshot = resolveTokenCounter.get()
+    val expiredUrl = currentSource
+    val expiredHost = sanitizeHostForLog(expiredUrl)
     val positionMs = max(0L, getPositionMs())
-    val metadataSnapshot = currentMetadata.copy()
-    val likedSnapshot = liked
-    // 重试时打 diagnosticLog（含 songId+host，不含签名 query）
     emitDiagnosticLog("DIAG-UrlExpireRetry", "songId=$songId host=$expiredHost code=$expireCode gen=$generation retry=1")
     Log.w(TAG, "url expired $expireCode songId=$songId host=$expiredHost gen=$generation, fetch fresh url")
-    // 清旧缓存，避免命中过期 URL
-    urlResolver.clear(songId)
+    emitPlaybackState(true)
     networkExecutor.execute {
-      // 禁止主线程同步阻塞；走后台执行器取新鲜 URL
-      var freshUrl: String? = null
-      try {
-        freshUrl = urlResolver.resolveDownloadUrlSync(songId, false)?.url
-      } catch (_: Exception) {
-      }
-      if (freshUrl.isNullOrEmpty()) {
+      val freshUrl =
         try {
-          freshUrl = urlResolver.resolveSync(songId)
-        } catch (_: Exception) {
+          urlResolver.refreshExpiredUrl(songId, expiredUrl)
+        } catch (e: Exception) {
+          Log.w(TAG, "url expire retry failed songId=$songId", e)
+          null
         }
-      }
-      val resolvedFreshUrl = freshUrl
       playbackHandler.post {
-        if (generation != urlExpireRetryGeneration.get()) {
-          Log.d(TAG, "url expire retry stale gen=$generation current=${urlExpireRetryGeneration.get()} songId=$songId")
-          return@post
-        }
-        if (tokenSnapshot != resolveTokenCounter.get() || currentMetadata.songId != songId) {
-          Log.d(TAG, "url expire retry stale track gen=$generation songId=$songId")
-          return@post
-        }
-        if (resolvedFreshUrl.isNullOrEmpty()) {
+        if (!canContinueRecovery(generation, tokenSnapshot) || currentMetadata.songId != songId) return@post
+        recoveryInFlight = false
+        if (freshUrl.isNullOrEmpty()) {
           Log.w(TAG, "url expire retry no fresh url songId=$songId gen=$generation")
-          emitError(error.errorCode, error.message ?: "url expired $expireCode, no fresh url")
-          updateNotification()
+          failedOfficialUrl = expiredUrl
+          handlePlaybackFailure(error.errorCode, error.message ?: "url expired $expireCode, no fresh url")
           return@post
         }
-        // 必须换新鲜 URL，禁止直接复用 currentSource
-        if (resolvedFreshUrl == currentSource) {
-          Log.w(TAG, "url expire retry fresh url same as expired, still try gen=$generation")
-        }
-        val freshHost = sanitizeHostForLog(resolvedFreshUrl)
+        val freshHost = sanitizeHostForLog(freshUrl)
         emitDiagnosticLog("DIAG-UrlExpireRetry", "songId=$songId freshHost=$freshHost gen=$generation apply")
         Log.i(TAG, "url expire retry apply fresh host=$freshHost songId=$songId gen=$generation")
-        currentSource = resolvedFreshUrl
-        currentMetadata = metadataSnapshot.copy().apply { url = resolvedFreshUrl }
-        playbackQueue.updateTrackUrl(songId, resolvedFreshUrl)
-        liked = likedSnapshot
-        clearPendingSeek()
-        durationCalibratedForSource = ""
-        try {
-          player?.setMediaItem(buildMediaItem(resolvedFreshUrl, metadataSnapshot))
-          player?.prepare()
-          if (positionMs > 0) {
-            player?.seekTo(positionMs)
-            beginPendingSeek(positionMs)
-          }
-          player?.play()
-        } catch (e: Exception) {
-          Log.w(TAG, "url expire retry setMediaItem failed gen=$generation", e)
-          emitError(error.errorCode, e.message)
-          updateNotification()
+        if (!applyRecoveredUrl(freshUrl, positionMs)) {
+          handlePlaybackFailure(error.errorCode, error.message)
           return@post
         }
-        updateNotification()
-        emitPlaybackState(true)
-        emitProgressChanged()
         nativeRecoverySongId = 0L
         nativeRecoveryAttempts = 0
-        prefetchUpcomingUrls()
       }
     }
     return true
@@ -2661,52 +2795,57 @@ class PlaybackManager private constructor(
   private fun recoverCurrentTrackAfterError(error: PlaybackException): Boolean {
     val songId = currentMetadata.songId
     if (songId <= 0 || !currentMetadata.canLike) return false
-    if (currentSource.isEmpty()) return false
-    if (!isRecoverablePlaybackError(error)) return false
+    if (currentSource.isEmpty() || !isRecoverablePlaybackError(error)) return false
     if (nativeRecoverySongId != songId) {
       nativeRecoverySongId = songId
       nativeRecoveryAttempts = 0
     }
     if (nativeRecoveryAttempts >= NATIVE_ERROR_RECOVERY_MAX_ATTEMPTS) return false
     nativeRecoveryAttempts++
-
+    recoveryInFlight = true
+    val generation = ++recoveryGeneration
+    val tokenSnapshot = resolveTokenCounter.get()
     val positionMs = max(0L, getPositionMs())
-    val metadataSnapshot = currentMetadata.copy()
-    val likedSnapshot = liked
     Log.w(TAG, "native recover playback error code=${error.errorCode} songId=$songId")
-
-    val myToken = resolveTokenCounter.incrementAndGet()
+    emitPlaybackState(true)
     urlResolver.clear(songId)
     urlResolver.submitResolve(songId) { url ->
       playbackHandler.post {
-        if (player == null || myToken != resolveTokenCounter.get()) return@post
-        if (url.isNullOrEmpty()) {
-          emitError(error.errorCode, error.message)
-          updateNotification()
-          return@post
+        if (!canContinueRecovery(generation, tokenSnapshot) || currentMetadata.songId != songId) return@post
+        recoveryInFlight = false
+        if (url.isNullOrEmpty() || !applyRecoveredUrl(url, positionMs)) {
+          handlePlaybackFailure(error.errorCode, error.message)
         }
-        metadataSnapshot.url = url
-        currentSource = url
-        currentMetadata = metadataSnapshot.copy()
-        playbackQueue.updateTrackUrl(songId, url)
-        liked = likedSnapshot
-        clearPendingSeek()
-        durationCalibratedForSource = ""
-        player?.setMediaItem(buildMediaItem(url, metadataSnapshot))
-        player?.prepare()
-        if (positionMs > 0) {
-          player?.seekTo(positionMs)
-          beginPendingSeek(positionMs)
-        }
-        player?.play()
-        updateNotification()
-        emitPlaybackState(true)
-        emitProgressChanged()
-        // 不再清零 nativeRecoveryAttempts：错误反复出现时保留次数约束，
-        // 防止无限重建循环；新曲开始播放时由 playFromQueue / preloadFromQueue 重置
-        prefetchUpcomingUrls()
       }
     }
+    return true
+  }
+
+  /** 按最新播放意图与元数据从断点重建媒体项，不再无条件调用 play()。 */
+  private fun applyRecoveredUrl(
+    url: String,
+    positionMs: Long,
+  ): Boolean {
+    val p = player ?: return false
+    val metadata = currentMetadata.copy().apply { this.url = url }
+    try {
+      clearPendingSeek()
+      durationCalibratedForSource = ""
+      p.setMediaItem(buildMediaItem(url, metadata), positionMs)
+      p.prepare()
+      if (positionMs > 0) beginPendingSeek(positionMs)
+    } catch (e: Exception) {
+      Log.w(TAG, "rebuild media item failed", e)
+      return false
+    }
+    currentSource = url
+    currentMetadata = metadata
+    playbackQueue.updateTrackUrl(metadata.songId, url)
+    failedOfficialUrl = null
+    updateNotification()
+    emitPlaybackState(true)
+    emitProgressChanged()
+    prefetchUpcomingUrls()
     return true
   }
 
