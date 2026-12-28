@@ -31,6 +31,18 @@ import type {
 import { decodeKrc } from "./lyric/krc";
 import { decryptQrc } from "./lyric/qrc";
 import {
+  TTML_SEARCH_CACHE_PLATFORM,
+  buildMirrorTtmlUrl,
+  buildOfficialTtmlGetPath,
+  buildOfficialTtmlSearchPath,
+  buildTtmlSearchCandidates,
+  extractOfficialTtmlLyrics,
+  extractOfficialTtmlSearchItems,
+  requestOfficialTtml,
+  resolveTtmlMirrorTemplate,
+  ttmlCachePlatformKey,
+} from "./lyric/ttml";
+import {
   getSystemConfigStore as sharedGetSystemConfigStore,
   replaceSystemConfigStore as sharedReplaceSystemConfigStore,
   resetSystemConfigStore as sharedResetSystemConfigStore,
@@ -44,28 +56,14 @@ import { createTogetherApi } from "./together";
 const DEFAULT_PORT = Number(process.env["SP_API_PORT"] || process.env["VITE_SERVER_PORT"] || 6688);
 // Vite dev 模式下监听 0.0.0.0，局域网设备可访问；真机打包由 nodejs-mobile 自行管理
 const DEFAULT_HOST = process.env["SP_API_HOST"] || "0.0.0.0";
-const DEFAULT_AMLL_DB_SERVER =
-  process.env["SP_AMLL_DB_SERVER"] || "https://amlldb.bikonoo.com/%p/%s.ttml";
+const DEFAULT_AMLL_DB_SERVER = process.env["SP_AMLL_DB_SERVER"] || "";
 
 /**
- * 校验请求自带的 AMLL DB 模板地址：仅接受 http(s) 且非私网 host，
- * 不合法时回落默认服务，防止被当作 SSRF 跳板探测内网。
+ * 解析 AMLL 服务配置：返回空字符串表示走官方 API，非空为自定义镜像模板；
+ * 仅接受公网 http(s) 且含 %s 的模板，防止 SSRF 与无法按 ID 查询的无效配置。
  */
-const resolveTtmlServerTemplate = (server: unknown): string => {
-  if (typeof server !== "string" || !server) return DEFAULT_AMLL_DB_SERVER;
-  try {
-    const parsed = new URL(server);
-    if (
-      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
-      !isPrivateDevHost(parsed.hostname)
-    ) {
-      return server;
-    }
-  } catch {
-    /* 非法 URL，回落默认 */
-  }
-  return DEFAULT_AMLL_DB_SERVER;
-};
+const resolveTtmlServerTemplate = (server: unknown): string =>
+  resolveTtmlMirrorTemplate(server, DEFAULT_AMLL_DB_SERVER, isPrivateDevHost);
 const ALLOWED_HEADERS =
   "Content-Type, Authorization, X-Requested-With, Accept, Origin, Range, X-SPlayer-Cookie";
 const EMBEDDED_API_READY_EVENT = "embedded-api-ready";
@@ -185,7 +183,6 @@ const buildHttpsUrl = (hostCodes: number[], path: string) =>
   `https://${decodeAscii(hostCodes)}${path}`;
 const PLATFORM_A_ID = decodeAscii([113, 113, 109, 117, 115, 105, 99]);
 const PLATFORM_B_ID = decodeAscii([107, 117, 103, 111, 117]);
-const PLATFORM_A_DB_PATH = decodeAscii([113, 113, 45, 108, 121, 114, 105, 99, 115]);
 const PROVIDER_A_API_URL = buildHttpsUrl(
   [117, 46, 121, 46, 113, 113, 46, 99, 111, 109],
   "/cgi-bin/musicu.fcg",
@@ -1433,7 +1430,9 @@ const requestJson = <T>(
         }
         if (status !== 200) {
           response.resume();
-          reject(new Error(`HTTP ${status}`));
+          const httpError = new Error(`HTTP ${status}`) as Error & { statusCode?: number };
+          httpError.statusCode = status;
+          reject(httpError);
           return;
         }
         const chunks: Buffer[] = [];
@@ -1679,6 +1678,56 @@ const getMatchedLyricId = async (
   }
   setL1Cache(cacheKey, null, 30000); // 30s negative cache
   return undefined;
+};
+
+type CachedTtmlResult = string | "negative" | null;
+
+/** 读取 TTML 缓存：返回正文、"negative"（确认未命中）或 null（未缓存） */
+const readCachedTtml = async (platformKey: string, cacheId: string): Promise<CachedTtmlResult> => {
+  const cacheKey = `ttml:${platformKey}:${cacheId}`;
+  const l1 = getL1Cache<{ status: "hit" | "negative"; content?: string }>(cacheKey);
+  if (l1?.status === "hit" && l1.content) return l1.content;
+  if (l1?.status === "negative") return "negative";
+
+  const res = await callKotlinCacheDb<{
+    status: "hit" | "negative" | "miss";
+    content?: string;
+  }>(
+    `/api/cache/db/ttml/get?platform=${encodeURIComponent(platformKey)}&id=${encodeURIComponent(cacheId)}`,
+  );
+  if (res?.status === "hit" && res.content) {
+    setL1Cache(cacheKey, { status: "hit", content: res.content });
+    return res.content;
+  }
+  if (res?.status === "negative") {
+    setL1Cache(cacheKey, { status: "negative" });
+    return "negative";
+  }
+  return null;
+};
+
+/** 写入 TTML 缓存：content 非空写正缓存，null 写负缓存（仅确认未命中时调用） */
+const writeCachedTtml = async (
+  platformKey: string,
+  cacheId: string,
+  content: string | null,
+): Promise<void> => {
+  const cacheKey = `ttml:${platformKey}:${cacheId}`;
+  if (content) {
+    setL1Cache(cacheKey, { status: "hit", content });
+    await callKotlinCacheDb("/api/cache/db/ttml/set", {
+      platform: platformKey,
+      id: cacheId,
+      content,
+    });
+  } else {
+    setL1Cache(cacheKey, { status: "negative" });
+    await callKotlinCacheDb("/api/cache/db/ttml/set", {
+      platform: platformKey,
+      id: cacheId,
+      content: null,
+    });
+  }
 };
 
 const getCachedLyric = async (
@@ -3150,27 +3199,19 @@ export const startEmbeddedApiServer = async () => {
               sendJson(request, response, 200, { ok: false, error: "missing track or platform" });
               return;
             }
-            // AMLL DB 仅 netease 与 provider-a 有索引
-            const platformPath =
-              platform === "netease"
-                ? "ncm-lyrics"
-                : platform === PLATFORM_A_ID
-                  ? PLATFORM_A_DB_PATH
-                  : null;
-            if (!platformPath) {
-              sendJson(request, response, 200, {
-                ok: false,
-                error: "platform not supported by AMLL DB",
-              });
-              return;
-            }
+            const sendTtmlHit = (content: string): void =>
+              sendJson(request, response, 200, { ok: true, data: content });
+            const dbPlatform = ttmlCachePlatformKey(platform);
+            const isHttp404 = (err: unknown): boolean =>
+              (err as { statusCode?: number } | null)?.statusCode === 404;
+
             const ids: string[] = [];
             const pushId = (value: unknown) => {
               const id = getStringValue(value);
               if (id && !ids.includes(id)) ids.push(id);
             };
             const matchedId = await getMatchedLyricId(track, platform);
-            // provider-a 的 mid 放前面，兼容早期 AMLL DB 文件命名
+            // qqmusic 的 mid 放前面，兼容早期 TTML 库文件命名
             if (platform === PLATFORM_A_ID && matchedId?.extra) {
               try {
                 const extra = JSON.parse(matchedId.extra) as { mid?: string };
@@ -3184,67 +3225,95 @@ export const startEmbeddedApiServer = async () => {
               pushId(track.extId);
             }
             pushId(matchedId?.platformId);
-            if (ids.length === 0) {
-              sendJson(request, response, 200, { ok: false, error: "missing track id" });
-              return;
-            }
-            const urlTemplate = resolveTtmlServerTemplate(server);
-            for (const id of ids) {
-              const cacheKey = `ttml:${platform}:${id}`;
-              const l1 = getL1Cache<{ status: "hit" | "negative" | "miss"; content?: string }>(
-                cacheKey,
-              );
-              if (l1 !== undefined) {
-                if (l1.status === "hit" && l1.content) {
-                  sendJson(request, response, 200, { ok: true, data: l1.content });
+
+            const mirrorTemplate = resolveTtmlServerTemplate(server);
+            if (mirrorTemplate) {
+              // 自定义镜像只支持按 ID 查询纯文本；拉取失败只写短 L1 负缓存，不污染 72h 持久负缓存
+              for (const id of ids) {
+                if (platform !== "netease" && platform !== PLATFORM_A_ID) break;
+                const cached = await readCachedTtml(dbPlatform, id);
+                if (cached === "negative") continue;
+                if (cached !== null) {
+                  sendTtmlHit(cached);
                   return;
                 }
-                if (l1.status === "negative") continue;
+                const text = await fetchText(buildMirrorTtmlUrl(mirrorTemplate, platform, id));
+                if (text !== null) {
+                  await writeCachedTtml(dbPlatform, id, text);
+                  sendTtmlHit(text);
+                  return;
+                }
+                setL1Cache(`ttml:${dbPlatform}:${id}`, { status: "negative" }, 30000);
               }
+            } else {
+              // 官方源：仅明确 404 写负缓存，超时/限流/5xx 不写持久负缓存以便后续重试
+              for (const id of ids) {
+                const getPath = buildOfficialTtmlGetPath(platform, id);
+                if (!getPath) break;
+                const cached = await readCachedTtml(dbPlatform, id);
+                if (cached === "negative") continue;
+                if (cached !== null) {
+                  sendTtmlHit(cached);
+                  return;
+                }
+                try {
+                  const content = extractOfficialTtmlLyrics(
+                    await requestOfficialTtml(requestJson, getPath),
+                  );
+                  await writeCachedTtml(dbPlatform, id, content);
+                  if (content) {
+                    sendTtmlHit(content);
+                    return;
+                  }
+                } catch (err) {
+                  if (isHttp404(err)) {
+                    await writeCachedTtml(dbPlatform, id, null);
+                  } else {
+                    console.warn("[embedded-api] official TTML get failed:", id, err);
+                  }
+                }
+              }
+            }
 
-              // 先查 SQLite 持久化缓存（含 72h 负缓存 TTL，对齐桌面端 ttml.ts）
-              const ttmlCacheRes = await callKotlinCacheDb<{
-                status: "hit" | "negative" | "miss";
-                content?: string;
-              }>(
-                `/api/cache/db/ttml/get?platform=${encodeURIComponent(platform)}&id=${encodeURIComponent(id)}`,
-              );
-
-              if (ttmlCacheRes) {
-                setL1Cache(cacheKey, ttmlCacheRes);
+            // 平台 ID 未命中或无可用 ID 时按歌名搜索官方库兜底，歌手与版本由本地打分过滤
+            const title = getTrackTitle(track);
+            if (title) {
+              // 复用曲目指纹（含专辑与时长桶），避免同名同歌手不同版本共享缓存串词
+              const fingerprint = buildTrackFingerprint(track);
+              if (fingerprint.length > 1) {
+                const cached = await readCachedTtml(TTML_SEARCH_CACHE_PLATFORM, fingerprint);
+                if (typeof cached === "string") {
+                  sendTtmlHit(cached);
+                  return;
+                }
+                if (cached !== "negative") {
+                  try {
+                    const items = extractOfficialTtmlSearchItems(
+                      await requestOfficialTtml(requestJson, buildOfficialTtmlSearchPath(title)),
+                    );
+                    const best = pickBestCandidate(buildTtmlSearchCandidates(items), track);
+                    const content = best
+                      ? extractOfficialTtmlLyrics(
+                          await requestOfficialTtml(
+                            requestJson,
+                            `get?id=${encodeURIComponent(best.candidate.extra)}`,
+                          ),
+                        )
+                      : null;
+                    await writeCachedTtml(TTML_SEARCH_CACHE_PLATFORM, fingerprint, content);
+                    if (content) {
+                      sendTtmlHit(content);
+                      return;
+                    }
+                  } catch (err) {
+                    if (isHttp404(err)) {
+                      await writeCachedTtml(TTML_SEARCH_CACHE_PLATFORM, fingerprint, null);
+                    } else {
+                      console.warn("[embedded-api] official TTML search failed:", title, err);
+                    }
+                  }
+                }
               }
-
-              if (ttmlCacheRes?.status === "hit" && ttmlCacheRes.content) {
-                sendJson(request, response, 200, { ok: true, data: ttmlCacheRes.content });
-                return;
-              }
-              if (ttmlCacheRes?.status === "negative") {
-                // 负缓存：72h 内已确认 AMLL DB 没有此 id，跳过网络请求
-                continue;
-              }
-              // 与桌面端 ttml.ts 对齐：对 id 做 URL 编码，避免 provider-a mid 含特殊字符时拼接失败
-              const url = urlTemplate
-                .replace("%p", platformPath)
-                .replace("%s", encodeURIComponent(id));
-              const text = await fetchText(url);
-              if (text !== null) {
-                // 正缓存：写入 TTML 文本
-                setL1Cache(cacheKey, { status: "hit", content: text });
-                await callKotlinCacheDb("/api/cache/db/ttml/set", {
-                  platform,
-                  id,
-                  content: text,
-                });
-                sendJson(request, response, 200, { ok: true, data: text });
-                return;
-              }
-              // 负缓存：标记此 id 在 AMLL DB 不存在，72h 内不再请求
-              setL1Cache(cacheKey, { status: "negative", content: undefined });
-              await callKotlinCacheDb("/api/cache/db/ttml/set", {
-                platform,
-                id,
-                content: null,
-              });
             }
             sendJson(request, response, 200, { ok: false, error: "TTML not found" });
             return;
