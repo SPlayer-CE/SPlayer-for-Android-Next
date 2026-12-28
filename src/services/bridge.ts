@@ -3007,14 +3007,21 @@ const bridge = {
         : electronApi().plugins.setSetting(id, key, value),
     checkUpdate: (id: string) =>
       isAndroid
-        ? unsupportedPluginMethod("checkUpdate", { ok: false, hasUpdate: false })
+        ? apiPost<{
+            ok: boolean;
+            hasUpdate: boolean;
+            plugin?: PluginInfo;
+            error?: string;
+          }>("/api/plugins/checkUpdate", { id })
         : electronApi().plugins.checkUpdate(id),
     applyUpdate: (id: string) =>
       isAndroid
-        ? unsupportedPluginMethod("applyUpdate", {
-            ok: false,
-            error: "PLUGIN_UPDATE_NOT_SUPPORTED_ON_ANDROID",
-          })
+        ? apiPost<{
+            ok: boolean;
+            plugin?: PluginInfo;
+            error?: string;
+            fallbackUrl?: string;
+          }>("/api/plugins/applyUpdate", { id })
         : electronApi().plugins.applyUpdate(id),
     resolveUrl: (args: PluginResolveUrlArgs) =>
       isAndroid
