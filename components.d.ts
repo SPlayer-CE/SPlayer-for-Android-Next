@@ -222,6 +222,7 @@ declare module 'vue' {
     LoginPhoneDialog: typeof import('./src/components/modals/LoginPhoneDialog.vue')['default']
     LyricActions: typeof import('./src/components/player/FullPlayer/shared/LyricActions.vue')['default']
     LyricFormatOrderConfig: typeof import('./src/components/settings/custom/LyricFormatOrderConfig.vue')['default']
+    LyricMatchDialog: typeof import('./src/components/modals/LyricMatchDialog.vue')['default']
     Lyrics: typeof import('./src/components/player/Lyrics/index.vue')['default']
     LyricSourceOrderConfig: typeof import('./src/components/settings/custom/LyricSourceOrderConfig.vue')['default']
     McpConfigDialog: typeof import('./src/components/settings/custom/McpConfigDialog.vue')['default']

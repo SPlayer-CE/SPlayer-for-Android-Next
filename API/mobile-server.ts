@@ -28,6 +28,14 @@ import type {
   TopArtist,
   TopTrack,
 } from "../shared/types/stats";
+import type {
+  LyricCandidateTag,
+  LyricManualMatch,
+  LyricMatchSource,
+  LyricSearchCandidate,
+} from "../shared/types/lyrics";
+import { ManualMatchStore, buildManualMatchKey } from "./lyric/manualMatch";
+import { lyricManualMatchFilePath } from "./runtime-paths";
 import { decodeKrc } from "./lyric/krc";
 import { decryptQrc } from "./lyric/qrc";
 import {
@@ -1655,6 +1663,8 @@ const setL1Cache = <T>(key: string, value: T, ttlMs = 5 * 60 * 1000): void => {
   }
 };
 
+const manualMatchStore = new ManualMatchStore(lyricManualMatchFilePath);
+
 const getMatchedLyricId = async (
   track: JsonObject,
   platform: string,
@@ -2260,12 +2270,10 @@ const simplifyProviderAKeyword = (keyword: string): string =>
     .trim()
     .slice(0, 60);
 
-const searchProviderALyricByTrack = async (track: JsonObject) => {
-  const cachedId = await getMatchedLyricId(track, PLATFORM_A_ID);
-  if (cachedId) return fetchProviderALyricById(cachedId.platformId);
-
-  const keyword = buildLyricSearchKeyword(track);
-  if (!keyword) return null;
+/** 按关键词拉取 QQ 音乐歌曲候选，长关键词被上游拒绝时用简化关键词重试一次 */
+const searchProviderACandidates = async (
+  keyword: string,
+): Promise<LyricCandidate<{ id: string; mid: string }>[]> => {
   // 内层搜索：同一关键词只调一次上游，主关键词与简化关键词各走一次
   const runSearch = (query: string) =>
     callProviderAApi<{ body?: { item_song?: ProviderASong[] } }>(
@@ -2291,30 +2299,38 @@ const searchProviderALyricByTrack = async (track: JsonObject) => {
         page_id: 1,
       },
     );
+  let data: Awaited<ReturnType<typeof runSearch>>;
   try {
-    let data: Awaited<ReturnType<typeof runSearch>>;
-    try {
-      data = await runSearch(keyword);
-    } catch (err) {
-      // 长关键词被上游拒（inner=2001）时用简化关键词重试一次，其他错误直接上抛
-      const simplified = simplifyProviderAKeyword(keyword);
-      if (
-        !simplified ||
-        simplified === keyword ||
-        !(err instanceof Error) ||
-        !err.message.includes("inner=2001")
-      ) {
-        throw err;
-      }
-      console.info(`[embedded-api] provider-a retry simplified "${simplified}"`);
-      data = await runSearch(simplified);
+    data = await runSearch(keyword);
+  } catch (err) {
+    const simplified = simplifyProviderAKeyword(keyword);
+    if (
+      !simplified ||
+      simplified === keyword ||
+      !(err instanceof Error) ||
+      !err.message.includes("inner=2001")
+    ) {
+      throw err;
     }
-    const songs = Array.isArray(data.body?.item_song) ? data.body.item_song : [];
-    const candidates = songs
-      .map(toProviderACandidate)
-      .filter(
-        (candidate): candidate is LyricCandidate<{ id: string; mid: string }> => candidate !== null,
-      );
+    console.info(`[embedded-api] provider-a retry simplified "${simplified}"`);
+    data = await runSearch(simplified);
+  }
+  const songs = Array.isArray(data.body?.item_song) ? data.body.item_song : [];
+  return songs
+    .map(toProviderACandidate)
+    .filter(
+      (candidate): candidate is LyricCandidate<{ id: string; mid: string }> => candidate !== null,
+    );
+};
+
+const searchProviderALyricByTrack = async (track: JsonObject) => {
+  const cachedId = await getMatchedLyricId(track, PLATFORM_A_ID);
+  if (cachedId) return fetchProviderALyricById(cachedId.platformId);
+
+  const keyword = buildLyricSearchKeyword(track);
+  if (!keyword) return null;
+  try {
+    const candidates = await searchProviderACandidates(keyword);
     const best = pickBestCandidate(candidates, track);
     console.info(
       `[embedded-api] provider-a fuzzy "${keyword}" -> ${candidates.length} hits, best=${best?.candidate.name ?? "none"}`,
@@ -2537,12 +2553,21 @@ const fetchProviderBLyricByHash = async (hash: string, name = "", durationMs?: n
 
 const searchProviderBLyricByTrack = async (track: JsonObject) => {
   const cachedHash = await getMatchedLyricId(track, PLATFORM_B_ID);
-  if (cachedHash)
+  if (cachedHash) {
+    let cachedMeta: { name?: string; duration?: number } = {};
+    if (cachedHash.extra) {
+      try {
+        cachedMeta = JSON.parse(cachedHash.extra) as { name?: string; duration?: number };
+      } catch {
+        /* extra 非 JSON 时忽略 */
+      }
+    }
     return fetchProviderBLyricByHash(
       cachedHash.platformId,
-      getTrackTitle(track),
-      getTrackDuration(track),
+      cachedMeta.name || getTrackTitle(track),
+      cachedMeta.duration ?? getTrackDuration(track),
     );
+  }
 
   const keyword = buildLyricSearchKeyword(track);
   if (!keyword) return null;
@@ -3147,7 +3172,7 @@ export const startEmbeddedApiServer = async () => {
             const { platform, id, track } = body as {
               platform?: string;
               id?: string;
-              track?: Record<string, unknown>;
+              track?: JsonObject;
             };
             if (platform === "netease") {
               if (pathname === "/api/lyrics/matchById" && id) {
@@ -3173,7 +3198,11 @@ export const startEmbeddedApiServer = async () => {
             }
             if (platform === PLATFORM_B_ID) {
               if (pathname === "/api/lyrics/matchById" && id) {
-                const lyric = await fetchProviderBLyricByHash(id);
+                const lyric = await fetchProviderBLyricByHash(
+                  id,
+                  track ? getTrackTitle(track) : "",
+                  track ? getTrackDuration(track) : undefined,
+                );
                 sendJson(request, response, 200, { ok: true, data: lyric });
                 return;
               } else if (pathname === "/api/lyrics/matchByQuery" && track) {
@@ -3199,8 +3228,8 @@ export const startEmbeddedApiServer = async () => {
               sendJson(request, response, 200, { ok: false, error: "missing track or platform" });
               return;
             }
-            const sendTtmlHit = (content: string): void =>
-              sendJson(request, response, 200, { ok: true, data: content });
+            const sendTtmlHit = (content: string, matchType: "id" | "mirror" | "search"): void =>
+              sendJson(request, response, 200, { ok: true, data: content, matchType });
             const dbPlatform = ttmlCachePlatformKey(platform);
             const isHttp404 = (err: unknown): boolean =>
               (err as { statusCode?: number } | null)?.statusCode === 404;
@@ -3234,13 +3263,13 @@ export const startEmbeddedApiServer = async () => {
                 const cached = await readCachedTtml(dbPlatform, id);
                 if (cached === "negative") continue;
                 if (cached !== null) {
-                  sendTtmlHit(cached);
+                  sendTtmlHit(cached, "mirror");
                   return;
                 }
                 const text = await fetchText(buildMirrorTtmlUrl(mirrorTemplate, platform, id));
                 if (text !== null) {
                   await writeCachedTtml(dbPlatform, id, text);
-                  sendTtmlHit(text);
+                  sendTtmlHit(text, "mirror");
                   return;
                 }
                 setL1Cache(`ttml:${dbPlatform}:${id}`, { status: "negative" }, 30000);
@@ -3253,7 +3282,7 @@ export const startEmbeddedApiServer = async () => {
                 const cached = await readCachedTtml(dbPlatform, id);
                 if (cached === "negative") continue;
                 if (cached !== null) {
-                  sendTtmlHit(cached);
+                  sendTtmlHit(cached, "id");
                   return;
                 }
                 try {
@@ -3262,7 +3291,7 @@ export const startEmbeddedApiServer = async () => {
                   );
                   await writeCachedTtml(dbPlatform, id, content);
                   if (content) {
-                    sendTtmlHit(content);
+                    sendTtmlHit(content, "id");
                     return;
                   }
                 } catch (err) {
@@ -3283,7 +3312,7 @@ export const startEmbeddedApiServer = async () => {
               if (fingerprint.length > 1) {
                 const cached = await readCachedTtml(TTML_SEARCH_CACHE_PLATFORM, fingerprint);
                 if (typeof cached === "string") {
-                  sendTtmlHit(cached);
+                  sendTtmlHit(cached, "search");
                   return;
                 }
                 if (cached !== "negative") {
@@ -3302,7 +3331,7 @@ export const startEmbeddedApiServer = async () => {
                       : null;
                     await writeCachedTtml(TTML_SEARCH_CACHE_PLATFORM, fingerprint, content);
                     if (content) {
-                      sendTtmlHit(content);
+                      sendTtmlHit(content, "search");
                       return;
                     }
                   } catch (err) {
@@ -3322,6 +3351,253 @@ export const startEmbeddedApiServer = async () => {
             sendJson(request, response, 200, { ok: false, error: "TTML fetch error" });
             return;
           }
+        }
+
+        if (pathname === "/api/lyrics/fetchTTMLById") {
+          try {
+            const { id } = body as { id?: string };
+            if (!id) {
+              sendJson(request, response, 200, { ok: false, error: "missing id" });
+              return;
+            }
+            const platformKey = "v2_manual";
+            const cached = await readCachedTtml(platformKey, id);
+            if (typeof cached === "string") {
+              sendJson(request, response, 200, { ok: true, data: cached });
+              return;
+            }
+            const content = extractOfficialTtmlLyrics(
+              await requestOfficialTtml(requestJson, `get?id=${encodeURIComponent(id)}`),
+            );
+            if (content) {
+              await writeCachedTtml(platformKey, id, content);
+              sendJson(request, response, 200, { ok: true, data: content });
+              return;
+            }
+          } catch (error) {
+            console.warn("[embedded-api] fetchTTMLById failed:", error);
+          }
+          sendJson(request, response, 200, { ok: false, error: "TTML not found" });
+          return;
+        }
+
+        if (pathname === "/api/lyrics/searchCandidates") {
+          try {
+            const { platform, keyword, track } = body as {
+              platform?: LyricMatchSource;
+              keyword?: string;
+              track?: JsonObject;
+            };
+            const query = typeof keyword === "string" ? keyword.trim() : "";
+            if (!track || (!query && platform !== "ttml")) {
+              sendJson(request, response, 200, { ok: false, error: "missing keyword or track" });
+              return;
+            }
+
+            let raw: LyricCandidate<{ id: string; mid?: string }>[] = [];
+            if (platform === "netease") {
+              const searchResult = await callNeteaseApi(
+                "search",
+                { keywords: query, limit: 20, type: 1 },
+                {},
+                request,
+              );
+              const searchBody = (searchResult.body ?? {}) as {
+                result?: { songs?: NeteaseSong[] };
+              };
+              const songs = Array.isArray(searchBody.result?.songs) ? searchBody.result.songs : [];
+              raw = songs
+                .map(toNeteaseCandidate)
+                .filter((c): c is LyricCandidate<{ id: string }> => c !== null);
+            } else if (platform === PLATFORM_A_ID) {
+              raw = await searchProviderACandidates(query);
+            } else if (platform === PLATFORM_B_ID) {
+              const kgCandidates = await searchProviderBLyricCandidates(query);
+              raw = kgCandidates.map((c) => ({
+                name: c.name,
+                artist: c.artist,
+                album: c.album,
+                duration: c.duration,
+                extra: { id: c.extra.hash },
+              }));
+            } else if (platform === "ttml") {
+              const title = getTrackTitle(track);
+              const defaultQuery = [
+                title,
+                ...(
+                  (Array.isArray(track.artists) ? track.artists : []) as Array<{
+                    name?: unknown;
+                  }>
+                ).map((a) => getStringValue(a?.name)),
+              ]
+                .filter(Boolean)
+                .join(" ")
+                .trim();
+              const fetchItems = async (q: string): Promise<unknown[]> =>
+                q
+                  ? extractOfficialTtmlSearchItems(
+                      await requestOfficialTtml(requestJson, buildOfficialTtmlSearchPath(q)),
+                    )
+                  : [];
+              // AMLL musicName 不支持「歌名 歌手」分词；未改默认词时回退原曲纯歌名，手动改词时取首段词回退
+              const fallbackQuery = query === defaultQuery ? title : (query.split(/\s+/)[0] ?? "");
+              const queries = Array.from(new Set([query, fallbackQuery].filter(Boolean)));
+              let items: unknown[] = [];
+              for (const q of queries) {
+                items = await fetchItems(q);
+                if (items.length > 0) break;
+              }
+              const ttmlCandidates = buildTtmlSearchCandidates(items);
+              // 同一 AMLL 条目的多个歌名别名去重，优先保留与歌名一致的别名
+              const trackTitle = normalizeText(title);
+              const byId = new Map<string, LyricCandidate<{ id: string }>>();
+              for (const c of ttmlCandidates) {
+                const existing = byId.get(c.extra);
+                if (!existing || normalizeText(c.name) === trackTitle) {
+                  byId.set(c.extra, {
+                    name: c.name,
+                    artist: c.artist,
+                    album: c.album,
+                    extra: { id: c.extra },
+                  });
+                }
+              }
+              raw = Array.from(byId.values());
+            } else {
+              sendJson(request, response, 200, { ok: false, error: "unsupported platform" });
+              return;
+            }
+
+            const best = pickBestCandidate(raw, track);
+            const bestId = best?.candidate.extra.id;
+            const trackName = normalizeText(getTrackTitle(track));
+            const trackArtist = normalizeText(getTrackArtist(track));
+            const trackDuration = getTrackDuration(track);
+            let autoMatchedId: string | undefined;
+            if (platform !== "ttml") {
+              autoMatchedId = (await getMatchedLyricId(track, platform))?.platformId;
+            } else {
+              // TTML 自动流程按平台 ID 拉取，候选条目无直接 autoMatched 映射
+              autoMatchedId = undefined;
+            }
+
+            const data: LyricSearchCandidate[] = raw.map((c) => {
+              const tags: LyricCandidateTag[] = [];
+              const candName = normalizeText(c.name);
+              const candArtist = normalizeText(c.artist);
+              if (
+                candName &&
+                trackName &&
+                (candName === trackName || bothContains(candName, trackName))
+              ) {
+                tags.push("name");
+              }
+              if (
+                candArtist &&
+                trackArtist &&
+                (candArtist === trackArtist || bothContains(candArtist, trackArtist))
+              ) {
+                tags.push("artist");
+              }
+              if (durationClose(c.duration, trackDuration)) tags.push("duration");
+              return {
+                platform,
+                id: c.extra.id,
+                name: c.name,
+                artist: c.artist,
+                album: c.album,
+                duration: c.duration,
+                tags,
+                best: c.extra.id === bestId,
+                autoMatched: autoMatchedId !== undefined && c.extra.id === autoMatchedId,
+              };
+            });
+            // 自动命中与吻合度高的排前面，同分保持搜索原序（sort 在现代 V8 稳定）
+            data.sort((a, b) => {
+              if (a.best !== b.best) return a.best ? -1 : 1;
+              if (a.autoMatched !== b.autoMatched) return a.autoMatched ? -1 : 1;
+              return b.tags.length - a.tags.length;
+            });
+            sendJson(request, response, 200, { ok: true, data });
+          } catch (error) {
+            console.error("[embedded-api] searchCandidates failed", error);
+            sendJson(request, response, 200, { ok: false, error: "search candidates failed" });
+          }
+          return;
+        }
+
+        if (pathname === "/api/lyrics/getManualMatch") {
+          const { track } = body as { track?: JsonObject };
+          const key =
+            track && typeof track.id !== "undefined"
+              ? buildManualMatchKey(String(track.source ?? ""), String(track.id))
+              : "";
+          sendJson(request, response, 200, {
+            ok: true,
+            data: key ? manualMatchStore.get(key) : null,
+          });
+          return;
+        }
+
+        if (pathname === "/api/lyrics/setManualMatch") {
+          const { track, match } = body as { track?: JsonObject; match?: LyricManualMatch };
+          if (!track || track.id === undefined || !match?.id || !match.platform) {
+            sendJson(request, response, 200, { ok: false, error: "invalid manual match" });
+            return;
+          }
+          try {
+            manualMatchStore.set(
+              buildManualMatchKey(String(track.source ?? ""), String(track.id)),
+              {
+                platform: match.platform,
+                id: String(match.id),
+                name: String(match.name ?? ""),
+                artist: String(match.artist ?? ""),
+                duration: typeof match.duration === "number" ? match.duration : undefined,
+              },
+            );
+            sendJson(request, response, 200, { ok: true });
+          } catch (error) {
+            console.error("[embedded-api] setManualMatch failed", error);
+            sendJson(request, response, 200, { ok: false, error: "save failed" });
+          }
+          return;
+        }
+
+        if (pathname === "/api/lyrics/clearManualMatch") {
+          const { track } = body as { track?: JsonObject };
+          if (track && track.id !== undefined) {
+            try {
+              manualMatchStore.clear(
+                buildManualMatchKey(String(track.source ?? ""), String(track.id)),
+              );
+            } catch (error) {
+              console.error("[embedded-api] clearManualMatch failed", error);
+              sendJson(request, response, 200, { ok: false, error: "clear failed" });
+              return;
+            }
+          }
+          sendJson(request, response, 200, { ok: true });
+          return;
+        }
+
+        if (pathname === "/api/lyrics/rememberMatch") {
+          const { track, platform, id, meta } = body as {
+            track?: JsonObject;
+            platform?: string;
+            id?: string;
+            meta?: { name?: string; duration?: number };
+          };
+          if (track && platform && id) {
+            await setMatchedLyricId(
+              track,
+              platform,
+              id,
+              meta ? { name: meta.name, duration: meta.duration } : undefined,
+            );
+          }
+          sendJson(request, response, 200, { ok: true });
+          return;
         }
 
         // matchLocalTTML 在 Android 上暂不支持（无文件系统访问）
