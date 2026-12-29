@@ -1002,6 +1002,7 @@
       "label": "Online Audio Quality",
       "description": "Preferred quality for online tracks; the actual level depends on what your account supports",
       "switchTitle": "Switch Quality",
+      "preferred": "Preferred {level} · Checkmark shows current quality",
       "switchHint": "Subject to your account permissions",
       "unsupportedHint": "Quality switching is not supported for this track",
       "lq": "Standard (LQ)",
