@@ -1475,7 +1475,7 @@ class AndroidDownloadManager {
       let format = req.declaredFormat;
       let size = req.declaredSize;
 
-      // 如果请求未预解析 URL（或者来源为 netease 且未标记已解析），使用 Kotlin 端解析
+      // 如果请求未预解析 URL，先对 netease 走 Kotlin 端解析；非 netease（QM/KG/流媒体）或回落则复用前端下载源解析
       if (!downloadUrl && req.track.source === "netease" && isAndroidNative) {
         console.log(
           "[AndroidDownloadManager] Resolving download URL for track",
@@ -1483,8 +1483,30 @@ class AndroidDownloadManager {
           "quality",
           nextTask.qualityLevel,
         );
-        const resolved = await this.resolveDownloadUrl(req.track.id, nextTask.qualityLevel);
+        const resolved = await this.resolveDownloadUrl(
+          req.track.id,
+          nextTask.qualityLevel,
+          Boolean(req.usePlaybackForDownload),
+        );
         if (resolved) {
+          downloadUrl = resolved.url;
+          format = resolved.format || format;
+          size = resolved.size || size;
+          req.url = downloadUrl;
+          req.declaredFormat = format;
+          req.declaredSize = size;
+          this.requests.set(req.taskId, req);
+        }
+      }
+
+      if (!downloadUrl) {
+        const { resolveDownloadSource } = await import("@/services/download/source");
+        const resolved = await resolveDownloadSource(
+          req.track,
+          nextTask.qualityLevel,
+          Boolean(req.usePlaybackForDownload),
+        );
+        if (resolved?.url) {
           downloadUrl = resolved.url;
           format = resolved.format || format;
           size = resolved.size || size;
@@ -1495,6 +1517,7 @@ class AndroidDownloadManager {
         } else {
           console.warn(
             "[AndroidDownloadManager] Failed to resolve download URL for track",
+            req.track.source,
             req.track.id,
           );
           throw new Error("URL_RESOLVE_FAILED");

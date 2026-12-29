@@ -61,6 +61,21 @@ import { handleAndroidPluginRoute } from "./plugins/android-routes";
 import { androidPluginRegistry } from "./plugins/android-registry";
 import { createSocialApi } from "./social";
 import { createTogetherApi } from "./together";
+import { parseCookieString, stripHeaderLineBreaks } from "./apis/http";
+import {
+  callKugou,
+  cancelKugouQrLogin,
+  clearKugouCache,
+  clearKugouSession,
+  saveKugouLogin,
+} from "./apis/kugou";
+import { callQQMusic, clearQQMusicCookies, replaceQQMusicCookies } from "./apis/qqmusic";
+import {
+  normalizeKugouCommentPage,
+  normalizeQQMusicCommentPage,
+  type KugouCommentBody,
+  type QQMusicCommentBody,
+} from "./apis/comments";
 
 const DEFAULT_PORT = Number(process.env["SP_API_PORT"] || process.env["VITE_SERVER_PORT"] || 6688);
 // Vite dev 模式下监听 0.0.0.0，局域网设备可访问；真机打包由 nodejs-mobile 自行管理
@@ -1070,6 +1085,10 @@ const handleConfigRoute = (
       return true;
     }
     writeConfigFile(getSystemConfigStore());
+    if (keyPath === "system.kugouLoginVersion" || keyPath === "system") {
+      cancelKugouQrLogin();
+      clearKugouCache();
+    }
     sendJson(request, response, 200, { ok: true });
     return true;
   }
@@ -1080,6 +1099,10 @@ const handleConfigRoute = (
       sendJson(request, response, 400, { ok: false, error: "invalid keyPath" });
       return true;
     }
+    if (!keyPath || keyPath === "system" || keyPath === "system.kugouLoginVersion") {
+      cancelKugouQrLogin();
+      clearKugouCache();
+    }
     sendJson(request, response, 200, { ok: true });
     return true;
   }
@@ -1088,6 +1111,8 @@ const handleConfigRoute = (
     replaceSystemConfigStore(
       Object.prototype.hasOwnProperty.call(body, "config") ? body.config : body,
     );
+    cancelKugouQrLogin();
+    clearKugouCache();
     sendJson(request, response, 200, { ok: true });
     return true;
   }
@@ -1199,9 +1224,10 @@ const persistNeteaseSession = (cookie: string): void => {
 };
 
 const setNeteaseSessionCookie = (cookie: string): void => {
-  if (neteaseSessionCookie === cookie) return;
-  neteaseSessionCookie = cookie;
-  persistNeteaseSession(cookie);
+  const sanitized = stripHeaderLineBreaks(cookie);
+  if (neteaseSessionCookie === sanitized) return;
+  neteaseSessionCookie = sanitized;
+  persistNeteaseSession(sanitized);
 };
 
 /** 一起听房间与私信只读当前登录态；Cookie 变化时由各自服务自行释放。 */
@@ -2184,7 +2210,9 @@ const pickProviderAFormatted = (
 };
 
 const fetchProviderALyricById = async (id: string, mid?: string) => {
-  const cached = await getCachedLyric(PLATFORM_A_ID, id);
+  const normalizedId = id.trim();
+  if (!/^[1-9]\d*$/.test(normalizedId)) return null;
+  const cached = await getCachedLyric(PLATFORM_A_ID, normalizedId);
   if (cached) return cached;
   try {
     const b64 = (text: unknown): string =>
@@ -2201,7 +2229,7 @@ const fetchProviderALyricById = async (id: string, mid?: string) => {
       roma: 1,
       roma_t: 0,
       singerName: b64(""),
-      songID: Number(id),
+      songID: Number(normalizedId),
       songName: b64(""),
       trans: 1,
       trans_t: 0,
@@ -2253,10 +2281,10 @@ const fetchProviderALyricById = async (id: string, mid?: string) => {
       romajiFormat: roma ? main.format : undefined,
       extra: mid ? { mid } : undefined,
     };
-    await setCachedLyric(PLATFORM_A_ID, id, result);
+    await setCachedLyric(PLATFORM_A_ID, normalizedId, result);
     return result;
   } catch (err) {
-    console.warn(`[embedded-api] provider-a lyric fetch failed for id=${id}:`, err);
+    console.warn(`[embedded-api] provider-a lyric fetch failed for id=${normalizedId}:`, err);
     return null;
   }
 };
@@ -2887,8 +2915,18 @@ export const startEmbeddedApiServer = async () => {
           sendJson(request, response, 403, { ok: false, error: "forbidden" });
           return;
         }
-        setNeteaseSessionCookie("");
-        socialApi.stop();
+        const { platform } = body as { platform?: string };
+        if (!platform || platform === "netease") {
+          setNeteaseSessionCookie("");
+          socialApi.stop();
+        } else if (platform === "qqmusic") {
+          clearQQMusicCookies();
+        } else if (platform === "kugou") {
+          clearKugouSession();
+        } else {
+          sendJson(request, response, 200, { ok: false, error: "unsupported platform" });
+          return;
+        }
         sendJson(request, response, 200, { ok: true });
         return;
       }
@@ -2899,16 +2937,38 @@ export const startEmbeddedApiServer = async () => {
           return;
         }
         const { platform, cookie } = body as { platform?: string; cookie?: string };
-        if (platform !== "netease") {
-          sendJson(request, response, 200, { ok: false, error: "unsupported platform" });
+        if (platform === "netease") {
+          if (!cookie?.includes("MUSIC_U")) {
+            sendJson(request, response, 200, { ok: false, error: "missing MUSIC_U" });
+            return;
+          }
+          setNeteaseSessionCookie(cookie);
+          sendJson(request, response, 200, { ok: true });
           return;
         }
-        if (!cookie?.includes("MUSIC_U")) {
-          sendJson(request, response, 200, { ok: false, error: "missing MUSIC_U" });
+        if (platform === "qqmusic") {
+          const parsed = parseCookieString(cookie);
+          const hasUin = Boolean(parsed.uin || parsed.wxuin || parsed.p_uin);
+          const hasKey = Boolean(parsed.qm_keyst || parsed.qqmusic_key);
+          if (!hasUin || !hasKey) {
+            sendJson(request, response, 200, { ok: false, error: "missing uin or key" });
+            return;
+          }
+          replaceQQMusicCookies(parsed);
+          sendJson(request, response, 200, { ok: true });
           return;
         }
-        setNeteaseSessionCookie(cookie);
-        sendJson(request, response, 200, { ok: true });
+        if (platform === "kugou") {
+          const parsed = parseCookieString(cookie);
+          if (!parsed.token || !parsed.userid || !/^[1-9]\d*$/.test(parsed.userid)) {
+            sendJson(request, response, 200, { ok: false, error: "missing token or valid userid" });
+            return;
+          }
+          saveKugouLogin(parsed);
+          sendJson(request, response, 200, { ok: true });
+          return;
+        }
+        sendJson(request, response, 200, { ok: false, error: "unsupported platform" });
         return;
       }
 
@@ -2921,7 +2981,7 @@ export const startEmbeddedApiServer = async () => {
         return;
       }
 
-      // ── /api/apis/call → 转发到 Netease API ──────────────────────────────────
+      // ── /api/apis/call → 转发到对应平台 API（NCM / QM / KG） ──────────────────
       if (pathname === "/api/apis/call") {
         if (!isAllowedLocalOrigin(getHeaderValue(request.headers.origin))) {
           sendJson(request, response, 403, { ok: false, error: "forbidden" });
@@ -2932,10 +2992,18 @@ export const startEmbeddedApiServer = async () => {
           name?: string;
           params?: Record<string, unknown>;
         };
-        if (platform === "netease" && name) {
+        if (name && (platform === "netease" || platform === "qqmusic" || platform === "kugou")) {
           try {
-            const result = await callNeteaseApi(name, params ?? {}, {}, request);
-            sendJson(request, response, 200, result);
+            if (platform === "netease") {
+              const result = await callNeteaseApi(name, params ?? {}, {}, request);
+              sendJson(request, response, 200, result);
+            } else if (platform === "qqmusic") {
+              const data = await callQQMusic(name, params ?? {});
+              sendJson(request, response, 200, { ok: true, data });
+            } else {
+              const data = await callKugou(name, params ?? {});
+              sendJson(request, response, 200, { ok: true, data });
+            }
           } catch (error: unknown) {
             console.error("[embedded-api] API call failed", platform, name, error);
             sendJson(request, response, 200, {
@@ -3190,7 +3258,16 @@ export const startEmbeddedApiServer = async () => {
             }
             if (platform === PLATFORM_A_ID) {
               if (pathname === "/api/lyrics/matchById" && id) {
-                const lyric = await fetchProviderALyricById(id);
+                const trimmedId = id.trim();
+                const trackExtId = track ? getStringValue(track.extId).trim() : "";
+                const isValidExtId = /^[1-9]\d*$/.test(trackExtId);
+                const isNumericSongId =
+                  /^[1-9]\d*$/.test(trimmedId) &&
+                  (trimmedId.length < 14 || trimmedId === trackExtId);
+                let lyric = isNumericSongId ? await fetchProviderALyricById(trimmedId) : null;
+                if (!lyric && track && (!isNumericSongId || !isValidExtId)) {
+                  lyric = await searchProviderALyricByTrack(track);
+                }
                 sendJson(request, response, 200, { ok: true, data: lyric });
                 return;
               } else if (pathname === "/api/lyrics/matchByQuery" && track) {
@@ -3615,22 +3692,48 @@ export const startEmbeddedApiServer = async () => {
       // ── 评论 ──────────────────────────────────────────────────────────────
       if (pathname === "/api/comments/sources") {
         sendJson(request, response, 200, [
-          { id: "builtin:netease", name: "NCM", kind: "builtin", platform: "netease" },
+          {
+            id: "builtin:netease",
+            name: "NCM",
+            kind: "builtin",
+            platform: "netease",
+            tabs: ["hot", "new"],
+          },
+          {
+            id: "builtin:qqmusic",
+            name: "QM",
+            kind: "builtin",
+            platform: "qqmusic",
+            tabs: ["hot", "new"],
+          },
+          {
+            id: "builtin:kugou",
+            name: "KG",
+            kind: "builtin",
+            platform: "kugou",
+            tabs: ["hot"],
+          },
         ]);
         return;
       }
 
       if (pathname === "/api/comments/get") {
         try {
-          const { sourceId, track, type, page, limit } = body as {
+          const { sourceId, track, type, page, limit, cursor } = body as {
             sourceId?: string;
             track?: JsonObject;
             type?: string;
             page?: number;
             limit?: number;
+            cursor?: string;
           };
 
-          if (sourceId !== "builtin:netease" || !track) {
+          if (
+            !track ||
+            (sourceId !== "builtin:netease" &&
+              sourceId !== "builtin:qqmusic" &&
+              sourceId !== "builtin:kugou")
+          ) {
             sendJson(request, response, 200, {
               ok: false,
               error: "unsupported source or missing track",
@@ -3641,10 +3744,118 @@ export const startEmbeddedApiServer = async () => {
           const pageNo = Math.max(1, Math.floor(Number(page) || 1));
           const pageLimit = Math.min(50, Math.max(1, Math.floor(Number(limit) || 20)));
           const commentType = type === "hot" ? "hot" : "new";
-
-          let neteaseId: string | null = null;
           const trackSource = getStringValue(track.source);
           const trackId = getStringValue(track.id);
+          const trackExtId = getStringValue(track.extId);
+
+          if (sourceId === "builtin:qqmusic") {
+            let qqMusicId: string | null = null;
+            if (trackSource === "qqmusic") {
+              if (/^[1-9]\d*$/.test(trackExtId)) {
+                qqMusicId = trackExtId;
+              } else if (/^[1-9]\d*$/.test(trackId) && trackId.length < 14) {
+                qqMusicId = trackId;
+              }
+            }
+            if (!qqMusicId) {
+              const keyword = buildLyricSearchKeyword(track);
+              if (keyword) {
+                const searchBody = await callQQMusic<{
+                  songs?: Array<{
+                    id?: string | number;
+                    name?: string;
+                    artist?: string;
+                    album?: string;
+                    duration?: number;
+                  }>;
+                }>("search", { keywords: keyword, type: 0, page: 1, limit: 20 });
+                const candidates: LyricCandidate<{ id: string }>[] = (searchBody.songs ?? [])
+                  .filter((song) => song.id !== undefined && /^[1-9]\d*$/.test(String(song.id)))
+                  .map((song) => ({
+                    name: song.name ?? "",
+                    artist: song.artist ?? "",
+                    album: song.album,
+                    duration: song.duration,
+                    extra: { id: String(song.id) },
+                  }));
+                qqMusicId = pickBestCandidate(candidates, track)?.candidate.extra.id ?? null;
+              }
+            }
+            if (!qqMusicId) {
+              sendJson(request, response, 200, {
+                ok: true,
+                data: { list: [], total: 0, page: pageNo, limit: pageLimit },
+              });
+              return;
+            }
+            const commentRes = await callQQMusic<QQMusicCommentBody>("comment", {
+              id: qqMusicId,
+              type: commentType,
+              page: pageNo,
+              limit: pageLimit,
+              cursor: cursor ?? "",
+            });
+            sendJson(request, response, 200, {
+              ok: true,
+              data: normalizeQQMusicCommentPage(commentRes, pageNo, pageLimit),
+            });
+            return;
+          }
+
+          if (sourceId === "builtin:kugou") {
+            let kugouId: string | null = null;
+            if (trackSource === "kugou" && /^[1-9]\d*$/.test(trackExtId)) {
+              kugouId = trackExtId;
+            }
+            if (!kugouId) {
+              const keyword = buildLyricSearchKeyword(track);
+              if (keyword) {
+                const searchBody = await callKugou<{
+                  songs?: Array<{
+                    albumAudioId?: number;
+                    name?: string;
+                    artist?: string;
+                    album?: string;
+                    duration?: number;
+                  }>;
+                }>("search", { keywords: keyword, type: 0, page: 1, limit: 20 });
+                const candidates: LyricCandidate<{ id: string }>[] = (searchBody.songs ?? [])
+                  .filter(
+                    (song) =>
+                      typeof song.albumAudioId === "number" &&
+                      Number.isSafeInteger(song.albumAudioId) &&
+                      song.albumAudioId > 0,
+                  )
+                  .map((song) => ({
+                    name: song.name ?? "",
+                    artist: song.artist ?? "",
+                    album: song.album,
+                    duration: song.duration,
+                    extra: { id: String(song.albumAudioId) },
+                  }));
+                kugouId = pickBestCandidate(candidates, track)?.candidate.extra.id ?? null;
+              }
+            }
+            if (!kugouId) {
+              sendJson(request, response, 200, {
+                ok: true,
+                data: { list: [], total: 0, page: pageNo, limit: pageLimit },
+              });
+              return;
+            }
+            const commentRes = await callKugou<KugouCommentBody>("comment", {
+              id: kugouId,
+              page: pageNo,
+              limit: pageLimit,
+            });
+            sendJson(request, response, 200, {
+              ok: true,
+              data: normalizeKugouCommentPage(commentRes, pageNo, pageLimit),
+            });
+            return;
+          }
+
+          let neteaseId: string | null = null;
           if (trackSource === "netease" && trackId) {
             neteaseId = trackId;
           } else {

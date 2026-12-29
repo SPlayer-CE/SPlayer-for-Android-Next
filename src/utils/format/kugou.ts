@@ -151,6 +151,7 @@ const kgTrackQuality = (
 export const kgSongToTrack = (song: KGSong): Track => {
   const durationMs = normalizeDurationMs(song.duration, song.interval);
   const audio = kgTrackQuality(song, durationMs);
+  const albumId = Number(song.albumId) > 0 ? String(song.albumId) : undefined;
 
   const artists = song.artists?.length
     ? song.artists.map((a) => ({
@@ -172,13 +173,14 @@ export const kgSongToTrack = (song: KGSong): Track => {
     source: "kugou",
     title: song.name,
     artists,
-    album: song.album
-      ? {
-          id: song.albumId ? String(song.albumId) : undefined,
-          name: song.album,
-          cover: song.cover,
-        }
-      : undefined,
+    album:
+      song.album || albumId
+        ? {
+            id: albumId,
+            name: song.album ?? "",
+            cover: song.cover,
+          }
+        : undefined,
     duration: durationMs,
     quality: audio?.quality,
     fileSize: audio?.fileSize,
