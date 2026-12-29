@@ -264,28 +264,18 @@ const commitAndHasParsed = (
 const commitResolvedAndHasParsed = (token: number, resolved: ResolvedLyric): boolean =>
   commitAndHasParsed(token, resolved.source, resolved.input);
 
-/**
- * TTML 异步升级
- * @param token - 竞态 token
- * @param track - 歌曲信息
- */
-/** 提交 TTML 候选；若解析失败则立即恢复已有歌词，绝不把正常歌词清空 */
+/** 原歌词继续显示，只有当前歌曲的有效候选才能替换它。 */
 const commitTtmlSafely = (
   token: number,
   platform: "netease" | "qqmusic",
   content: string,
-): boolean => {
-  const media = useMediaStore();
-  const prevSource = media.activeLyric;
-  const prevInput = media.lyricContent;
-  if (!commitAndHasParsed(token, { source: "online", format: "ttml", platform }, { content })) {
-    if (token === currentToken && prevSource && prevInput) {
-      commit(token, prevSource, prevInput);
-    }
-    return false;
-  }
-  return true;
-};
+): boolean =>
+  token === currentToken &&
+  useMediaStore().setLyric(
+    { source: "online", format: "ttml", platform },
+    { content },
+    { overlay: true },
+  );
 
 const tryTTMLOverlay = async (token: number, track: Track): Promise<void> => {
   const settings = useSettingsStore();
@@ -326,18 +316,16 @@ const tryTTMLOverlay = async (token: number, track: Track): Promise<void> => {
   ] as ("netease" | "qqmusic")[];
 
   for (const platform of sortedCandidates) {
-    const resp = await window.api.lyrics.fetchTTMLOverlay(track, platform);
     if (token !== currentToken) return;
-    if (resp && resp.ok && isValidTtmlLyric(resp.data)) {
-      if (commitTtmlSafely(token, platform, resp.data)) {
-        // 仅在 TTML 正文有效且解析非空时写入 v2 缓存
-        if (cacheEnabled) {
-          const ttmlKey = `${platform}_${track.id}.ttml.v2.json`;
-          cacheManager.set("lyrics", ttmlKey, resp.data).catch(() => {});
-        }
-      }
-      return;
+    const resp = await window.api.lyrics.fetchTTMLOverlay(track, platform).catch(() => null);
+    if (token !== currentToken) return;
+    if (!resp?.ok || !isValidTtmlLyric(resp.data) || !commitTtmlSafely(token, platform, resp.data))
+      continue;
+    if (cacheEnabled) {
+      const ttmlKey = `${platform}_${track.id}.ttml.v2.json`;
+      cacheManager.set("lyrics", ttmlKey, resp.data).catch(() => {});
     }
+    return;
   }
 };
 

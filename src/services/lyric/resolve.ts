@@ -219,12 +219,12 @@ export const resolveTTMLOverlay = async (
   const candidates = await Promise.all(
     TTML_PLATFORMS.map(async (platform) => ({
       platform,
-      response: await requestTTMLOverlay(track, platform),
+      response: await requestTTMLOverlay(track, platform).catch(() => null),
     })),
   );
   const match = candidates.find(
     (candidate): candidate is typeof candidate & { response: { ok: true; data: string } } =>
-      candidate.response.ok && isValidTtmlLyric(candidate.response.data),
+      candidate.response?.ok === true && isValidTtmlLyric(candidate.response.data),
   );
   if (!match) return null;
   return {
