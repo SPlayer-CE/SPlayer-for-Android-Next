@@ -36,7 +36,7 @@ export const syncInitialPointerInputMode = (): boolean => {
  * - 触屏/手写笔（touch / pen）输入时设置 `data-touch-input`，阻止悬停态残留；
  * - 鼠标（mouse）输入时移除 `data-touch-input`，支持平板外接鼠标与触屏本混合输入；
  * - 忽略空字符串等未知 `pointerType`，避免合成事件误清状态。
- * @returns 移除全局监听的清理函数
+ * @returns 移除全局监听并清除 `data-touch-input` 属性的清理函数
  */
 export const initPointerInputMode = (): (() => void) => {
   syncInitialPointerInputMode();
@@ -61,5 +61,6 @@ export const initPointerInputMode = (): (() => void) => {
     for (const eventName of POINTER_EVENTS) {
       window.removeEventListener(eventName, handlePointerEvent, { capture: true });
     }
+    document.documentElement.removeAttribute(TOUCH_INPUT_ATTR);
   };
 };

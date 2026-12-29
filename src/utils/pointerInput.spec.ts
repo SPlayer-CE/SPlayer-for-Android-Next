@@ -113,9 +113,27 @@ describe("pointerInput 动态指针输入模式", () => {
 
     cleanup();
 
+    expect(document.documentElement.hasAttribute(TOUCH_INPUT_ATTR)).toBe(false);
+    dispatchPointer(window, "pointerdown", "touch");
     dispatchPointer(window, "pointermove", "mouse");
-    expect(document.documentElement.hasAttribute(TOUCH_INPUT_ATTR)).toBe(true);
+    expect(document.documentElement.hasAttribute(TOUCH_INPUT_ATTR)).toBe(false);
 
     child.remove();
+  });
+
+  it("触屏 pointerdown 设置标记后，cleanup 移除属性且后续事件不再设回", () => {
+    mockMatchMedia(true);
+    const cleanup = initPointerInputMode();
+
+    dispatchPointer(window, "pointerdown", "touch");
+    expect(document.documentElement.hasAttribute(TOUCH_INPUT_ATTR)).toBe(true);
+
+    cleanup();
+    expect(document.documentElement.hasAttribute(TOUCH_INPUT_ATTR)).toBe(false);
+
+    dispatchPointer(window, "pointerdown", "touch");
+    dispatchPointer(window, "pointermove", "pen");
+    dispatchPointer(window, "pointerover", "touch");
+    expect(document.documentElement.hasAttribute(TOUCH_INPUT_ATTR)).toBe(false);
   });
 });
