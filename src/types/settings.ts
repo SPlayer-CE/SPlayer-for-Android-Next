@@ -44,7 +44,7 @@ export type LyricSourcePreference = Platform | "auto" | "self";
 export type LayoutMode = "default" | "sidebar-full" | "floating";
 
 /** 移动端界面风格 */
-export type MobileUiStyle = "classic" | "modern";
+export type MobileUiStyle = "classic" | "am";
 
 /** 路由切换动效 */
 export type RouteTransition = "none" | "fade" | "slide" | "zoom";

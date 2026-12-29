@@ -334,7 +334,7 @@ const trackRowClass = (item: Track): string[] => {
     ];
   }
   return [
-    "group flex items-center rounded-xl cursor-pointer border-2 border-solid transition-[background-color,border-color] duration-200",
+    "song-list-track-row group flex items-center rounded-xl cursor-pointer border-2 border-solid transition-[background-color,border-color] duration-200",
     useMobileLayout.value ? "gap-2 pl-2 pr-2 h-17" : "gap-3 pl-3 pr-6 h-19",
     batch.active.value
       ? batch.selectedIds.value.has(item.id)

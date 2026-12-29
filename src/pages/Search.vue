@@ -9,7 +9,10 @@ import type { CoverItem } from "@/types/artist";
 import { searchSongs, searchAlbums, searchArtists, searchPlaylists } from "@/apis/search";
 import SongList from "@/components/list/SongList.vue";
 import CoverList from "@/components/list/CoverList.vue";
+import AmSearchHome from "@/components/am/AmSearchHome.vue";
 import { useStatusStore } from "@/stores/status";
+import { useDataStore } from "@/stores/data";
+import { useAmUi } from "@/composables/useAmUi";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import { navigateToAlbum, navigateToArtist, navigateToPlaylist } from "@/utils/navigate";
 
@@ -18,6 +21,8 @@ const { t, locale } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const status = useStatusStore();
+const data = useDataStore();
+const amUiEnabled = useAmUi();
 const landscapeTools = inject<Ref<HTMLElement | null>>("landscapeTools");
 
 type TabKey = "songs" | "albums" | "artists" | "playlists";
@@ -169,6 +174,24 @@ const onPlatformSwitch = (key: string): void => {
   status.searchPlatform = key as Platform;
 };
 
+/** AM 结果页搜索框草稿 */
+const amInputQuery = ref("");
+watch(
+  keyword,
+  (kw) => {
+    amInputQuery.value = kw;
+  },
+  { immediate: true },
+);
+
+/** 提交 AM 结果页关键词修改 */
+const submitAmSearch = (): void => {
+  const word = amInputQuery.value.trim();
+  if (!word) return;
+  data.addSearchHistory(word);
+  router.replace({ name: "search", query: { q: word } });
+};
+
 /** 失败后重试加载当前 tab */
 const onRetry = (): void => {
   error.value = "";
@@ -202,9 +225,10 @@ const playbackContext = computed<PlaybackContext>(() => ({
 </script>
 
 <template>
-  <div class="flex flex-col h-full">
-    <!-- 顶栏 -->
-    <Teleport v-if="landscapeTools && route.name === 'search'" :to="landscapeTools">
+  <AmSearchHome v-if="amUiEnabled && !keyword" />
+  <div v-else class="flex flex-col h-full" :class="{ 'am-search-results': amUiEnabled }">
+    <!-- 顶栏（AM 界面不使用横屏 Teleport 容器，统一走内联工具栏） -->
+    <Teleport v-if="!amUiEnabled && landscapeTools && route.name === 'search'" :to="landscapeTools">
       <div
         class="landscape-search flex items-center gap-1.5"
         :class="{ 'use-menu': locale !== 'zh-CN' }"
@@ -238,7 +262,39 @@ const playbackContext = computed<PlaybackContext>(() => ({
         </SDropdownMenu>
       </div>
     </Teleport>
-    <div v-else class="shrink-0 px-5 pb-2 modern-page-head">
+    <!-- AM 结果页工具栏 -->
+    <div v-if="amUiEnabled" class="shrink-0 px-4 pb-2 pt-1">
+      <div class="flex items-center gap-2.5 mb-3">
+        <div class="flex-1 min-w-0">
+          <SInput
+            v-model="amInputQuery"
+            round
+            clearable
+            class="am-topbar-search w-full h-11"
+            :placeholder="t('am.search.placeholder')"
+            @keydown.enter="submitAmSearch"
+          >
+            <template #prefix>
+              <IconLucideSearch class="size-4 text-on-surface-variant/60 shrink-0" />
+            </template>
+          </SInput>
+        </div>
+        <SDropdownMenu
+          :items="platformTabs.map((p) => ({ key: p.key, label: p.label }))"
+          align="end"
+          @select="onPlatformSwitch"
+        >
+          <template #trigger>
+            <button class="search-filter shrink-0" type="button">
+              {{ PLATFORM_SHORT_NAME[status.searchPlatform] }}
+              <IconLucideChevronDown class="size-4" />
+            </button>
+          </template>
+        </SDropdownMenu>
+      </div>
+      <STabs :model-value="activeTab" :tabs="tabs" @update:model-value="onTabSwitch" />
+    </div>
+    <div v-else-if="!amUiEnabled" class="shrink-0 px-5 pb-2 modern-page-head">
       <div class="mt-2 mb-4 flex items-end justify-between gap-4 modern-page-toolbar">
         <h1 class="min-w-0 flex items-baseline pr-3">
           <span

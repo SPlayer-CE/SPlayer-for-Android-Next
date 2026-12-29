@@ -136,7 +136,7 @@ const appearanceCategory: SettingCategory = {
           binding: { store: "settings", path: "appearance.mobileUiStyle" },
           options: [
             { value: "classic", labelKey: "settings.mobileUiStyle.classic" },
-            { value: "modern", labelKey: "settings.mobileUiStyle.modern" },
+            { value: "am", labelKey: "settings.mobileUiStyle.am" },
           ],
           defaultValue: "classic",
         },

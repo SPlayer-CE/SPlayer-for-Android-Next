@@ -10,6 +10,8 @@ import IconLucideAudioWaveform from "~icons/lucide/audio-waveform";
 import IconLucideHighlighter from "~icons/lucide/highlighter";
 import IconLucideCloud from "~icons/lucide/cloud";
 import IconLucideVolume2 from "~icons/lucide/volume-2";
+import IconLucideShuffle from "~icons/lucide/shuffle";
+import IconLucideRepeat from "~icons/lucide/repeat";
 import IconLucideALargeSmall from "~icons/lucide/a-large-small";
 import IconLucideScaling from "~icons/lucide/scaling";
 import IconLucideWaves from "~icons/lucide/waves";
@@ -38,8 +40,20 @@ const props = withDefaults(
     tablet?: boolean;
     /** 自定义触发图标（默认「更多」三点，AM 等布局可换成区分度更高的图标） */
     icon?: Component;
+    /** 在快捷面板中显示随机/循环模式与音量加减（AM 竖屏播放器专用） */
+    showPlaybackModes?: boolean;
+    /** 自定义弹出层水平对齐（默认跟随 variant 推断） */
+    sideAlign?: "start" | "center" | "end";
   }>(),
-  { variant: "mobile", cover: false, landscape: false, tablet: false, icon: undefined },
+  {
+    variant: "mobile",
+    cover: false,
+    landscape: false,
+    tablet: false,
+    icon: undefined,
+    showPlaybackModes: false,
+    sideAlign: undefined,
+  },
 );
 
 const emit = defineEmits<{
@@ -78,10 +92,15 @@ const popoverSide = computed(() => {
   return isMobile.value ? "bottom" : "top";
 });
 const popoverAlign = computed(() => {
+  if (props.sideAlign) return props.sideAlign;
   if (isLandscape.value) return "start";
   return isMobile.value ? "start" : "end";
 });
-const popoverCover = computed(() => (isMobile.value ? true : props.cover));
+const liquidGlassEnabled = computed(() => settings.appearance.advancedEffects);
+/** 高性能（液态玻璃）开启时切到浅色毛玻璃面板与深色文字配色，否则保持原封面黑底/白底 */
+const popoverCover = computed(
+  () => !liquidGlassEnabled.value && (isMobile.value ? true : props.cover),
+);
 
 const triggerButtonType = computed(() =>
   isMobile.value ? "cover" : props.cover ? "cover" : "default",
@@ -283,6 +302,20 @@ const onPopoverOpenChange = (val: boolean): void => {
 const onVolumeChange = (val: number): void => {
   player.setVolume(val);
 };
+
+/** 随机播放开关状态（AM 竖屏播放器快捷面板） */
+const shuffleOn = computed({
+  get: () => status.shuffleMode === "on",
+  set: () => {
+    player.toggleShuffleMode();
+  },
+});
+
+/** 音量按步进微调（AM 竖屏播放器快捷面板） */
+const adjustVolume = (delta: number): void => {
+  const next = Math.round((status.volume + delta) * 100) / 100;
+  void player.setVolume(Math.min(1, Math.max(0, next)));
+};
 </script>
 
 <template>
@@ -312,6 +345,81 @@ const onVolumeChange = (val: number): void => {
     </template>
 
     <div class="qa-panel" :class="popoverCover ? 'qa-panel--cover' : 'qa-panel--plain'">
+      <!-- AM 竖屏播放器专属播放控制组：随机、循环与独立音量统一收进快捷控制面板 -->
+      <template v-if="showPlaybackModes">
+        <div class="qa-group">
+          <div class="qa-group-title">{{ t("am.player.playbackControls") }}</div>
+
+          <div v-if="!status.fmMode && !status.heartMode" class="qa-row">
+            <div class="qa-row-label">
+              <IconLucideShuffle :size="18" class="qa-row-icon" />
+              <span>{{ t("player.shuffleMode.on") }}</span>
+            </div>
+            <SSwitch v-model="shuffleOn" class="qa-switch" :round="false" />
+          </div>
+          <div v-if="!status.fmMode" class="qa-row">
+            <div class="qa-row-label">
+              <IconLucideRepeat :size="18" class="qa-row-icon" />
+              <span>{{ t("am.player.repeat") }}</span>
+            </div>
+            <SButton
+              :type="popoverCover ? 'cover' : 'default'"
+              variant="secondary"
+              size="small"
+              round
+              @click="player.cycleRepeatMode()"
+            >
+              {{ t(`player.repeatMode.${status.repeatMode}`) }}
+            </SButton>
+          </div>
+
+          <div class="qa-row qa-row--column">
+            <div class="qa-row-head">
+              <div class="qa-row-label">
+                <IconLucideVolume2 :size="18" class="qa-row-icon" />
+                <span>{{ t("quickToggle.volume") }}</span>
+              </div>
+              <div class="qa-stepper">
+                <SButton
+                  :type="popoverCover ? 'cover' : 'default'"
+                  variant="ghost"
+                  circle
+                  size="small"
+                  :disabled="status.volume <= 0"
+                  :aria-label="t('am.player.volumeDown')"
+                  @click="adjustVolume(-0.05)"
+                >
+                  <template #icon><IconLucideMinus :size="14" /></template>
+                </SButton>
+                <span class="qa-stepper-value">{{ volumePercent }}%</span>
+                <SButton
+                  :type="popoverCover ? 'cover' : 'default'"
+                  variant="ghost"
+                  circle
+                  size="small"
+                  :disabled="status.volume >= 1"
+                  :aria-label="t('am.player.volumeUp')"
+                  @click="adjustVolume(0.05)"
+                >
+                  <template #icon><IconLucidePlus :size="14" /></template>
+                </SButton>
+              </div>
+            </div>
+            <SSlider
+              :model-value="status.volume"
+              :min="0"
+              :max="1"
+              :step="0.01"
+              :thumb-size="14"
+              :track-height="4"
+              :cover="popoverCover"
+              @change="onVolumeChange"
+            />
+          </div>
+        </div>
+        <div class="qa-divider" />
+      </template>
+
       <!-- 一起听入口：各播放器布局共用此菜单 -->
       <div v-if="togetherEnabled" class="qa-group">
         <div class="qa-group-title">{{ t("together.title") }}</div>
@@ -392,8 +500,8 @@ const onVolumeChange = (val: number): void => {
           <SSwitch v-model="onlineTTML" class="qa-switch" :round="false" />
         </div>
 
-        <!-- 音量 -->
-        <div class="qa-row qa-row--column">
+        <!-- 音量（AM 竖屏播放器的音量已放入顶部播放控制组） -->
+        <div v-if="!showPlaybackModes" class="qa-row qa-row--column">
           <div class="qa-row-head">
             <div class="qa-row-label">
               <IconLucideVolume2 :size="18" class="qa-row-icon" />
@@ -812,5 +920,16 @@ const onVolumeChange = (val: number): void => {
 /* 安卓触摸设备移除 hover 背景变化 */
 :global(html.is-android .qa-row:hover) {
   background: transparent;
+}
+
+/* 高性能（液态玻璃）模式下快捷面板内按钮跟随全局材质：去硬边、柔和底色与细腻内高光 */
+html[data-advanced-effects] .qa-panel :deep(.s-button) {
+  border-color: transparent !important;
+  background-color: rgb(var(--s-on-surface) / 0.055) !important;
+  box-shadow: var(--advanced-raised-shadow);
+}
+
+html[data-advanced-effects] .qa-panel :deep(.s-button:not(:disabled):active) {
+  background-color: rgb(var(--s-on-surface) / 0.11) !important;
 }
 </style>

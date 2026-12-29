@@ -1885,9 +1885,9 @@
     },
     "mobileUiStyle": {
       "label": "Mobile UI Style",
-      "description": "Choose the navigation and page shell style for phones and tablets; the modern interface is tuned for touch and tablet layouts while the player interface stays unchanged",
+      "description": "Choose the navigation and page shell style for phones and tablets; AM mode applies an Apple Music-inspired large-title shell, floating tab bar, pages and player",
       "classic": "Classic",
-      "modern": "Modern"
+      "am": "AM Interface"
     },
     "wavyProgressBar": {
       "label": "Wavy Progress Bar",
@@ -2898,6 +2898,93 @@
       "unsupported-invitation": "This invite cannot be ignored here",
       "disabled": "Friend messages are turned off",
       "social-unavailable": "Friend messages are not available in this environment"
+    }
+  },
+  "am": {
+    "nav": {
+      "home": "Home",
+      "discover": "New",
+      "radio": "Radio",
+      "library": "Library",
+      "search": "Search"
+    },
+    "headerMenu": {
+      "theme": "Switch Theme",
+      "settings": "Settings",
+      "zoom": "UI Zoom"
+    },
+    "home": {
+      "featured": "Featured Picks",
+      "featuredTag": "Made for You",
+      "recent": "Recently Played",
+      "radar": "Radar Playlists",
+      "artists": "Top Artists",
+      "emptyRecent": "No recent plays"
+    },
+    "discover": {
+      "newAlbums": "New Releases",
+      "newAlbumsSub": "Fresh albums and new music",
+      "playlists": "Made for You",
+      "playlistsSub": "Handpicked for your taste",
+      "radar": "Radar Playlists",
+      "radarSub": "Discover tracks tuned to your taste"
+    },
+    "radio": {
+      "fm": "Personal FM",
+      "fmDesc": "Endless recommendations based on your taste",
+      "daily": "Daily Mix",
+      "dailyDesc": "A fresh selection picked for you every day",
+      "radar": "Private Radar",
+      "radarDesc": "Turn on your personal music radar",
+      "recent": "New & Recent",
+      "playlists": "Recommended Playlists"
+    },
+    "library": {
+      "newPlaylist": "New Playlist",
+      "playlists": "Playlists",
+      "artists": "Artists",
+      "albums": "Albums",
+      "songs": "Songs",
+      "local": "Local Music",
+      "recentAdded": "Recently Added"
+    },
+    "search": {
+      "placeholder": "Artists, Songs, Lyrics & More",
+      "categories": "Browse Categories",
+      "history": "Recently Searched",
+      "clear": "Clear",
+      "cats": {
+        "mandopop": "Mandopop",
+        "pop": "Pop",
+        "kpop": "K-Pop",
+        "hiphop": "Hip-Hop",
+        "dance": "Dance",
+        "rock": "Rock",
+        "jpop": "J-Pop",
+        "chill": "Chill"
+      }
+    },
+    "collection": {
+      "play": "Play",
+      "lossless": "Lossless",
+      "songCountMinutes": "{count} songs, {minutes} min",
+      "share": "Share",
+      "shuffle": "Shuffle",
+      "batch": "Batch Manage",
+      "subscribe": "Favorite Playlist"
+    },
+    "player": {
+      "lyrics": "Lyrics",
+      "queue": "Queue",
+      "more": "More",
+      "repeat": "Repeat",
+      "playbackControls": "Playback Controls",
+      "translation": "Translation",
+      "cover": "Cover",
+      "volumeDown": "Volume down",
+      "volumeUp": "Volume up",
+      "like": "Favorite",
+      "playPause": "Play / Pause"
     }
   }
 }

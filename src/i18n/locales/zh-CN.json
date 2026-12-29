@@ -1884,9 +1884,9 @@
     },
     "mobileUiStyle": {
       "label": "移动端界面风格",
-      "description": "为手机与平板选择导航和页面框架样式，新版界面经过触控与平板分栏适配，播放器界面保持不变",
+      "description": "为手机与平板选择导航和页面框架样式；AM 界面采用仿 Apple Music 的大标题、悬浮标签栏、专属内页与 AM 播放器页",
       "classic": "经典界面",
-      "modern": "现代界面"
+      "am": "AM 界面"
     },
     "wavyProgressBar": {
       "label": "波浪进度条",
@@ -2897,6 +2897,93 @@
       "unsupported-invitation": "此邀请无法在本机忽略",
       "disabled": "好友消息已关闭",
       "social-unavailable": "当前环境不支持好友消息"
+    }
+  },
+  "am": {
+    "nav": {
+      "home": "主页",
+      "discover": "新发现",
+      "radio": "广播",
+      "library": "资料库",
+      "search": "搜索"
+    },
+    "headerMenu": {
+      "theme": "切换主题",
+      "settings": "全局设置",
+      "zoom": "界面缩放"
+    },
+    "home": {
+      "featured": "专属精选推荐",
+      "featuredTag": "专属推荐",
+      "recent": "最近播放",
+      "radar": "专属雷达歌单",
+      "artists": "热门歌手",
+      "emptyRecent": "暂无播放记录"
+    },
+    "discover": {
+      "newAlbums": "新碟上架",
+      "newAlbumsSub": "新鲜出炉的专辑与新声",
+      "playlists": "专属歌单推荐",
+      "playlistsSub": "根据你的口味精心挑选",
+      "radar": "雷达歌单",
+      "radarSub": "发现与你音乐品味契合的旋律"
+    },
+    "radio": {
+      "fm": "私人 FM",
+      "fmDesc": "根据你的喜好持续推荐好歌",
+      "daily": "每日推荐",
+      "dailyDesc": "每天为你精选专属曲目",
+      "radar": "私人雷达",
+      "radarDesc": "打开属于你的音乐雷达",
+      "recent": "新近内容",
+      "playlists": "推荐歌单"
+    },
+    "library": {
+      "newPlaylist": "新建歌单",
+      "playlists": "播放列表",
+      "artists": "艺人",
+      "albums": "专辑",
+      "songs": "歌曲",
+      "local": "本地音乐",
+      "recentAdded": "最近添加"
+    },
+    "search": {
+      "placeholder": "艺人、歌曲、歌词以及更多内容",
+      "categories": "浏览分类",
+      "history": "最近搜索",
+      "clear": "清空",
+      "cats": {
+        "mandopop": "华语流行",
+        "pop": "欧美流行",
+        "kpop": "K-Pop",
+        "hiphop": "嘻哈/说唱",
+        "dance": "舞曲/电子",
+        "rock": "摇滚",
+        "jpop": "日语流行",
+        "chill": "轻音乐"
+      }
+    },
+    "collection": {
+      "play": "播放",
+      "lossless": "无损",
+      "songCountMinutes": "{count} 首歌曲, {minutes} 分钟",
+      "share": "分享",
+      "shuffle": "随机播放",
+      "batch": "批量管理",
+      "subscribe": "收藏歌单"
+    },
+    "player": {
+      "lyrics": "歌词",
+      "queue": "播放队列",
+      "more": "更多",
+      "repeat": "循环模式",
+      "playbackControls": "播放控制",
+      "translation": "翻译",
+      "cover": "封面",
+      "volumeDown": "减小音量",
+      "volumeUp": "增大音量",
+      "like": "收藏",
+      "playPause": "播放 / 暂停"
     }
   }
 }
