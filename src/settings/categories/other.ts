@@ -26,7 +26,6 @@ const otherCategory: SettingCategory = {
   sections: [
     {
       id: "platformLogin",
-      platform: "desktop",
       tag: { text: "Beta" },
       items: [
         {
@@ -38,7 +37,8 @@ const otherCategory: SettingCategory = {
           keywords: [
             "settings.platformLogin.title",
             "settings.platformLogin.desc",
-            "settings.platformLogin.loginWeb",
+            "settings.platformLogin.loginQrQQ",
+            "settings.platformLogin.loginQrWX",
             "settings.platformLogin.manualCookie",
           ],
         },
@@ -59,7 +59,6 @@ const otherCategory: SettingCategory = {
     },
     {
       id: "platformConfig",
-      platform: "desktop",
       tag: { text: "Beta" },
       items: [
         {

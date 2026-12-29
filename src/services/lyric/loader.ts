@@ -24,6 +24,7 @@ import {
   type ResolvedLyric,
 } from "@/services/lyric/resolve";
 import { consumePreloadedLyric } from "@/services/lyric/preload";
+import { isNumericSongId, resolveQQMusicLyricLookupId } from "@/services/lyric/request";
 
 /** 竞态 token */
 let currentToken = 0;
@@ -143,13 +144,25 @@ const fetchFromPlatform = async (
     const cached = await readLyricCache(cacheKey);
     if (cached) return cached;
   }
-  const mode = track.source === platform && platform !== "kugou" ? "byId" : "byQuery";
-  // QM lyric 接口要数字 songID
-  const lookupId = platform === "qqmusic" ? (track.extId ?? track.id) : track.id;
-  const resp =
-    mode === "byId"
-      ? await window.api.lyrics.matchById(platform, lookupId)
-      : await window.api.lyrics.matchByQuery(platform, track);
+  const mode = track.source === platform ? "byId" : "byQuery";
+  let resp;
+  if (mode === "byId" && platform === "qqmusic") {
+    // QM lyric 接口需要数字 songID；缺少 extId 或 id 为合法 songmid 时回退按元信息搜索
+    const numericId = resolveQQMusicLyricLookupId(track);
+    if (numericId) {
+      resp = await window.api.lyrics.matchById(platform, numericId, track);
+      if ((!resp || !resp.ok || !resp.data) && !isNumericSongId(track.extId)) {
+        resp = await window.api.lyrics.matchByQuery(platform, track);
+      }
+    } else {
+      resp = await window.api.lyrics.matchByQuery(platform, track);
+    }
+  } else {
+    resp =
+      mode === "byId"
+        ? await window.api.lyrics.matchById(platform, track.id, track)
+        : await window.api.lyrics.matchByQuery(platform, track);
+  }
   // apiFetch 的 res.json() 类型为 any，防御性检查 null/undefined
   if (!resp || !resp.ok || !resp.data) return null;
   const data = resp.data;

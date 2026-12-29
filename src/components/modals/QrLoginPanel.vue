@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { renderSVG } from "uqr";
 import type { QrLoginAdapter, QrLoginState } from "@/apis/login/platform";
+import type { PlatformProfile } from "@shared/types/platform";
 
 const props = defineProps<{ active: boolean; adapter: QrLoginAdapter }>();
-const emit = defineEmits<{ success: [] }>();
+const emit = defineEmits<{ success: [profile?: PlatformProfile] }>();
 const { t } = useI18n();
 
 const qrUrl = ref("");
@@ -12,8 +13,14 @@ const state = ref<QrLoginState>("waiting");
 const nickname = ref("");
 const avatarUrl = ref("");
 const refreshing = ref(false);
+interface QrAttempt {
+  controller: AbortController;
+  checking: boolean;
+}
+
 /** 二维码获取失败标记，避免失败时停留在无限 loading 态 */
 const loadError = ref(false);
+let attempt: QrAttempt | undefined;
 
 const tip = computed(() => {
   if (state.value === "expired") return t("login.qrTipExpired");
@@ -22,16 +29,40 @@ const tip = computed(() => {
   return t("login.qrTipWaiting");
 });
 
+const stopAttempt = (): void => {
+  pause();
+  attempt?.controller.abort();
+  attempt = undefined;
+  refreshing.value = false;
+  key.value = "";
+};
+
+/** 串行调度下一次轮询，避免微信 35s 长轮询叠发并发请求 */
+const schedulePoll = (): void => {
+  if (
+    props.active &&
+    attempt &&
+    !attempt.checking &&
+    key.value &&
+    (state.value === "waiting" || state.value === "scanned")
+  ) {
+    resume();
+  }
+};
+
 const refresh = async (): Promise<void> => {
   if (refreshing.value) return;
+  stopAttempt();
   refreshing.value = true;
   loadError.value = false;
-  pause();
   if (state.value !== "expired") qrUrl.value = "";
   nickname.value = "";
   avatarUrl.value = "";
+  const current: QrAttempt = { controller: new AbortController(), checking: false };
+  attempt = current;
   try {
-    const result = await props.adapter.create();
+    const result = await props.adapter.create(current.controller.signal);
+    if (attempt !== current || !props.active) return;
     key.value = result.key;
     if (result.content.startsWith("data:image/") || result.content.startsWith("blob:")) {
       qrUrl.value = result.content;
@@ -46,21 +77,29 @@ const refresh = async (): Promise<void> => {
       qrUrl.value = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
     }
     state.value = "waiting";
-    if (props.active) resume();
+    schedulePoll();
   } catch (err) {
+    if (attempt !== current) return;
     console.error("[login] refresh qr code failed:", err);
+    stopAttempt();
     qrUrl.value = "";
     state.value = "waiting";
     loadError.value = true;
   } finally {
-    refreshing.value = false;
+    if (attempt === current) {
+      refreshing.value = false;
+    }
   }
 };
 
 const poll = async (): Promise<void> => {
-  if (!key.value) return;
+  const current = attempt;
+  const qrKey = key.value;
+  if (!current || !qrKey || !props.active || current.checking) return;
+  current.checking = true;
   try {
-    const result = await props.adapter.check(key.value);
+    const result = await props.adapter.check(qrKey);
+    if (attempt !== current || !props.active) return;
     state.value = result.state;
     nickname.value = result.nickname ?? nickname.value;
     avatarUrl.value = result.avatarUrl ?? avatarUrl.value;
@@ -70,26 +109,35 @@ const poll = async (): Promise<void> => {
       return;
     }
     if (result.state === "success") {
+      const profile = await props.adapter.commit?.(qrKey);
+      if (attempt !== current || !props.active) return;
       pause();
-      emit("success");
+      emit("success", profile);
+      return;
     }
   } catch (err) {
+    if (attempt !== current || !props.active) return;
     console.warn("[login] poll qr status failed:", err);
+  } finally {
+    current.checking = false;
+    if (attempt === current) {
+      schedulePoll();
+    }
   }
 };
 
-const { pause, resume } = useIntervalFn(poll, 1500, { immediate: false });
+const { start: resume, stop: pause } = useTimeoutFn(poll, 1500, { immediate: false });
 
 watch(
   () => props.active,
   (active) => {
     if (active) void refresh();
-    else pause();
+    else stopAttempt();
   },
   { immediate: true },
 );
 
-onBeforeUnmount(pause);
+onBeforeUnmount(stopAttempt);
 
 defineExpose({ pause, resume, refresh });
 </script>

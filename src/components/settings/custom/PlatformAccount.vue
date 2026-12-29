@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { useDataStore } from "@/stores/data";
+import { useSettingsStore } from "@/stores/settings";
 import { toast } from "@/composables/useToast";
 import { getPlatformAccountAdapter } from "@/apis/login/platform";
+import { mediaSessionManager } from "@/core/player/MediaSessionManager";
 import { REPO_NAME } from "@/utils/config";
-import type { Platform } from "@shared/types/platform";
+import type { Platform, PlatformProfile } from "@shared/types/platform";
 import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 
 defineOptions({ inheritAttrs: false });
 
 const { t } = useI18n();
 const dataStore = useDataStore();
+const settings = useSettingsStore();
 
 const props = defineProps<{ platform: Platform }>();
 const adapter = computed(() => getPlatformAccountAdapter(props.platform));
@@ -67,13 +70,77 @@ watch(cookieModalOpen, (val) => {
   }
 });
 
-/** 刷新登录状态并同步 Store */
-const refresh = async (): Promise<void> => {
-  const latest = await adapter.value.fetchProfile();
-  dataStore.setPlatformProfile(props.platform, latest);
+/** 查询平台账号状态：明确区分网络/后端异常与确认未登录 */
+const fetchLatestProfile = async (
+  platform: Platform,
+): Promise<{ status: "ok"; profile: PlatformProfile | null } | { status: "error" }> => {
+  if ((platform === "qqmusic" || platform === "kugou") && window.api?.apis?.call) {
+    try {
+      const res = await window.api.apis.call(platform, "user_detail", { timestamp: Date.now() });
+      if (!res || !res.ok) return { status: "error" };
+      const data = res.data as
+        { code?: number; loggedIn?: boolean; profile?: PlatformProfile } | undefined;
+      if (!data || typeof data !== "object") return { status: "error" };
+      if (platform === "qqmusic") {
+        if (data.code === 200 && data.loggedIn && data.profile) {
+          return { status: "ok", profile: data.profile };
+        }
+        if (data.loggedIn === false) {
+          return { status: "ok", profile: null };
+        }
+        return { status: "error" };
+      }
+      if (data.loggedIn && data.profile) {
+        return { status: "ok", profile: data.profile };
+      }
+      if (data.loggedIn === false) {
+        return { status: "ok", profile: null };
+      }
+      return { status: "error" };
+    } catch (err) {
+      console.warn(`[platform-account] fetch ${platform} profile failed:`, err);
+      return { status: "error" };
+    }
+  }
+
+  try {
+    const latest = await adapter.value.fetchProfile();
+    return { status: "ok", profile: latest };
+  } catch (err) {
+    console.warn(`[platform-account] fetch ${platform} profile failed:`, err);
+    return { status: "error" };
+  }
 };
 
-onMounted(refresh);
+/** 刷新登录状态并同步 Store（网络异常时保留已存 profile 不清空） */
+const refresh = async (keepProfileOnFailure = false): Promise<void> => {
+  const platform = props.platform;
+  const current = dataStore.getPlatformProfile(platform);
+  const result = await fetchLatestProfile(platform);
+  if (result.status === "error") return;
+  const latest = result.profile;
+  if ((latest || !keepProfileOnFailure) && current === dataStore.getPlatformProfile(platform)) {
+    dataStore.setPlatformProfile(platform, latest);
+  }
+};
+
+onMounted(() => void refresh());
+
+let kugouVersionSwitchSeq = 0;
+
+watch(
+  () => settings.system.system.kugouLoginVersion,
+  async (nextVersion) => {
+    if (props.platform !== "kugou") return;
+    const seq = ++kugouVersionSwitchSeq;
+    qrModalOpen.value = false;
+    await settings.setSystem("system.kugouLoginVersion", nextVersion);
+    if (seq !== kugouVersionSwitchSeq) return;
+    await refresh();
+    if (seq !== kugouVersionSwitchSeq) return;
+    mediaSessionManager.invalidateSyncedApiContext();
+  },
+);
 
 /** 发起网页登录 */
 const handleLogin = async (): Promise<void> => {
@@ -106,6 +173,7 @@ const handleDisconnect = async (): Promise<void> => {
   confirmOpen.value = false;
   await adapter.value.logout();
   dataStore.clearPlatformProfile(props.platform);
+  mediaSessionManager.invalidateSyncedApiContext();
   toast.success(t("settings.platformLogin.toast.logoutDone", { name: platformName.value }));
 };
 
@@ -125,12 +193,14 @@ const handleManualCookieSubmit = async (): Promise<void> => {
     const latest = await adapter.value.fetchProfile();
     if (latest) {
       dataStore.setPlatformProfile(props.platform, latest);
+      mediaSessionManager.invalidateSyncedApiContext();
       cookieModalOpen.value = false;
       manualCookie.value = "";
       toast.success(t("settings.platformLogin.toast.cookieSuccess", { name: platformName.value }));
     } else {
       await adapter.value.logout();
       dataStore.clearPlatformProfile(props.platform);
+      mediaSessionManager.invalidateSyncedApiContext();
       toast.error(t("settings.platformLogin.toast.cookieInvalid"));
     }
   } catch (err) {
@@ -143,13 +213,20 @@ const handleManualCookieSubmit = async (): Promise<void> => {
 
 /**
  * 二维码登录成功回调
+ * @param qrProfile - 扫码提交后立即返回的基础资料（KG 存在）
  */
-const handleQrSuccess = async (): Promise<void> => {
-  await refresh();
+const handleQrSuccess = async (qrProfile?: PlatformProfile): Promise<void> => {
+  if (qrProfile) {
+    dataStore.setPlatformProfile(props.platform, qrProfile);
+    void refresh(true);
+  } else {
+    await refresh();
+  }
   if (!profile.value) {
     toast.error(t("settings.platformLogin.toast.loginFailed", { name: platformName.value }));
     return;
   }
+  mediaSessionManager.invalidateSyncedApiContext();
   qrModalOpen.value = false;
   toast.success(
     t("settings.platformLogin.toast.loginSuccess", {
@@ -163,9 +240,9 @@ const handleQrSuccess = async (): Promise<void> => {
 <template>
   <div class="flex flex-col gap-3">
     <div
-      class="flex items-center justify-between gap-4 rounded-xl bg-surface-panel border border-solid border-outline-variant/15 px-4 py-3.5"
+      class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-surface-panel border border-solid border-outline-variant/15 px-4 py-3.5"
     >
-      <div class="flex items-center gap-3 min-w-0 flex-1">
+      <div class="flex items-center gap-3 min-w-44 flex-1">
         <span
           v-if="profile?.avatarUrl"
           class="size-10 rounded-full overflow-hidden bg-on-surface/10 flex items-center justify-center shrink-0 border border-solid border-outline-variant/20"
@@ -205,7 +282,7 @@ const handleQrSuccess = async (): Promise<void> => {
         </div>
       </div>
 
-      <div class="shrink-0 flex items-center gap-2">
+      <div class="shrink-0 flex flex-wrap items-center gap-2">
         <template v-if="profile">
           <SButton variant="secondary" size="small" type="error" @click="confirmOpen = true">
             <template #icon>

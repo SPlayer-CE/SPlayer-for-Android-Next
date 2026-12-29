@@ -62,8 +62,8 @@ export type LyricTTMLResponse = { ok: true; data: string | null } | { ok: false;
 
 /** 渲染端歌词匹配入口 */
 export interface LyricsApi {
-  /** 按 id 直取某平台歌词 */
-  matchById: (platform: Platform, id: string) => Promise<LyricMatchResponse>;
+  /** 按 id 直取某平台歌词（KG 需附带 track 标题与时长以提高命中率） */
+  matchById: (platform: Platform, id: string, track?: Track) => Promise<LyricMatchResponse>;
   /** 按 Track 元数据在某平台模糊搜索歌词 */
   matchByQuery: (platform: Platform, track: Track) => Promise<LyricMatchResponse>;
   /** 抓取 AMLL TTML DB 的 TTML 歌词，仅 NCM/QM 适用 */

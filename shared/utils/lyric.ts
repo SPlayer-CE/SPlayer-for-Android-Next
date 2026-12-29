@@ -1,4 +1,29 @@
 import type { LyricLine } from "@shared/types/lyrics";
+import type { Track } from "@shared/types/player";
+
+const POSITIVE_INT_RE = /^[1-9]\d*$/;
+
+/** 判断是否为合法的正整数数字歌曲 ID */
+export const isNumericSongId = (value: string | undefined): value is string => {
+  if (!value) return false;
+  const trimmed = value.trim();
+  if (!POSITIVE_INT_RE.test(trimmed)) return false;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) && parsed > 0;
+};
+
+/**
+ * 解析 QM 歌词接口可用的数字 songID：
+ * - 优先使用正整数 extId
+ * - 缺少 extId 时，仅当 id 为正整数且长度小于 14 位（避免把 14 位全数字 songmid 误当 songID）时返回
+ * - 其余情况（如普通/全数字 songmid）返回 null，交由调用方回退按标题/歌手搜索
+ */
+export const resolveQQMusicLyricLookupId = (track: Track): string | null => {
+  if (isNumericSongId(track.extId)) return track.extId.trim();
+  const id = track.id?.trim();
+  if (id && id.length < 14 && isNumericSongId(id)) return id;
+  return null;
+};
 
 /**
  * 根据播放时间查找当前歌词行索引（二分查找）
