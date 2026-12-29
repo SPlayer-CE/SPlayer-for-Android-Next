@@ -1,4 +1,5 @@
 import type { SettingCategory } from "@/types/settings-schema";
+import { isAndroid } from "@/services/bridge";
 import { useSettingsStore } from "@/stores/settings";
 import { useThemeStore } from "@/stores/theme";
 import { useUserStore } from "@/stores/user";
@@ -150,7 +151,7 @@ const appearanceCategory: SettingCategory = {
           key: "wavyProgressBar",
           type: "switch",
           binding: { store: "settings", path: "appearance.wavyProgressBar" },
-          defaultValue: false,
+          defaultValue: isAndroid ? false : true,
         },
         {
           key: "advancedEffects",

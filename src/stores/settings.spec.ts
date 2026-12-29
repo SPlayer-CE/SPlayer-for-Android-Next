@@ -1,10 +1,14 @@
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const bridgeMocks = vi.hoisted(() => ({ isAndroid: false }));
+
 vi.mock("@/services/bridge", () => {
   const noop = () => () => {};
   return {
-    isAndroid: false,
+    get isAndroid() {
+      return bridgeMocks.isAndroid;
+    },
     pushDynamicIslandConfig: vi.fn(),
     default: {
       config: {
@@ -50,12 +54,20 @@ import { useSettingsStore } from "./settings";
 
 describe("settings store 默认值", () => {
   beforeEach(() => {
+    bridgeMocks.isAndroid = false;
     localStorage.clear();
     setActivePinia(createPinia());
   });
 
-  it("Android 波浪进度条（wavyProgressBar）默认关闭", () => {
+  it("Android 下波浪进度条（wavyProgressBar）默认关闭", () => {
+    bridgeMocks.isAndroid = true;
     const settings = useSettingsStore();
     expect(settings.appearance.wavyProgressBar).toBe(false);
+  });
+
+  it("桌面下波浪进度条（wavyProgressBar）默认开启", () => {
+    bridgeMocks.isAndroid = false;
+    const settings = useSettingsStore();
+    expect(settings.appearance.wavyProgressBar).toBe(true);
   });
 });
