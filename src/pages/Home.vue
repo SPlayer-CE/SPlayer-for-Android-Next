@@ -130,17 +130,17 @@ const playTrack = (track: Track): void => {
           v-if="heroLoading || hero"
           radius="xl"
           flush
-          class="home-hero"
+          class="home-hero min-w-0"
           :class="modernHome ? '' : 'min-h-40 -mb-3'"
         >
           <div
-            class="flex items-stretch gap-4 p-4"
+            class="flex min-w-0"
             :class="
               useMobileLayout
                 ? modernHome
                   ? 'flex-row items-center gap-3 p-3'
-                  : 'flex-col items-center p-3 gap-3'
-                : ''
+                  : 'flex-col items-center gap-3 p-3'
+                : 'items-stretch gap-4 p-4'
             "
           >
             <!-- 封面 -->
@@ -157,7 +157,7 @@ const playTrack = (track: Track): void => {
             </div>
             <!-- 信息 -->
             <div
-              class="flex min-w-0 flex-1 flex-col justify-center gap-1.5"
+              class="flex w-full max-w-full min-w-0 flex-1 flex-col justify-center gap-1.5"
               :class="
                 useMobileLayout
                   ? modernHome
@@ -176,12 +176,14 @@ const playTrack = (track: Track): void => {
                 {{ hero.tag }}
               </STag>
               <h2
-                class="truncate font-bold text-on-surface"
+                class="w-full max-w-full truncate font-bold text-on-surface"
                 :class="useMobileLayout ? 'text-lg' : 'text-xl'"
               >
                 {{ hero?.title }}
               </h2>
-              <p class="truncate text-sm text-on-surface-variant/70">{{ hero?.subtitle }}</p>
+              <p class="w-full max-w-full truncate text-sm text-on-surface-variant/70">
+                {{ hero?.subtitle }}
+              </p>
               <div
                 class="mt-0.5 flex items-center gap-2"
                 :class="useMobileLayout && !modernHome ? 'flex-wrap justify-center' : ''"
