@@ -6,6 +6,7 @@ import type { Track, TrackDetail } from "@shared/types/player";
 import type { LyricData, LyricInput } from "@shared/types/lyrics";
 import type { LyricFormat } from "@shared/types/lyrics";
 import { isPlatform, type Platform } from "@shared/types/platform";
+import { isValidTtmlLyric } from "@shared/utils/lyric";
 import { detectFormat } from "lyric-kit";
 import { useMediaStore } from "@/stores/media";
 import { useSettingsStore } from "@/stores/settings";
@@ -24,7 +25,6 @@ import {
   type ResolvedLyric,
 } from "@/services/lyric/resolve";
 import { consumePreloadedLyric } from "@/services/lyric/preload";
-import { isValidTtmlLyric } from "@shared/utils/lyric";
 
 /** 竞态 token */
 let currentToken = 0;
