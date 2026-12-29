@@ -7,6 +7,7 @@ import { useSettingsStore } from "@/stores/settings";
 import { usePluginsStore } from "@/stores/plugins";
 import { DEFAULT_LYRIC_FORMAT_ORDER, DEFAULT_LYRIC_SOURCE_ORDER } from "@/types/settings";
 import { requestPlatformLyric, requestStreamingLyric, requestTTMLOverlay } from "./request";
+import { isValidTtmlLyric } from "@shared/utils/lyric";
 
 /** 支持 AMLL TTML DB 的平台列表 */
 const TTML_PLATFORMS = ["netease", "qqmusic"] as const;
@@ -223,7 +224,7 @@ export const resolveTTMLOverlay = async (
   );
   const match = candidates.find(
     (candidate): candidate is typeof candidate & { response: { ok: true; data: string } } =>
-      candidate.response.ok && !!candidate.response.data,
+      candidate.response.ok && isValidTtmlLyric(candidate.response.data),
   );
   if (!match) return null;
   return {

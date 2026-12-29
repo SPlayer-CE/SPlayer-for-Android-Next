@@ -18,6 +18,7 @@ import path from "path";
 import { gunzipSync, inflateSync } from "zlib";
 import type { SystemConfig } from "../shared/types/settings";
 import type { Artist, Track } from "../shared/types/player";
+import { isValidTtmlLyric } from "../shared/utils/lyric";
 import type {
   DailyPlayStats,
   FavoriteEventInput,
@@ -1680,14 +1681,16 @@ const getMatchedLyricId = async (
   return undefined;
 };
 
-type CachedTtmlResult = string | "negative" | null;
+type CachedTtmlResult = { kind: "hit"; content: string } | { kind: "negative" } | { kind: "miss" };
 
-/** 读取 TTML 缓存：返回正文、"negative"（确认未命中）或 null（未缓存） */
+/** 读取 TTML 缓存：区分正缓存正文、负缓存与未缓存（杜绝用字符串字面量导致哨兵被当成正文） */
 const readCachedTtml = async (platformKey: string, cacheId: string): Promise<CachedTtmlResult> => {
   const cacheKey = `ttml:${platformKey}:${cacheId}`;
   const l1 = getL1Cache<{ status: "hit" | "negative"; content?: string }>(cacheKey);
-  if (l1?.status === "hit" && l1.content) return l1.content;
-  if (l1?.status === "negative") return "negative";
+  if (l1?.status === "hit" && l1.content && isValidTtmlLyric(l1.content)) {
+    return { kind: "hit", content: l1.content };
+  }
+  if (l1?.status === "negative") return { kind: "negative" };
 
   const res = await callKotlinCacheDb<{
     status: "hit" | "negative" | "miss";
@@ -1695,25 +1698,25 @@ const readCachedTtml = async (platformKey: string, cacheId: string): Promise<Cac
   }>(
     `/api/cache/db/ttml/get?platform=${encodeURIComponent(platformKey)}&id=${encodeURIComponent(cacheId)}`,
   );
-  if (res?.status === "hit" && res.content) {
+  if (res?.status === "hit" && res.content && isValidTtmlLyric(res.content)) {
     setL1Cache(cacheKey, { status: "hit", content: res.content });
-    return res.content;
+    return { kind: "hit", content: res.content };
   }
   if (res?.status === "negative") {
     setL1Cache(cacheKey, { status: "negative" });
-    return "negative";
+    return { kind: "negative" };
   }
-  return null;
+  return { kind: "miss" };
 };
 
-/** 写入 TTML 缓存：content 非空写正缓存，null 写负缓存（仅确认未命中时调用） */
+/** 写入 TTML 缓存：content 非空且为合法 TTML 写正缓存，null 写负缓存（仅确认未命中时调用） */
 const writeCachedTtml = async (
   platformKey: string,
   cacheId: string,
   content: string | null,
 ): Promise<void> => {
   const cacheKey = `ttml:${platformKey}:${cacheId}`;
-  if (content) {
+  if (content && isValidTtmlLyric(content)) {
     setL1Cache(cacheKey, { status: "hit", content });
     await callKotlinCacheDb("/api/cache/db/ttml/set", {
       platform: platformKey,
@@ -3199,8 +3202,11 @@ export const startEmbeddedApiServer = async () => {
               sendJson(request, response, 200, { ok: false, error: "missing track or platform" });
               return;
             }
-            const sendTtmlHit = (content: string): void =>
+            const sendTtmlHit = (content: string | null): boolean => {
+              if (!isValidTtmlLyric(content)) return false;
               sendJson(request, response, 200, { ok: true, data: content });
+              return true;
+            };
             const dbPlatform = ttmlCachePlatformKey(platform);
             const isHttp404 = (err: unknown): boolean =>
               (err as { statusCode?: number } | null)?.statusCode === 404;
@@ -3232,16 +3238,14 @@ export const startEmbeddedApiServer = async () => {
               for (const id of ids) {
                 if (platform !== "netease" && platform !== PLATFORM_A_ID) break;
                 const cached = await readCachedTtml(dbPlatform, id);
-                if (cached === "negative") continue;
-                if (cached !== null) {
-                  sendTtmlHit(cached);
+                if (cached.kind === "negative") continue;
+                if (cached.kind === "hit" && sendTtmlHit(cached.content)) {
                   return;
                 }
                 const text = await fetchText(buildMirrorTtmlUrl(mirrorTemplate, platform, id));
-                if (text !== null) {
+                if (isValidTtmlLyric(text)) {
                   await writeCachedTtml(dbPlatform, id, text);
-                  sendTtmlHit(text);
-                  return;
+                  if (sendTtmlHit(text)) return;
                 }
                 setL1Cache(`ttml:${dbPlatform}:${id}`, { status: "negative" }, 30000);
               }
@@ -3251,9 +3255,8 @@ export const startEmbeddedApiServer = async () => {
                 const getPath = buildOfficialTtmlGetPath(platform, id);
                 if (!getPath) break;
                 const cached = await readCachedTtml(dbPlatform, id);
-                if (cached === "negative") continue;
-                if (cached !== null) {
-                  sendTtmlHit(cached);
+                if (cached.kind === "negative") continue;
+                if (cached.kind === "hit" && sendTtmlHit(cached.content)) {
                   return;
                 }
                 try {
@@ -3282,11 +3285,10 @@ export const startEmbeddedApiServer = async () => {
               const fingerprint = buildTrackFingerprint(track);
               if (fingerprint.length > 1) {
                 const cached = await readCachedTtml(TTML_SEARCH_CACHE_PLATFORM, fingerprint);
-                if (typeof cached === "string") {
-                  sendTtmlHit(cached);
+                if (cached.kind === "hit" && sendTtmlHit(cached.content)) {
                   return;
                 }
-                if (cached !== "negative") {
+                if (cached.kind !== "negative") {
                   try {
                     const items = extractOfficialTtmlSearchItems(
                       await requestOfficialTtml(requestJson, buildOfficialTtmlSearchPath(title)),

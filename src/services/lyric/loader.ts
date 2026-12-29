@@ -24,6 +24,7 @@ import {
   type ResolvedLyric,
 } from "@/services/lyric/resolve";
 import { consumePreloadedLyric } from "@/services/lyric/preload";
+import { isValidTtmlLyric } from "@shared/utils/lyric";
 
 /** 竞态 token */
 let currentToken = 0;
@@ -268,6 +269,24 @@ const commitResolvedAndHasParsed = (token: number, resolved: ResolvedLyric): boo
  * @param token - 竞态 token
  * @param track - 歌曲信息
  */
+/** 提交 TTML 候选；若解析失败则立即恢复已有歌词，绝不把正常歌词清空 */
+const commitTtmlSafely = (
+  token: number,
+  platform: "netease" | "qqmusic",
+  content: string,
+): boolean => {
+  const media = useMediaStore();
+  const prevSource = media.activeLyric;
+  const prevInput = media.lyricContent;
+  if (!commitAndHasParsed(token, { source: "online", format: "ttml", platform }, { content })) {
+    if (token === currentToken && prevSource && prevInput) {
+      commit(token, prevSource, prevInput);
+    }
+    return false;
+  }
+  return true;
+};
+
 const tryTTMLOverlay = async (token: number, track: Track): Promise<void> => {
   const settings = useSettingsStore();
   // 用户未开启在线 TTML，或 self 模式不跨平台，直接跳过
@@ -282,16 +301,14 @@ const tryTTMLOverlay = async (token: number, track: Track): Promise<void> => {
   if (candidates.length === 0) return;
   const cacheEnabled = isLyricCacheEnabled();
   const cacheManager = useCacheManager();
-  // 先尝试缓存命中
+  // 先尝试 v2 缓存命中（隔离旧版本可能把 "negative" 字面量误写入 lyrics 缓存的污染条目）
   if (cacheEnabled) {
     for (const platform of candidates) {
-      const ttmlKey = `${platform}_${track.id}.ttml.json`;
       try {
-        const cached = await cacheManager.get("lyrics", ttmlKey);
+        const cached = await cacheManager.get("lyrics", `${platform}_${track.id}.ttml.v2.json`);
         if (cached.success && cached.data) {
           const content = new TextDecoder().decode(cached.data);
-          if (content) {
-            commit(token, { source: "online", format: "ttml", platform }, { content });
+          if (isValidTtmlLyric(content) && commitTtmlSafely(token, platform, content)) {
             return;
           }
         }
@@ -311,13 +328,14 @@ const tryTTMLOverlay = async (token: number, track: Track): Promise<void> => {
   for (const platform of sortedCandidates) {
     const resp = await window.api.lyrics.fetchTTMLOverlay(track, platform);
     if (token !== currentToken) return;
-    if (resp && resp.ok && resp.data) {
-      // 写入 TTML 缓存（fire-and-forget）
-      if (cacheEnabled) {
-        const ttmlKey = `${platform}_${track.id}.ttml.json`;
-        cacheManager.set("lyrics", ttmlKey, resp.data).catch(() => {});
+    if (resp && resp.ok && isValidTtmlLyric(resp.data)) {
+      if (commitTtmlSafely(token, platform, resp.data)) {
+        // 仅在 TTML 正文有效且解析非空时写入 v2 缓存
+        if (cacheEnabled) {
+          const ttmlKey = `${platform}_${track.id}.ttml.v2.json`;
+          cacheManager.set("lyrics", ttmlKey, resp.data).catch(() => {});
+        }
       }
-      commit(token, { source: "online", format: "ttml", platform }, { content: resp.data });
       return;
     }
   }

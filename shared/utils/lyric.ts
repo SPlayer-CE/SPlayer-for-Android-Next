@@ -61,3 +61,14 @@ export const findActiveLyricIndices = (lines: LyricLine[], time: number): number
   }
   return result;
 };
+
+/**
+ * 校验字符串是否为合法的 TTML 歌词正文
+ * 拦截负缓存哨兵字面量 "negative" 以及镜像 200 返回的 HTML 错误页等非 TTML 内容
+ */
+export const isValidTtmlLyric = (value: unknown): value is string => {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed === "negative") return false;
+  return trimmed.startsWith("<") && /<tt(?:\s|>)/i.test(trimmed) && /<\/tt>\s*$/i.test(trimmed);
+};

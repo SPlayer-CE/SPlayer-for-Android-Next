@@ -14,7 +14,21 @@ import {
   ttmlCachePlatformKey,
 } from "./ttml";
 
+import { isValidTtmlLyric } from "../../shared/utils/lyric";
+
 const noPrivateHost = () => false;
+
+describe("isValidTtmlLyric", () => {
+  it("拒绝 negative 哨兵、HTML 错误页、普通 LRC 与未闭合标签", () => {
+    expect(isValidTtmlLyric("negative")).toBe(false);
+    expect(isValidTtmlLyric("  negative  ")).toBe(false);
+    expect(isValidTtmlLyric("")).toBe(false);
+    expect(isValidTtmlLyric(null)).toBe(false);
+    expect(isValidTtmlLyric("<html><body>404</body></html>")).toBe(false);
+    expect(isValidTtmlLyric("[00:01.00]lrc")).toBe(false);
+    expect(isValidTtmlLyric("<tt>unclosed")).toBe(false);
+  });
+});
 
 describe("resolveTtmlMirrorTemplate", () => {
   it("留空或旧默认镜像均回落到官方 API（空模板）", () => {
@@ -71,10 +85,14 @@ describe("URL 与缓存键构造", () => {
 });
 
 describe("官方响应解析与候选展开", () => {
-  it("extractOfficialTtmlLyrics 只返回非空字符串正文", () => {
-    expect(extractOfficialTtmlLyrics({ status: 200, data: { lyrics: "<ttml />" } })).toBe(
-      "<ttml />",
-    );
+  it("extractOfficialTtmlLyrics 只返回合法 TTML XML，拒绝 negative 哨兵与 HTML 错误页", () => {
+    const validXml =
+      '<tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="00:01.0" end="00:02.0">hi</p></div></body></tt>';
+    expect(extractOfficialTtmlLyrics({ status: 200, data: { lyrics: validXml } })).toBe(validXml);
+    expect(extractOfficialTtmlLyrics({ status: 200, data: { lyrics: "negative" } })).toBeNull();
+    expect(
+      extractOfficialTtmlLyrics({ status: 200, data: { lyrics: "<html>404</html>" } }),
+    ).toBeNull();
     expect(extractOfficialTtmlLyrics({ status: 200, data: { lyrics: "   " } })).toBeNull();
     expect(extractOfficialTtmlLyrics({ status: 404 })).toBeNull();
     expect(extractOfficialTtmlLyrics(null)).toBeNull();
