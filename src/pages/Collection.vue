@@ -10,6 +10,7 @@ import { useCopyText } from "@/composables/useCopyText";
 import { useStatusStore } from "@/stores/status";
 import { useCollectionSubscribe } from "@/composables/collection/useCollectionSubscribe";
 import { usePlaylistManage } from "@/composables/collection/usePlaylistManage";
+import { useAmUi } from "@/composables/useAmUi";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import SongList from "@/components/list/SongList.vue";
 import { formatTime } from "@/utils/time";
@@ -25,7 +26,12 @@ import IconLucideChevronDown from "~icons/lucide/chevron-down";
 import IconMaterialSymbolsFavoriteRounded from "~icons/material-symbols/favorite-rounded";
 import IconMaterialSymbolsFavoriteOutlineRounded from "~icons/material-symbols/favorite-outline-rounded";
 import IconMoreHorizontal from "~icons/lucide/more-horizontal";
+import IconLucideEllipsisVertical from "~icons/lucide/ellipsis-vertical";
 import IconCopy from "~icons/lucide/copy";
+import IconLucideArrowLeft from "~icons/lucide/arrow-left";
+import IconLucideShare from "~icons/lucide/share";
+import IconLucideShuffle from "~icons/lucide/shuffle";
+import IconLucidePlay from "~icons/lucide/play";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -159,6 +165,26 @@ const playbackContext = computed<PlaybackContext | undefined>(() => {
 const handlePlayAll = () => {
   if (!collection.value?.tracks.length) return;
   player.playFrom(collection.value.tracks, 0, playbackContext.value);
+};
+
+/** AM 界面启用状态 */
+const amUiEnabled = useAmUi();
+
+/** AM 详情页随机播放：洗牌后从头起播 */
+const handleShufflePlay = (): void => {
+  const tracks = collection.value?.tracks;
+  if (!tracks?.length) return;
+  const shuffled = [...tracks];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+  player.playFrom(shuffled, 0, playbackContext.value);
+};
+
+/** AM 详情页分享：复用复制分享链接逻辑 */
+const handleAmShare = (): void => {
+  if (collection.value) copy(getCollectionShareUrl(collection.value));
 };
 
 const searchQuery = ref("");
@@ -299,10 +325,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="flex flex-col h-full">
-    <!-- 头部信息 -->
+  <div class="flex flex-col h-full" :class="{ 'am-collection-detail': amUiEnabled }">
+    <!-- 头部信息（AM 界面走内联 AM 头部，不使用横屏 Teleport 容器） -->
     <Teleport
-      v-if="landscapeTools && collection && route.name === 'collection'"
+      v-if="!amUiEnabled && landscapeTools && collection && route.name === 'collection'"
       :to="landscapeTools"
     >
       <div class="landscape-collection flex items-center gap-1.5">
@@ -403,7 +429,118 @@ onBeforeUnmount(() => {
         </SDropdownMenu>
       </div>
     </Teleport>
-    <div v-else-if="collection" class="shrink-0 px-5 pb-2 modern-page-head modern-detail-head">
+    <!-- AM 歌单详情头部：未折叠大封面居中 + 播放胶囊，滚动折叠为吸顶标题 -->
+    <div v-if="amUiEnabled && collection" class="shrink-0 pt-2">
+      <div class="flex items-center justify-between gap-3 px-5 min-h-11">
+        <button
+          type="button"
+          class="size-11 rounded-full inline-flex items-center justify-center bg-on-surface/8 text-on-surface border-none cursor-pointer active:bg-on-surface/16 shrink-0"
+          :aria-label="t('common.back')"
+          @click="$router.back()"
+        >
+          <IconLucideArrowLeft class="size-5" />
+        </button>
+        <div v-if="collapsed" class="flex-1 min-w-0 px-2 text-center">
+          <span class="text-base font-semibold text-on-surface line-clamp-1">
+            {{ collection.title }}
+          </span>
+        </div>
+        <div v-else class="flex-1" />
+        <div class="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            class="size-11 rounded-full inline-flex items-center justify-center bg-on-surface/8 text-on-surface border-none cursor-pointer active:bg-on-surface/16"
+            :aria-label="t('am.collection.share')"
+            @click="handleAmShare"
+          >
+            <IconLucideShare class="size-5" />
+          </button>
+          <SDropdownMenu :items="moreMenuItems" align="end" @select="handleMoreMenu">
+            <template #trigger>
+              <button
+                type="button"
+                class="size-11 rounded-full inline-flex items-center justify-center bg-on-surface/8 text-on-surface border-none cursor-pointer active:bg-on-surface/16"
+                :aria-label="t('common.more')"
+              >
+                <IconLucideEllipsisVertical class="size-5" />
+              </button>
+            </template>
+          </SDropdownMenu>
+        </div>
+      </div>
+
+      <template v-if="!collapsed">
+        <div class="flex justify-center px-5 pt-4 pb-4">
+          <SImg
+            :src="collection.cover"
+            :alt="collection.title"
+            cache-type="list-covers"
+            class="w-[58%] max-w-[264px] aspect-square rounded-2xl shadow-[0_18px_44px_rgba(0,0,0,0.28)] cursor-pointer"
+            @click="descriptionOpen = true"
+          />
+        </div>
+        <div class="px-6 text-center text-xl font-bold text-on-surface leading-snug line-clamp-2">
+          {{ collection.title }}
+          <span v-if="subscribe.isSubscribed.value" class="text-on-surface-variant">★</span>
+        </div>
+        <div
+          v-if="creatorText"
+          class="mt-1.5 px-6 text-center text-xs text-on-surface-variant truncate"
+        >
+          {{ creatorText }}
+        </div>
+      </template>
+
+      <!-- 随机 / 播放胶囊 / 收藏或批量 -->
+      <div class="flex items-center justify-between gap-4 px-7 pt-4 pb-3">
+        <button
+          type="button"
+          class="size-12 rounded-full inline-flex items-center justify-center bg-on-surface/8 text-on-surface border-none cursor-pointer active:bg-on-surface/16 shrink-0"
+          :disabled="!collection.tracks.length"
+          :aria-label="t('am.collection.shuffle')"
+          @click="handleShufflePlay"
+        >
+          <IconLucideShuffle class="size-5" />
+        </button>
+        <button
+          type="button"
+          class="flex-1 max-w-[230px] h-12 rounded-full inline-flex items-center justify-center gap-2 bg-on-surface text-surface text-base font-semibold border-none cursor-pointer active:scale-[0.98] transition-transform"
+          :disabled="!collection.tracks.length"
+          @click="handlePlayAll"
+        >
+          <IconLucidePlay class="size-4.5 fill-current" />
+          <span>{{ t("am.collection.play") }}</span>
+        </button>
+        <button
+          v-if="subscribe.available.value"
+          type="button"
+          class="size-12 rounded-full inline-flex items-center justify-center bg-on-surface/8 text-on-surface border-none cursor-pointer active:bg-on-surface/16 shrink-0"
+          :class="{ 'text-primary': subscribe.isSubscribed.value }"
+          :disabled="subscribe.busy.value"
+          :aria-label="t('am.collection.subscribe')"
+          @click="subscribe.toggle"
+        >
+          <IconMaterialSymbolsFavoriteRounded
+            v-if="subscribe.isSubscribed.value"
+            class="size-5 text-primary"
+          />
+          <IconMaterialSymbolsFavoriteOutlineRounded v-else class="size-5" />
+        </button>
+        <button
+          v-else
+          type="button"
+          class="size-12 rounded-full inline-flex items-center justify-center bg-on-surface/8 text-on-surface border-none cursor-pointer active:bg-on-surface/16 shrink-0"
+          :aria-label="t('am.collection.batch')"
+          @click="songListRef?.enterBatch()"
+        >
+          <IconLucideListChecks class="size-5" />
+        </button>
+      </div>
+    </div>
+    <div
+      v-else-if="!amUiEnabled && collection"
+      class="shrink-0 px-5 pb-2 modern-page-head modern-detail-head"
+    >
       <div
         class="flex mt-2 transition-[gap,margin] duration-300"
         :class="[
@@ -691,6 +828,8 @@ onBeforeUnmount(() => {
           ref="songListRef"
           :items="collection.tracks"
           :search-query="searchQuery"
+          :show-index="!amUiEnabled"
+          :class="{ 'am-collection-list': amUiEnabled }"
           :show-album="type !== 'album'"
           :show-size="source === 'local'"
           :source="source"
