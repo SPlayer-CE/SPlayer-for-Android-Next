@@ -21,7 +21,7 @@ const {
 </script>
 
 <template>
-  <div class="flex flex-col h-full text-cover">
+  <div class="flex flex-col h-full text-cover" data-player-queue>
     <div class="shrink-0 flex items-start justify-between gap-4 pl-1 pr-20 pb-4">
       <div class="flex flex-col min-w-0 pl-2.5">
         <h2 class="m-0 text-2xl font-semibold leading-tight truncate">
