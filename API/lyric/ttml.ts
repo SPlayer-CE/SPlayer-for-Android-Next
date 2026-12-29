@@ -2,6 +2,8 @@
  * AMLL TTML 数据源纯逻辑：官方 API（按平台 ID 查询 + 按歌名搜索兜底）与自定义镜像 URL 构造。
  */
 
+import { isValidTtmlLyric } from "../../shared/utils/lyric";
+
 export const AMLL_OFFICIAL_API = "https://api.amll.dev/v1/lyrics";
 export const LEGACY_AMLL_MIRROR = "https://amlldb.bikonoo.com/%p/%s.ttml";
 /** 缓存键版本前缀：隔离旧镜像超时写入 SQLite 的 72h 负缓存 */
@@ -97,11 +99,12 @@ export const buildMirrorTtmlUrl = (template: string, platform: string, id: strin
 /**
  * 从官方响应体提取 TTML 正文
  * @param body - 官方接口 JSON 根对象
- * @returns 非空 TTML 文本或 null
+ * @returns 合法 TTML 文本或 null
  */
 export const extractOfficialTtmlLyrics = (body: unknown): string | null => {
   const data = (body as { data?: { lyrics?: unknown } } | null)?.data;
-  return data && typeof data.lyrics === "string" && data.lyrics.trim() ? data.lyrics : null;
+  const lyrics = data && typeof data.lyrics === "string" ? data.lyrics : null;
+  return lyrics && isValidTtmlLyric(lyrics) ? lyrics : null;
 };
 
 /**

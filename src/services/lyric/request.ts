@@ -1,6 +1,9 @@
 import type { Track } from "@shared/types/player";
 import type { LyricMatchResult } from "@shared/types/lyrics";
 import type { Platform } from "@shared/types/platform";
+import { isNumericSongId, resolveQQMusicLyricLookupId } from "@shared/utils/lyric";
+
+export { isNumericSongId, resolveQQMusicLyricLookupId };
 
 /**
  * 向指定平台请求歌词
@@ -13,12 +16,23 @@ export const requestPlatformLyric = async (
   track: Track,
 ): Promise<LyricMatchResult | null> => {
   const byId = track.source === platform;
-  // QM lyric 接口要数字 songID
-  const lookupId = platform === "qqmusic" ? (track.extId ?? track.id) : track.id;
-  const resp = byId
-    ? await window.api.lyrics.matchById(platform, lookupId)
-    : await window.api.lyrics.matchByQuery(platform, track);
-  return resp.ok && resp.data ? resp.data : null;
+  let resp;
+  if (byId && platform === "qqmusic") {
+    const numericId = resolveQQMusicLyricLookupId(track);
+    if (numericId) {
+      resp = await window.api.lyrics.matchById(platform, numericId, track);
+      if ((!resp || !resp.ok || !resp.data) && !isNumericSongId(track.extId)) {
+        resp = await window.api.lyrics.matchByQuery(platform, track);
+      }
+    } else {
+      resp = await window.api.lyrics.matchByQuery(platform, track);
+    }
+  } else {
+    resp = byId
+      ? await window.api.lyrics.matchById(platform, track.id, track)
+      : await window.api.lyrics.matchByQuery(platform, track);
+  }
+  return resp?.ok && resp.data ? resp.data : null;
 };
 
 /**

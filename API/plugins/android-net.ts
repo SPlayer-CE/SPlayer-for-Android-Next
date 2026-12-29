@@ -137,7 +137,16 @@ const shouldRetryWithIpv4 = (url: URL, error: unknown, forcedFamily?: 4): boolea
   );
 };
 
-export const fetchScript = async (url: string): Promise<string> => {
+/**
+ * 拉取远端脚本或市场索引文本，仅允许 https（loopback 放行 http）
+ * @param url - 请求地址
+ * @param redirect - 是否跟随重定向；市场脚本与索引传 "error" 禁止跳转
+ * @returns 响应文本
+ */
+export const fetchScript = async (
+  url: string,
+  redirect: "follow" | "error" = "follow",
+): Promise<string> => {
   assertAllowedInstallUrl(url);
   const response = await requestWithRedirect(
     url,
@@ -146,7 +155,7 @@ export const fetchScript = async (url: string): Promise<string> => {
       headers: { "User-Agent": "SPlayer-Next-Android" },
       timeout: INSTALL_URL_TIMEOUT,
     },
-    5,
+    redirect === "error" ? 0 : 5,
     assertAllowedInstallUrl,
   );
   if ((response.response.statusCode ?? 0) < 200 || (response.response.statusCode ?? 0) >= 300) {

@@ -87,7 +87,14 @@ import type {
   MusicUrlRes,
 } from "@shared/types/plugin";
 import type { ApisApi, ApiPlatform, ApiCallResponse } from "@shared/types/apis";
-import type { LyricsApi, LyricMatchResponse, LyricTTMLResponse } from "@shared/types/lyrics";
+import type {
+  LyricsApi,
+  LyricManualMatch,
+  LyricMatchResponse,
+  LyricMatchSource,
+  LyricSearchResponse,
+  LyricTTMLResponse,
+} from "@shared/types/lyrics";
 import type {
   NowPlayingApi,
   NowPlayingSnapshot,
@@ -1470,7 +1477,7 @@ class AndroidDownloadManager {
       let format = req.declaredFormat;
       let size = req.declaredSize;
 
-      // 如果请求未预解析 URL（或者来源为 netease 且未标记已解析），使用 Kotlin 端解析
+      // 如果请求未预解析 URL，先对 netease 走 Kotlin 端解析；非 netease（QM/KG/流媒体）或回落则复用前端下载源解析
       if (!downloadUrl && req.track.source === "netease" && isAndroidNative) {
         console.log(
           "[AndroidDownloadManager] Resolving download URL for track",
@@ -1478,8 +1485,30 @@ class AndroidDownloadManager {
           "quality",
           nextTask.qualityLevel,
         );
-        const resolved = await this.resolveDownloadUrl(req.track.id, nextTask.qualityLevel);
+        const resolved = await this.resolveDownloadUrl(
+          req.track.id,
+          nextTask.qualityLevel,
+          Boolean(req.usePlaybackForDownload),
+        );
         if (resolved) {
+          downloadUrl = resolved.url;
+          format = resolved.format || format;
+          size = resolved.size || size;
+          req.url = downloadUrl;
+          req.declaredFormat = format;
+          req.declaredSize = size;
+          this.requests.set(req.taskId, req);
+        }
+      }
+
+      if (!downloadUrl) {
+        const { resolveDownloadSource } = await import("@/services/download/source");
+        const resolved = await resolveDownloadSource(
+          req.track,
+          nextTask.qualityLevel,
+          Boolean(req.usePlaybackForDownload),
+        );
+        if (resolved?.url) {
           downloadUrl = resolved.url;
           format = resolved.format || format;
           size = resolved.size || size;
@@ -1490,6 +1519,7 @@ class AndroidDownloadManager {
         } else {
           console.warn(
             "[AndroidDownloadManager] Failed to resolve download URL for track",
+            req.track.source,
             req.track.id,
           );
           throw new Error("URL_RESOLVE_FAILED");
@@ -3016,14 +3046,21 @@ const bridge = {
         : electronApi().plugins.setSetting(id, key, value),
     checkUpdate: (id: string) =>
       isAndroid
-        ? unsupportedPluginMethod("checkUpdate", { ok: false, hasUpdate: false })
+        ? apiPost<{
+            ok: boolean;
+            hasUpdate: boolean;
+            plugin?: PluginInfo;
+            error?: string;
+          }>("/api/plugins/checkUpdate", { id })
         : electronApi().plugins.checkUpdate(id),
     applyUpdate: (id: string) =>
       isAndroid
-        ? unsupportedPluginMethod("applyUpdate", {
-            ok: false,
-            error: "PLUGIN_UPDATE_NOT_SUPPORTED_ON_ANDROID",
-          })
+        ? apiPost<{
+            ok: boolean;
+            plugin?: PluginInfo;
+            error?: string;
+            fallbackUrl?: string;
+          }>("/api/plugins/applyUpdate", { id })
         : electronApi().plugins.applyUpdate(id),
     resolveUrl: (args: PluginResolveUrlArgs) =>
       isAndroid
@@ -3103,13 +3140,14 @@ const bridge = {
 
   // ── lyrics ──────────────────────────────────────────────────────────────────
   lyrics: {
-    matchById: (platform: string, id: string) =>
+    matchById: (platform: string, id: string, track?: Track) =>
       isAndroid
         ? apiPost<LyricMatchResponse>("/api/lyrics/matchById", {
             platform,
             id,
+            track,
           })
-        : electronApi().lyrics.matchById(platform as Platform, id),
+        : electronApi().lyrics.matchById(platform as Platform, id, track),
     matchByQuery: (platform: string, track: unknown) =>
       isAndroid
         ? apiPost<LyricMatchResponse>("/api/lyrics/matchByQuery", {
@@ -3125,6 +3163,59 @@ const bridge = {
             server: useSettingsStore().system.lyric.amllDbServer,
           })
         : electronApi().lyrics.fetchTTMLOverlay(track as Track, platform as "netease" | "qqmusic"),
+    searchCandidates: (platform: LyricMatchSource, keyword: string, track: unknown) =>
+      isAndroid
+        ? apiPost<LyricSearchResponse>("/api/lyrics/searchCandidates", {
+            platform,
+            keyword,
+            track,
+          })
+        : electronApi().lyrics.searchCandidates(
+            platform as LyricMatchSource,
+            keyword,
+            track as Track,
+          ),
+    fetchTTMLById: (id: string) =>
+      isAndroid
+        ? apiPost<LyricTTMLResponse>("/api/lyrics/fetchTTMLById", { id })
+        : electronApi().lyrics.fetchTTMLById(id),
+    rememberMatch: (
+      track: unknown,
+      platform: string,
+      id: string,
+      meta?: { name?: string; duration?: number },
+    ) =>
+      isAndroid
+        ? apiPost<{ ok: boolean }>("/api/lyrics/rememberMatch", {
+            track,
+            platform,
+            id,
+            meta,
+          }).then(() => undefined)
+        : electronApi().lyrics.rememberMatch(track as Track, platform as Platform, id, meta),
+    getManualMatch: (track: unknown) =>
+      isAndroid
+        ? apiPost<{ ok: boolean; data: LyricManualMatch | null }>("/api/lyrics/getManualMatch", {
+            track,
+          }).then((res) => res.data ?? null)
+        : electronApi().lyrics.getManualMatch(track as Track),
+    setManualMatch: (track: unknown, match: LyricManualMatch) =>
+      isAndroid
+        ? apiPost<{ ok: boolean; error?: string }>("/api/lyrics/setManualMatch", {
+            track,
+            match,
+          }).then((res) => {
+            if (!res.ok) throw new Error(res.error || "setManualMatch failed");
+          })
+        : electronApi().lyrics.setManualMatch(track as Track, match),
+    clearManualMatch: (track: unknown) =>
+      isAndroid
+        ? apiPost<{ ok: boolean; error?: string }>("/api/lyrics/clearManualMatch", {
+            track,
+          }).then((res) => {
+            if (!res.ok) throw new Error(res.error || "clearManualMatch failed");
+          })
+        : electronApi().lyrics.clearManualMatch(track as Track),
     matchLocalTTML: (track: unknown) =>
       isAndroid
         ? Promise.resolve({ ok: false, error: "unsupported on Android" } as LyricTTMLResponse)

@@ -25,10 +25,12 @@ const isNewer = (remote: string, local: string): boolean => {
 
 /** 各市场插件按钮状态：未装 install / 有新版 update / 已最新 installed（一次算好，模板里 O(1) 查） */
 const cardStates = computed(() => {
-  const installed = new Map(list.value.map((info) => [info.manifest.id, info.manifest.version]));
+  const installed = new Map(
+    list.value.map((info) => [info.manifest.id.toLowerCase(), info.manifest.version]),
+  );
   const states = new Map<string, "install" | "update" | "installed">();
   for (const plugin of marketPlugins.value) {
-    const local = installed.get(plugin.id);
+    const local = installed.get(plugin.id.toLowerCase());
     states.set(
       plugin.id,
       local === undefined ? "install" : isNewer(plugin.version, local) ? "update" : "installed",

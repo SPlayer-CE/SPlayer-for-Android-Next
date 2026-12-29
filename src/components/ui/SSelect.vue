@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { StyleValue } from "vue";
 import { usePopupZIndex } from "@/composables/useZIndex";
+import { useBackClosable } from "@/composables/useAndroidBack";
 
 export interface SSelectOption {
   value: string | number | boolean;
@@ -32,6 +33,20 @@ const emit = defineEmits<{
 }>();
 
 const { zIndex, onOpenChange } = usePopupZIndex();
+const isOpen = ref(false);
+
+const handleOpenChange = (open: boolean): void => {
+  isOpen.value = open;
+  onOpenChange(open);
+};
+
+// Android 物理返回键先收起下拉选择框，不直接关闭外层弹窗或页面
+useBackClosable(isOpen, {
+  onBack: () => {
+    handleOpenChange(false);
+    return true;
+  },
+});
 
 const selectedLabel = computed(
   () => props.options.find((o) => o.value === props.modelValue)?.label ?? props.placeholder,
@@ -56,13 +71,14 @@ const handleChange = (val: string) => {
 
 <template>
   <SelectRoot
+    :open="isOpen"
     :model-value="String(modelValue)"
     :disabled="disabled"
     @update:model-value="handleChange"
-    @update:open="onOpenChange"
+    @update:open="handleOpenChange"
   >
     <SelectTrigger
-      class="s-select-trigger group flex w-full items-center justify-between gap-2 h-8.5 px-3 text-sm text-on-surface bg-field border border-solid border-on-surface/20 cursor-pointer outline-none focus-visible:outline-none transition-[border-color,box-shadow,opacity] duration-250 hover:border-on-surface/50 data-[state=open]:border-primary data-[state=open]:ring-2 data-[state=open]:ring-primary/25 disabled:opacity-50 disabled:cursor-not-allowed overflow-hidden"
+      class="s-select-trigger group flex w-full items-center justify-between gap-2 h-8.5 px-3 text-sm text-on-surface bg-field border border-solid border-on-surface/20 cursor-pointer outline-none focus-visible:outline-none transition-[border-color,box-shadow,opacity] duration-250 not-disabled:can-hover:hover:border-on-surface/50 data-[state=open]:border-primary data-[state=open]:ring-2 data-[state=open]:ring-primary/25 disabled:opacity-50 disabled:cursor-not-allowed overflow-hidden"
       :class="round ? 'rounded-full' : 'rounded-lg'"
     >
       <SelectValue class="min-w-0 truncate">

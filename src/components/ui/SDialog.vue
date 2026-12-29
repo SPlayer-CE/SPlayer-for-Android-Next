@@ -33,6 +33,8 @@ export interface SDialogProps {
   lazy?: boolean;
   /** 关闭后销毁内容 */
   destroyOnClose?: boolean;
+  /** 弹窗内容框附加 class */
+  contentClass?: string;
   /** 自定义固定层级 */
   zIndex?: number;
   /** 打开时阻止 Dialog 自动把焦点移到首个可聚焦元素 */
@@ -168,6 +170,7 @@ useBackClosable(isOpen, {
             ? 'data-[state=open]:animate-dialog-in-top data-[state=closed]:animate-dialog-out-top'
             : 'data-[state=open]:animate-dialog-in data-[state=closed]:animate-dialog-out',
           'focus:outline-none',
+          contentClass,
           cover
             ? 'bg-black/55 backdrop-blur-xl backdrop-saturate-160 border border-solid border-white/10 text-cover'
             : liquidGlassEnabled

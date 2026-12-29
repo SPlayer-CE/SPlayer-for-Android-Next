@@ -181,7 +181,7 @@ defineExpose({ getHeroTitleRect, getHeroArtistRect });
       <SPopover v-if="hasQualityDetails" side="top" :side-offset="8" cover trigger="hover">
         <template #trigger>
           <span
-            class="inline-flex items-center gap-1 leading-none px-1.5 py-1.2 rounded-md border border-solid border-cover/30 cursor-pointer transition-colors hover:border-cover/60"
+            class="inline-flex items-center gap-1 leading-none px-1.5 py-1.2 rounded-md border border-solid border-cover/30 cursor-pointer transition-colors can-hover:hover:border-cover/60"
           >
             <IconSpLossless v-if="showLosslessIcon" class="text-[1.4em] -my-[0.4em]" />
             {{ qualityLabel }}
@@ -228,7 +228,7 @@ defineExpose({ getHeroTitleRect, getHeroArtistRect });
       >
         <template #trigger>
           <span
-            class="inline-flex items-center justify-center leading-none px-1.5 py-1.2 rounded-md border border-solid border-cover/30 cursor-pointer transition-colors hover:border-cover/60"
+            class="inline-flex items-center justify-center leading-none px-1.5 py-1.2 rounded-md border border-solid border-cover/30 cursor-pointer transition-colors can-hover:hover:border-cover/60"
           >
             {{ lyricLabel }}
           </span>
@@ -246,7 +246,9 @@ defineExpose({ getHeroTitleRect, getHeroArtistRect });
           <template v-for="(artist, index) in artists" :key="`${artist.id ?? ''}-${index}`">
             <span
               :class="
-                isArtistLinkable(artist) ? 'cursor-pointer transition-colors hover:text-cover' : ''
+                isArtistLinkable(artist)
+                  ? 'cursor-pointer transition-colors can-hover:hover:text-cover'
+                  : ''
               "
               @click="goToResource(artistTarget(artist))"
             >
@@ -263,7 +265,9 @@ defineExpose({ getHeroTitleRect, getHeroArtistRect });
       <IconLucideDisc3 class="shrink-0 translate-y-px text-cover/40" />
       <span
         class="truncate"
-        :class="isAlbumLinkable ? 'cursor-pointer transition-colors hover:text-cover' : ''"
+        :class="
+          isAlbumLinkable ? 'cursor-pointer transition-colors can-hover:hover:text-cover' : ''
+        "
         @click="goToResource(albumTarget)"
       >
         {{ albumText }}
@@ -277,7 +281,11 @@ defineExpose({ getHeroTitleRect, getHeroArtistRect });
       <IconLucideLink2 class="shrink-0 translate-y-px text-cover/40" />
       <span
         class="truncate"
-        :class="isPlaybackSourceLinkable ? 'cursor-pointer transition-colors hover:text-cover' : ''"
+        :class="
+          isPlaybackSourceLinkable
+            ? 'cursor-pointer transition-colors can-hover:hover:text-cover'
+            : ''
+        "
         @click="goToResource(playbackSourceTarget)"
       >
         {{ playbackSourceText }}

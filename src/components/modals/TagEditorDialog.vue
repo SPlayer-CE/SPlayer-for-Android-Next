@@ -146,7 +146,7 @@ const fillLyricFromCandidate = async (track: Track): Promise<void> => {
   // 特殊 ID 处理
   const lookupId = matchPlatform.value === "qqmusic" ? (track.extId ?? track.id) : track.id;
   try {
-    const resp = await window.api.lyrics.matchById(matchPlatform.value, lookupId);
+    const resp = await window.api.lyrics.matchById(matchPlatform.value, lookupId, track);
     // apiFetch 的 res.json() 类型为 any，防御性检查 null/undefined
     if (resp && resp.ok && resp.data?.content) form.lyrics = resp.data.content;
   } catch {

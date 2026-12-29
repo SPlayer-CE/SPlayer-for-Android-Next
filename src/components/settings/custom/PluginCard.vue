@@ -48,7 +48,7 @@ const menuItems = computed<DropdownMenuItem[]>(() => [
     key: "check",
     label: t("settings.plugins.checkUpdate"),
     icon: markRaw(IconRefreshCw),
-    show: !!props.info.manifest.updateUrl,
+    show: props.info.manifest.installSource !== "manual" || !!props.info.manifest.updateUrl,
     disabled: props.checking,
   },
   {

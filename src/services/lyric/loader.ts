@@ -16,14 +16,18 @@ import {
   embeddedLyricFromDetail,
   isBetterFormat,
   isPluginLyricPreferred,
-  resolveLocalRepoLyric,
+  resolveFallbackCandidate,
   resolvePluginLyric,
   resolveStreamingByPreference,
+  resolveTTMLOverlay,
+  resolveUserLyric,
   type LocalLyric,
   type OnlineResult,
   type ResolvedLyric,
 } from "@/services/lyric/resolve";
+import { parseMainLines, verifyCandidate } from "./verify";
 import { consumePreloadedLyric } from "@/services/lyric/preload";
+import { isNumericSongId, resolveQQMusicLyricLookupId } from "@/services/lyric/request";
 
 /** 竞态 token */
 let currentToken = 0;
@@ -143,13 +147,28 @@ const fetchFromPlatform = async (
     const cached = await readLyricCache(cacheKey);
     if (cached) return cached;
   }
-  const mode = track.source === platform && platform !== "kugou" ? "byId" : "byQuery";
-  // QM lyric 接口要数字 songID
-  const lookupId = platform === "qqmusic" ? (track.extId ?? track.id) : track.id;
-  const resp =
-    mode === "byId"
-      ? await window.api.lyrics.matchById(platform, lookupId)
-      : await window.api.lyrics.matchByQuery(platform, track);
+  const mode = track.source === platform ? "byId" : "byQuery";
+  let resp;
+  if (mode === "byId" && platform === "qqmusic") {
+    // QM lyric 接口需要数字 songID；缺少 extId 或 id 为合法 songmid 时回退按元信息搜索
+    const numericId = resolveQQMusicLyricLookupId(track);
+    if (numericId) {
+      resp = await window.api.lyrics.matchById(platform, numericId, track);
+      if ((!resp || !resp.ok || !resp.data) && !isNumericSongId(track.extId)) {
+        resp = await window.api.lyrics.matchByQuery(platform, track);
+      }
+    } else {
+      resp = await window.api.lyrics.matchByQuery(platform, track);
+    }
+  } else {
+    resp =
+      mode === "byId"
+        ? await window.api.lyrics.matchById(platform, track.id, track)
+        : await window.api.lyrics.matchByQuery(platform, track);
+    if (mode === "byId" && platform === "kugou" && (!resp || !resp.ok || !resp.data)) {
+      resp = await window.api.lyrics.matchByQuery(platform, track);
+    }
+  }
   // apiFetch 的 res.json() 类型为 any，防御性检查 null/undefined
   if (!resp || !resp.ok || !resp.data) return null;
   const data = resp.data;
@@ -264,63 +283,15 @@ const commitResolvedAndHasParsed = (token: number, resolved: ResolvedLyric): boo
   commitAndHasParsed(token, resolved.source, resolved.input);
 
 /**
- * TTML 异步升级
+ * TTML 异步升级：复用统一解析与搜索兜底相似度校验，避免无基准校验的旧缓存盖掉主歌词
  * @param token - 竞态 token
  * @param track - 歌曲信息
+ * @param online - 当前在线主歌词
  */
-const tryTTMLOverlay = async (token: number, track: Track): Promise<void> => {
-  const settings = useSettingsStore();
-  // 用户未开启在线 TTML，或 self 模式不跨平台，直接跳过
-  if (!settings.system.lyric.enableOnlineTTMLLyric) return;
-  if (settings.lyric.lyricSourcePreference === "self") return;
-  const formatOrder = settings.lyric.lyricFormatOrder ?? DEFAULT_LYRIC_FORMAT_ORDER;
-  if (formatOrder.indexOf("ttml") === -1) return;
-  const order = settings.lyric.lyricSourceOrder ?? DEFAULT_LYRIC_SOURCE_ORDER;
-  const candidates = order.filter(
-    (p): p is "netease" | "qqmusic" => p === "netease" || p === "qqmusic",
-  );
-  if (candidates.length === 0) return;
-  const cacheEnabled = isLyricCacheEnabled();
-  const cacheManager = useCacheManager();
-  // 先尝试缓存命中
-  if (cacheEnabled) {
-    for (const platform of candidates) {
-      const ttmlKey = `${platform}_${track.id}.ttml.json`;
-      try {
-        const cached = await cacheManager.get("lyrics", ttmlKey);
-        if (cached.success && cached.data) {
-          const content = new TextDecoder().decode(cached.data);
-          if (content) {
-            commit(token, { source: "online", format: "ttml", platform }, { content });
-            return;
-          }
-        }
-      } catch {
-        /* 缓存读取失败，继续走网络 */
-      }
-    }
-  }
-  // 决定请求顺序：优先尝试 track 所在平台
-  const primaryPlatform =
-    track.source === "netease" || track.source === "qqmusic" ? track.source : candidates[0];
-  const sortedCandidates = [
-    primaryPlatform,
-    ...candidates.filter((p) => p !== primaryPlatform),
-  ] as ("netease" | "qqmusic")[];
-
-  for (const platform of sortedCandidates) {
-    const resp = await window.api.lyrics.fetchTTMLOverlay(track, platform);
-    if (token !== currentToken) return;
-    if (resp && resp.ok && resp.data) {
-      // 写入 TTML 缓存（fire-and-forget）
-      if (cacheEnabled) {
-        const ttmlKey = `${platform}_${track.id}.ttml.json`;
-        cacheManager.set("lyrics", ttmlKey, resp.data).catch(() => {});
-      }
-      commit(token, { source: "online", format: "ttml", platform }, { content: resp.data });
-      return;
-    }
-  }
+const tryTTMLOverlay = async (token: number, track: Track, online: OnlineResult): Promise<void> => {
+  const ttml = await resolveTTMLOverlay(track, online);
+  if (token !== currentToken || !ttml) return;
+  useMediaStore().setLyric(ttml.source, ttml.input, { overlay: true });
 };
 
 /**
@@ -340,6 +311,7 @@ const tryOnlineByPreference = async (
   track: Track,
   hasLocal: boolean,
   localFormat: LyricFormat | null,
+  localContent?: string,
 ): Promise<OnlineResult | null> => {
   const settings = useSettingsStore();
   const preference = settings.lyric.lyricSourcePreference;
@@ -361,6 +333,8 @@ const tryOnlineByPreference = async (
     }
     // smart：并行拉所有候选，谁先回有内容就先 commit，后到的 rank 更高才替换
     if (settings.lyric.smartPreferOnline) {
+      const baselineLines =
+        localContent && localFormat ? parseMainLines(localFormat, localContent) : [];
       let best: OnlineResult | null = null;
       const localIdx = hasLocal && localFormat ? formatOrder.indexOf(localFormat) : -1;
       let bestRank = localIdx === -1 ? Infinity : localIdx;
@@ -368,12 +342,37 @@ const tryOnlineByPreference = async (
         candidates.map(async (platform) => {
           const result = await fetchFromPlatform(platform, track);
           if (token !== currentToken || !result) return;
-          const idx = formatOrder.indexOf(result.source.format);
+          let accepted: OnlineResult | null = result;
+          if (baselineLines.length > 0) {
+            accepted = await verifyCandidate(
+              baselineLines,
+              parseMainLines(result.source.format, result.input.content),
+              result,
+              track,
+            );
+            if (token !== currentToken) return;
+            if (!accepted) {
+              const fallback = await resolveFallbackCandidate(
+                platform,
+                track,
+                baselineLines,
+                () => token === currentToken,
+              );
+              if (token !== currentToken) return;
+              accepted = fallback?.result ?? null;
+              // 记住补试结果后同步刷新平台歌词缓存，避免下次仍命中被拒的旧缓存
+              if (accepted && isLyricCacheEnabled()) {
+                writeLyricCache(`${platform}_${track.id}.json`, accepted);
+              }
+            }
+          }
+          if (!accepted) return;
+          const idx = formatOrder.indexOf(accepted.source.format);
           const rank = idx === -1 ? Infinity : idx;
           if (rank < bestRank) {
-            best = result;
+            best = accepted;
             bestRank = rank;
-            commit(token, result.source, result.input);
+            commit(token, accepted.source, accepted.input);
           }
         }),
       );
@@ -418,17 +417,17 @@ const applyOnline = async (
     commitLocal(token, fallbackLocal);
     return;
   }
-  await tryTTMLOverlay(token, track);
+  await tryTTMLOverlay(token, track, online);
 };
 
 /**
- * 本地 TTML 歌词库匹配：命中即以最高优先级提交，调用方据此跳过在线请求
+ * 手动选择或本地 TTML 歌词库匹配：命中即以最高优先级提交，调用方据此跳过在线请求与 TTML 覆盖
  * @param token - 竞态 token
  * @param track - 歌曲信息
  * @returns 是否命中
  */
-const tryLocalRepo = async (token: number, track: Track): Promise<boolean> => {
-  const resolved = await resolveLocalRepoLyric(track);
+const tryUserLyric = async (token: number, track: Track): Promise<boolean> => {
+  const resolved = await resolveUserLyric(track);
   if (token !== currentToken) return false;
   if (resolved && commitResolvedAndHasParsed(token, resolved)) {
     return true;
@@ -552,8 +551,8 @@ export const loadForTrack = async (detail: TrackDetail | null): Promise<void> =>
     if (preloaded.hit) {
       if (commitResolvedAndHasParsed(token, preloaded.lyric)) return;
     }
-    // 本地 TTML 歌词库最高优先
-    if (await tryLocalRepo(token, track)) return;
+    // 手动选择与本地 TTML 歌词库最高优先
+    if (await tryUserLyric(token, track)) return;
     if (token !== currentToken) return;
     // 在线歌曲（任一在线平台时?
     if (isPlatform(track.source)) {
@@ -576,10 +575,16 @@ export const loadForTrack = async (detail: TrackDetail | null): Promise<void> =>
 
     await withPluginPrefer(token, track, async () => {
       // 按偏好获取歌词
-      const online = await tryOnlineByPreference(token, track, hasUsableLocal, localFormat);
+      const online = await tryOnlineByPreference(
+        token,
+        track,
+        hasUsableLocal,
+        localFormat,
+        local?.content,
+      );
       if (token !== currentToken) return;
-      // id 回查本地 TTML 库
-      if (online && (await tryLocalRepo(token, track))) return;
+      // 在线匹配后再查一次手动选择和本地 TTML 库
+      if (online && (await tryUserLyric(token, track))) return;
       if (online) {
         await applyOnline(token, track, online, local);
       } else if (!hasUsableLocal && !(await tryPluginFallback(token, track))) {
@@ -599,8 +604,8 @@ const refreshPreference = async (): Promise<void> => {
   const media = useMediaStore();
   const track = media.track;
   if (!track) return;
-  // 本地 TTML 歌词库最高优?
-  if (await tryLocalRepo(token, track)) return;
+  // 手动选择与本地 TTML 歌词库最高优先
+  if (await tryUserLyric(token, track)) return;
   if (token !== currentToken) return;
   if (track.source === "streaming") {
     await loadStreamingLyric(token, track, media.detail);
@@ -620,7 +625,7 @@ const refreshPreference = async (): Promise<void> => {
 
   await withPluginPrefer(token, track, async () => {
     // 按偏好获取歌词
-    const online = await tryOnlineByPreference(token, track, !!local, localFormat);
+    const online = await tryOnlineByPreference(token, track, !!local, localFormat, local?.content);
     if (token !== currentToken) return;
     if (online) {
       await applyOnline(token, track, online, local);

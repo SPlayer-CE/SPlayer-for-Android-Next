@@ -59,8 +59,8 @@ const onClickCapture = (event: MouseEvent): void => {
       class="group relative inline-flex !h-6 !min-h-6 !w-11 !min-w-11 shrink-0 items-center border-none p-0 cursor-pointer outline-none transition-[background-color] duration-300 disabled:opacity-40 disabled:cursor-not-allowed"
       :class="[
         modelValue
-          ? 'bg-primary hover:bg-primary/90'
-          : 'bg-outline-variant hover:bg-outline-variant/80',
+          ? 'bg-primary not-disabled:can-hover:hover:bg-primary/90'
+          : 'bg-outline-variant not-disabled:can-hover:hover:bg-outline-variant/80',
         round ? 'rounded-full' : 'rounded-lg',
       ]"
       @update:model-value="emit('update:modelValue', $event)"
