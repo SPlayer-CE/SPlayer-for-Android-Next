@@ -98,7 +98,7 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
               <span
                 :class="
                   canNavigateToResource(artistTarget(artist))
-                    ? 'cursor-pointer transition-colors hover:text-cover/80'
+                    ? 'cursor-pointer transition-colors can-hover:hover:text-cover/80'
                     : ''
                 "
                 @click="goToArtist(artist)"

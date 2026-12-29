@@ -509,19 +509,20 @@ html[data-advanced-effects] .s-search-results {
 }
 
 @media (hover: hover) {
-  html[data-advanced-effects] .s-select-trigger:hover:not([data-disabled]) {
+  html:not([data-touch-input])[data-advanced-effects] .s-select-trigger:hover:not([data-disabled]) {
     background-color: rgb(var(--s-on-surface) / 0.07) !important;
   }
 
-  html[data-advanced-effects] .s-checkbox-box[aria-checked="false"]:hover {
+  html:not([data-touch-input])[data-advanced-effects] .s-checkbox-box[aria-checked="false"]:hover {
     background-color: rgb(var(--s-on-surface) / 0.15) !important;
   }
 
-  html[data-advanced-effects] .s-radio-button[aria-checked="false"]:hover {
+  html:not([data-touch-input])[data-advanced-effects] .s-radio-button[aria-checked="false"]:hover {
     background-color: rgb(var(--s-on-surface) / 0.15) !important;
   }
 
-  html[data-advanced-effects] .s-button.has-border:not(:disabled):hover {
+  html:not([data-touch-input])[data-advanced-effects]
+    .s-button.has-border:not(:disabled):hover:not(:active) {
     background-color: rgb(var(--s-on-surface) / 0.075) !important;
   }
 }

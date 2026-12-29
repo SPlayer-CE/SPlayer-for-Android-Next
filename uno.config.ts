@@ -2,6 +2,15 @@ import { defineConfig, presetWind3, presetIcons } from "unocss";
 
 export default defineConfig({
   presets: [presetWind3(), presetIcons()],
+  variants: [
+    (matcher) => {
+      if (!matcher.startsWith("can-hover:")) return matcher;
+      return {
+        matcher: matcher.slice("can-hover:".length),
+        selector: (s) => `:where(:root:not([data-touch-input])) ${s}`,
+      };
+    },
+  ],
   shortcuts: {
     // 玻璃感面板
     "glass-panel": "bg-surface-panel/80 backdrop-blur-2xl backdrop-saturate-150",
