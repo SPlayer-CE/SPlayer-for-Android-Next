@@ -5,6 +5,7 @@ import { useSettingsStore } from "@/stores/settings";
 import { watchLyricPreference } from "@/services/lyric/loader";
 import {
   applyLyricLanguages,
+  applyTimestampOffset,
   extractLyricAuthors,
   normalizeLyricLines,
   parseLyric,
@@ -207,7 +208,11 @@ export const useMediaStore = defineStore("media", () => {
    * @param source - 歌词源
    * @param input - 主歌词 + 可选翻译 / 音译；传 null 即清空
    */
-  const setLyric = (source: LyricData, input: LyricInput | null): void => {
+  const setLyric = (
+    source: LyricData,
+    input: LyricInput | null,
+    options?: { overlay?: boolean },
+  ): boolean => {
     let nextLines: LyricLine[] = [];
     const settings = useSettingsStore();
     if (source && input) {
@@ -229,6 +234,7 @@ export const useMediaStore = defineStore("media", () => {
           },
         );
         nextLines = applyLyricExclude(result.lines, track.value);
+        if (source.timeShiftMs) applyTimestampOffset(nextLines, source.timeShiftMs);
         normalizeLyricLines(nextLines);
         // Fuck Mode
         if (settings.preset.uncensorProfanity) {
@@ -242,6 +248,8 @@ export const useMediaStore = defineStore("media", () => {
     }
     // 解析后无有效行视作无歌词
     const hasContent = nextLines.length > 0;
+    // 可选升级失败时不要向播放器或原生歌词层发送空行，也不要重置当前行。
+    if (options?.overlay && !hasContent) return false;
     activeLyric.value = hasContent ? source : null;
     lyricContent.value = hasContent ? input : null;
     parsedLyric.value = nextLines;
@@ -261,6 +269,7 @@ export const useMediaStore = defineStore("media", () => {
         syncToMain();
       });
     }
+    return hasContent;
   };
 
   /**

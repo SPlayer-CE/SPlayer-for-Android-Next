@@ -11,6 +11,7 @@ import { useSocialStore } from "@/stores/social";
 import { useTogetherDialog, useTogetherEnabled } from "@/composables/useTogetherDialog";
 import { initLanSyncHost } from "@/composables/useLanSyncHost";
 import { usePageZoom } from "@/composables/usePageZoom";
+import { initPointerInputMode } from "@/utils/pointerInput";
 import {
   extractTogetherShare,
   parseTogetherLink,
@@ -26,6 +27,12 @@ const togetherEnabled = useTogetherEnabled();
 
 // Android CSS 页面缩放
 usePageZoom();
+
+// 全局动态指针输入模式：区分触屏/手写笔与鼠标，避免触屏点击残留 hover
+const cleanupPointerInputMode = initPointerInputMode();
+onUnmounted(() => {
+  cleanupPointerInputMode();
+});
 
 // 设备形态覆盖：从 settings store 同步到 useResponsiveLayout 模块级 ref
 watch(

@@ -37,6 +37,13 @@ const uiZoomOpen = ref(false);
 /** 局域网页面流转弹窗开关 */
 const lanShareOpen = ref(false);
 
+/** 顶栏搜索展开态：展开时收紧左侧按钮给搜索框让位 */
+const searchOpen = ref(false);
+const onSearchOpen = (open: boolean): void => {
+  searchOpen.value = open;
+  emit("searchOpen", open);
+};
+
 const themeIcon = computed(() => {
   if (theme.mode === "light") return IconMoon;
   if (theme.mode === "dark") return IconMonitor;
@@ -78,7 +85,7 @@ const onMenuSelect = (key: string): void => {
     <!-- 左侧 -->
     <div
       class="flex items-center min-w-0"
-      :class="landscape ? 'gap-1 flex-1' : 'gap-2 sm:gap-3 shrink-0'"
+      :class="landscape || searchOpen ? 'gap-2 flex-1' : 'gap-2 sm:gap-3 shrink-0'"
     >
       <SButton
         v-if="!useMobileLayout || landscape"
@@ -102,29 +109,35 @@ const onMenuSelect = (key: string): void => {
       >
         <template #icon><IconLucideChevronRight /></template>
       </SButton>
+      <SButton
+        v-if="useMobileLayout && !landscape"
+        class="app-no-drag relative"
+        variant="tertiary"
+        circle
+        :size="44"
+        :icon-size="20"
+        :aria-label="t('nav.openSidebar')"
+        @click="mobileSidebar.show()"
+      >
+        <template #icon><IconMenu /></template>
+        <span
+          v-if="together.socialUnread > 0"
+          class="absolute top-1.5 right-1.5 size-2 rounded-full bg-primary"
+          aria-hidden="true"
+        />
+      </SButton>
       <NavSearch
         :wide="landscape"
         :landscape="landscape"
+        :keyword="
+          !landscape && $route.name === 'search' && typeof $route.query.q === 'string'
+            ? $route.query.q
+            : undefined
+        "
         :inactive="landscape && $route.name === 'search'"
-        @update:open="emit('searchOpen', $event)"
+        @update:open="onSearchOpen"
       />
-      <template v-if="useMobileLayout && !landscape">
-        <SButton
-          class="app-no-drag relative"
-          variant="tertiary"
-          circle
-          :size="44"
-          :icon-size="20"
-          :aria-label="t('nav.openSidebar')"
-          @click="mobileSidebar.show()"
-        >
-          <template #icon><IconMenu /></template>
-          <span
-            v-if="together.socialUnread > 0"
-            class="absolute top-1.5 right-1.5 size-2 rounded-full bg-primary"
-            aria-hidden="true"
-          />
-        </SButton>
+      <template v-if="useMobileLayout && !landscape && !searchOpen">
         <SButton
           class="app-no-drag"
           variant="tertiary"
@@ -160,7 +173,11 @@ const onMenuSelect = (key: string): void => {
       </SButton>
     </div>
     <!-- 中间 -->
-    <div v-if="!landscape" class="flex-1 h-full min-w-4" />
+    <div
+      v-if="!landscape"
+      class="h-full"
+      :class="searchOpen && useMobileLayout ? 'w-2 shrink-0' : 'flex-1 min-w-4'"
+    />
     <!-- 右侧 -->
     <div class="flex items-center shrink-0" :class="landscape ? 'gap-1 ml-1' : 'gap-2 sm:gap-3'">
       <NavUser />

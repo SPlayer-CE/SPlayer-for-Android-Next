@@ -13,10 +13,15 @@ import AndroidMainLyricHost from "../AndroidMainLyricHost.vue";
 import * as player from "@/core/player";
 import { useFullPlayer } from "../context";
 
-const props = defineProps<{
-  /** 当前布局下歌词区域是否可见 */
-  visible: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    /** 当前布局下歌词区域是否可见 */
+    visible: boolean;
+    /** 歌词区域是否可交互（false 时原生歌词层放行触摸，交由下层 WebView 处理） */
+    interactive?: boolean;
+  }>(),
+  { interactive: true },
+);
 
 const status = useStatusStore();
 const media = useMediaStore();
@@ -229,7 +234,7 @@ const tabletPadding = computed(() =>
         :time-offset-ms="status.lyricOffsetMs"
         :playing="status.isPlaying"
         :visible="visible && !playerOverlayOpen && !status.commentsOpen"
-        :interactive="visible && !status.commentsOpen"
+        :interactive="visible && interactive && !status.commentsOpen"
         :font-weight="settings.lyric.fontWeight"
         :font-family="settings.lyric.fontFamily"
         :align-position="settings.lyric.alignPosition"

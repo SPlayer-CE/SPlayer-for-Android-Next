@@ -27,6 +27,7 @@ export const embeddedDataDir =
   process.env["SP_CONFIG_DIR"] || path.resolve(currentDirPath, "..", "..", "splayer-data");
 
 export const settingsFilePath = path.join(embeddedDataDir, "settings.json");
+export const lyricManualMatchFilePath = path.join(embeddedDataDir, "lyric-manual-match.json");
 export const statsFilePath = path.join(embeddedDataDir, "stats.json");
 export const pluginsRootDir = path.join(embeddedDataDir, "plugins");
 export const pluginsScriptsDir = path.join(pluginsRootDir, "scripts");

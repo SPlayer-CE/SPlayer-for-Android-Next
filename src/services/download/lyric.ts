@@ -11,7 +11,7 @@ import { buildDownloadLyric } from "@/utils/lyric/serialize";
 import {
   isBetterFormat,
   isPluginLyricPreferred,
-  resolveLocalRepoLyric,
+  resolveUserLyric,
   resolveOnlineByPreference,
   resolvePluginLyric,
   resolveStreamingByPreference,
@@ -60,7 +60,7 @@ const resolveOnlineDownloadLyric = async (
  * @returns 歌词文本与格式；无歌词返回 null
  */
 export const resolveDownloadLyric = async (track: Track): Promise<DownloadLyric | null> => {
-  const local = toUsableDownloadLyric(await resolveLocalRepoLyric(track));
+  const local = toUsableDownloadLyric(await resolveUserLyric(track));
   if (local) return local;
 
   // 流媒体

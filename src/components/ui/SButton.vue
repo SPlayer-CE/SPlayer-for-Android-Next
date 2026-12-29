@@ -113,96 +113,101 @@ const numericIconStyle = computed(() => {
 const variantStyles = {
   filled: {
     default:
-      "bg-on-surface text-surface not-disabled:hover:bg-on-surface/90 not-disabled:active:bg-on-surface/80",
+      "bg-on-surface text-surface not-disabled:can-hover:hover:bg-on-surface/90 not-disabled:active:bg-on-surface/80",
     primary:
-      "bg-primary text-on-primary not-disabled:hover:bg-primary/90 not-disabled:active:bg-primary/80",
-    cover: "bg-cover/100 text-white not-disabled:hover:bg-cover/90 not-disabled:active:bg-cover/80",
-    info: "bg-blue-500 text-white not-disabled:hover:bg-blue-500/90 not-disabled:active:bg-blue-500/80",
+      "bg-primary text-on-primary not-disabled:can-hover:hover:bg-primary/90 not-disabled:active:bg-primary/80",
+    cover:
+      "bg-cover/100 text-white not-disabled:can-hover:hover:bg-cover/90 not-disabled:active:bg-cover/80",
+    info: "bg-blue-500 text-white not-disabled:can-hover:hover:bg-blue-500/90 not-disabled:active:bg-blue-500/80",
     success:
-      "bg-green-600 text-white not-disabled:hover:bg-green-600/90 not-disabled:active:bg-green-600/80",
+      "bg-green-600 text-white not-disabled:can-hover:hover:bg-green-600/90 not-disabled:active:bg-green-600/80",
     warning:
-      "bg-amber-500 text-white not-disabled:hover:bg-amber-500/90 not-disabled:active:bg-amber-500/80",
+      "bg-amber-500 text-white not-disabled:can-hover:hover:bg-amber-500/90 not-disabled:active:bg-amber-500/80",
     error:
-      "bg-red-500 text-white not-disabled:hover:bg-red-500/90 not-disabled:active:bg-red-500/80",
+      "bg-red-500 text-white not-disabled:can-hover:hover:bg-red-500/90 not-disabled:active:bg-red-500/80",
   },
   outline: {
     default:
-      "has-border border-solid border-outline-variant text-on-surface not-disabled:hover:bg-on-surface/6 not-disabled:active:bg-on-surface/10",
+      "has-border border-solid border-outline-variant text-on-surface not-disabled:can-hover:hover:bg-on-surface/6 not-disabled:active:bg-on-surface/10",
     primary:
-      "has-border border-solid border-primary/15 bg-primary/5 text-primary not-disabled:hover:bg-primary/10 not-disabled:active:bg-primary/16",
+      "has-border border-solid border-primary/15 bg-primary/5 text-primary not-disabled:can-hover:hover:bg-primary/10 not-disabled:active:bg-primary/16",
     cover:
-      "has-border border-solid border-cover/15 bg-cover/5 text-cover not-disabled:hover:bg-cover/10 not-disabled:active:bg-cover/16",
-    info: "has-border border-solid border-blue-500/15 bg-blue-500/5 text-blue-500 not-disabled:hover:bg-blue-500/10 not-disabled:active:bg-blue-500/16",
+      "has-border border-solid border-cover/15 bg-cover/5 text-cover not-disabled:can-hover:hover:bg-cover/10 not-disabled:active:bg-cover/16",
+    info: "has-border border-solid border-blue-500/15 bg-blue-500/5 text-blue-500 not-disabled:can-hover:hover:bg-blue-500/10 not-disabled:active:bg-blue-500/16",
     success:
-      "has-border border-solid border-green-600/15 bg-green-600/5 text-green-600 not-disabled:hover:bg-green-600/10 not-disabled:active:bg-green-600/16",
+      "has-border border-solid border-green-600/15 bg-green-600/5 text-green-600 not-disabled:can-hover:hover:bg-green-600/10 not-disabled:active:bg-green-600/16",
     warning:
-      "has-border border-solid border-amber-500/15 bg-amber-500/5 text-amber-600 not-disabled:hover:bg-amber-500/10 not-disabled:active:bg-amber-500/16",
+      "has-border border-solid border-amber-500/15 bg-amber-500/5 text-amber-600 not-disabled:can-hover:hover:bg-amber-500/10 not-disabled:active:bg-amber-500/16",
     error:
-      "has-border border-solid border-red-500/15 bg-red-500/5 text-red-500 not-disabled:hover:bg-red-500/10 not-disabled:active:bg-red-500/16",
+      "has-border border-solid border-red-500/15 bg-red-500/5 text-red-500 not-disabled:can-hover:hover:bg-red-500/10 not-disabled:active:bg-red-500/16",
   },
   bordered: {
     default:
-      "has-border border-solid border-outline-variant text-on-surface not-disabled:hover:border-outline not-disabled:active:border-on-surface/30",
+      "has-border border-solid border-outline-variant text-on-surface not-disabled:can-hover:hover:border-outline not-disabled:active:border-on-surface/30",
     primary:
-      "has-border border-solid border-primary/30 text-primary not-disabled:hover:border-primary/20 not-disabled:active:border-primary/14",
+      "has-border border-solid border-primary/30 text-primary not-disabled:can-hover:hover:border-primary/20 not-disabled:active:border-primary/14",
     cover:
-      "has-border border-solid border-cover/30 text-cover not-disabled:hover:border-cover/20 not-disabled:active:border-cover/14",
-    info: "has-border border-solid border-blue-500/30 text-blue-500 not-disabled:hover:border-blue-500/20 not-disabled:active:border-blue-500/14",
+      "has-border border-solid border-cover/30 text-cover not-disabled:can-hover:hover:border-cover/20 not-disabled:active:border-cover/14",
+    info: "has-border border-solid border-blue-500/30 text-blue-500 not-disabled:can-hover:hover:border-blue-500/20 not-disabled:active:border-blue-500/14",
     success:
-      "has-border border-solid border-green-600/30 text-green-600 not-disabled:hover:border-green-600/20 not-disabled:active:border-green-600/14",
+      "has-border border-solid border-green-600/30 text-green-600 not-disabled:can-hover:hover:border-green-600/20 not-disabled:active:border-green-600/14",
     warning:
-      "has-border border-solid border-amber-500/30 text-amber-600 not-disabled:hover:border-amber-500/20 not-disabled:active:border-amber-500/14",
+      "has-border border-solid border-amber-500/30 text-amber-600 not-disabled:can-hover:hover:border-amber-500/20 not-disabled:active:border-amber-500/14",
     error:
-      "has-border border-solid border-red-500/30 text-red-500 not-disabled:hover:border-red-500/20 not-disabled:active:border-red-500/14",
+      "has-border border-solid border-red-500/30 text-red-500 not-disabled:can-hover:hover:border-red-500/20 not-disabled:active:border-red-500/14",
   },
   secondary: {
     default:
-      "bg-on-surface/12 text-on-surface not-disabled:hover:bg-on-surface/18 not-disabled:active:bg-on-surface/24",
+      "bg-on-surface/12 text-on-surface not-disabled:can-hover:hover:bg-on-surface/18 not-disabled:active:bg-on-surface/24",
     primary:
-      "bg-primary/16 text-primary not-disabled:hover:bg-primary/22 not-disabled:active:bg-primary/28",
-    cover: "bg-cover/16 text-cover not-disabled:hover:bg-cover/22 not-disabled:active:bg-cover/28",
-    info: "bg-blue-500/16 text-blue-500 not-disabled:hover:bg-blue-500/22 not-disabled:active:bg-blue-500/28",
+      "bg-primary/16 text-primary not-disabled:can-hover:hover:bg-primary/22 not-disabled:active:bg-primary/28",
+    cover:
+      "bg-cover/16 text-cover not-disabled:can-hover:hover:bg-cover/22 not-disabled:active:bg-cover/28",
+    info: "bg-blue-500/16 text-blue-500 not-disabled:can-hover:hover:bg-blue-500/22 not-disabled:active:bg-blue-500/28",
     success:
-      "bg-green-600/16 text-green-600 not-disabled:hover:bg-green-600/22 not-disabled:active:bg-green-600/28",
+      "bg-green-600/16 text-green-600 not-disabled:can-hover:hover:bg-green-600/22 not-disabled:active:bg-green-600/28",
     warning:
-      "bg-amber-500/16 text-amber-600 not-disabled:hover:bg-amber-500/22 not-disabled:active:bg-amber-500/28",
+      "bg-amber-500/16 text-amber-600 not-disabled:can-hover:hover:bg-amber-500/22 not-disabled:active:bg-amber-500/28",
     error:
-      "bg-red-500/16 text-red-500 not-disabled:hover:bg-red-500/22 not-disabled:active:bg-red-500/28",
+      "bg-red-500/16 text-red-500 not-disabled:can-hover:hover:bg-red-500/22 not-disabled:active:bg-red-500/28",
   },
   tertiary: {
     default:
-      "bg-on-surface/5 text-on-surface not-disabled:hover:bg-on-surface/10 not-disabled:active:bg-on-surface/16",
+      "bg-on-surface/5 text-on-surface not-disabled:can-hover:hover:bg-on-surface/10 not-disabled:active:bg-on-surface/16",
     primary:
-      "bg-primary/8 text-primary not-disabled:hover:bg-primary/14 not-disabled:active:bg-primary/20",
-    cover: "bg-cover/8 text-cover not-disabled:hover:bg-cover/14 not-disabled:active:bg-cover/20",
-    info: "bg-blue-500/8 text-blue-500 not-disabled:hover:bg-blue-500/14 not-disabled:active:bg-blue-500/20",
+      "bg-primary/8 text-primary not-disabled:can-hover:hover:bg-primary/14 not-disabled:active:bg-primary/20",
+    cover:
+      "bg-cover/8 text-cover not-disabled:can-hover:hover:bg-cover/14 not-disabled:active:bg-cover/20",
+    info: "bg-blue-500/8 text-blue-500 not-disabled:can-hover:hover:bg-blue-500/14 not-disabled:active:bg-blue-500/20",
     success:
-      "bg-green-600/8 text-green-600 not-disabled:hover:bg-green-600/14 not-disabled:active:bg-green-600/20",
+      "bg-green-600/8 text-green-600 not-disabled:can-hover:hover:bg-green-600/14 not-disabled:active:bg-green-600/20",
     warning:
-      "bg-amber-500/8 text-amber-600 not-disabled:hover:bg-amber-500/14 not-disabled:active:bg-amber-500/20",
+      "bg-amber-500/8 text-amber-600 not-disabled:can-hover:hover:bg-amber-500/14 not-disabled:active:bg-amber-500/20",
     error:
-      "bg-red-500/8 text-red-500 not-disabled:hover:bg-red-500/14 not-disabled:active:bg-red-500/20",
+      "bg-red-500/8 text-red-500 not-disabled:can-hover:hover:bg-red-500/14 not-disabled:active:bg-red-500/20",
   },
   ghost: {
     default:
-      "text-on-surface not-disabled:hover:bg-on-surface/8 not-disabled:active:bg-on-surface/14",
-    primary: "text-primary not-disabled:hover:bg-primary/10 not-disabled:active:bg-primary/16",
-    cover: "text-cover not-disabled:hover:bg-cover/10 not-disabled:active:bg-cover/16",
-    info: "text-blue-500 not-disabled:hover:bg-blue-500/10 not-disabled:active:bg-blue-500/16",
+      "text-on-surface not-disabled:can-hover:hover:bg-on-surface/8 not-disabled:active:bg-on-surface/14",
+    primary:
+      "text-primary not-disabled:can-hover:hover:bg-primary/10 not-disabled:active:bg-primary/16",
+    cover: "text-cover not-disabled:can-hover:hover:bg-cover/10 not-disabled:active:bg-cover/16",
+    info: "text-blue-500 not-disabled:can-hover:hover:bg-blue-500/10 not-disabled:active:bg-blue-500/16",
     success:
-      "text-green-600 not-disabled:hover:bg-green-600/10 not-disabled:active:bg-green-600/16",
+      "text-green-600 not-disabled:can-hover:hover:bg-green-600/10 not-disabled:active:bg-green-600/16",
     warning:
-      "text-amber-600 not-disabled:hover:bg-amber-500/10 not-disabled:active:bg-amber-500/16",
-    error: "text-red-500 not-disabled:hover:bg-red-500/10 not-disabled:active:bg-red-500/16",
+      "text-amber-600 not-disabled:can-hover:hover:bg-amber-500/10 not-disabled:active:bg-amber-500/16",
+    error:
+      "text-red-500 not-disabled:can-hover:hover:bg-red-500/10 not-disabled:active:bg-red-500/16",
   },
   text: {
-    default: "text-on-surface not-disabled:hover:text-primary",
-    primary: "text-primary not-disabled:hover:text-primary/70",
-    cover: "text-cover not-disabled:hover:text-cover/70",
-    info: "text-blue-500 not-disabled:hover:text-blue-400",
-    success: "text-green-600 not-disabled:hover:text-green-500",
-    warning: "text-amber-600 not-disabled:hover:text-amber-500",
-    error: "text-red-500 not-disabled:hover:text-red-400",
+    default: "text-on-surface not-disabled:can-hover:hover:text-primary",
+    primary: "text-primary not-disabled:can-hover:hover:text-primary/70",
+    cover: "text-cover not-disabled:can-hover:hover:text-cover/70",
+    info: "text-blue-500 not-disabled:can-hover:hover:text-blue-400",
+    success: "text-green-600 not-disabled:can-hover:hover:text-green-500",
+    warning: "text-amber-600 not-disabled:can-hover:hover:text-amber-500",
+    error: "text-red-500 not-disabled:can-hover:hover:text-red-400",
   },
 };
 
