@@ -13,6 +13,7 @@ import { useSettingsStore } from "@/stores/settings";
 import { usePluginsStore } from "@/stores/plugins";
 import { DEFAULT_LYRIC_FORMAT_ORDER, DEFAULT_LYRIC_SOURCE_ORDER } from "@/types/settings";
 import { requestPlatformLyric, requestStreamingLyric, requestTTMLOverlay } from "./request";
+import { isValidTtmlLyric } from "@shared/utils/lyric";
 import { parseMainLines, verifyCandidate } from "./verify";
 
 /** 支持 AMLL TTML DB 的平台列表 */
@@ -254,18 +255,20 @@ export const resolveTTMLOverlay = async (
   const candidates = await Promise.all(
     TTML_PLATFORMS.map(async (platform) => ({
       platform,
-      response: await requestTTMLOverlay(track, platform),
+      // 单个平台超时/失败不影响另一平台候选
+      response: await requestTTMLOverlay(track, platform).catch(() => null),
     })),
   );
   // 按平台 ID 直取与自定义镜像属于精确命中优先采用；歌名搜索兜底为模糊匹配，需与当前主歌词比对版本
   const ordered = [...candidates].sort((a, b) => {
-    const aExact = a.response.ok && a.response.matchType !== "search" ? 0 : 1;
-    const bExact = b.response.ok && b.response.matchType !== "search" ? 0 : 1;
+    const aExact = a.response?.ok && a.response.matchType !== "search" ? 0 : 1;
+    const bExact = b.response?.ok && b.response.matchType !== "search" ? 0 : 1;
     return aExact - bExact;
   });
   const baselineLines = parseMainLines(online.source.format, online.input.content);
   for (const { platform, response } of ordered) {
-    if (!response.ok || !response.data) continue;
+    // 拦截负缓存哨兵、HTML 错误页与无 <p> 的空 TTML 壳，绝不交给 setLyric 覆盖有效歌词
+    if (!response?.ok || !isValidTtmlLyric(response.data)) continue;
     const result: ResolvedLyric = {
       source: { source: "online", format: "ttml", platform },
       input: { content: response.data },

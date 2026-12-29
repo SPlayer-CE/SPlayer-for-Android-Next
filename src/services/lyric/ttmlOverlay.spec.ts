@@ -82,11 +82,15 @@ describe("resolveTTMLOverlay 搜索兜底相似度校验", () => {
       if (platform === "netease") {
         return { ok: true, data: makeTtml("基准"), matchType: "search" };
       }
-      return { ok: true, data: "<tt>exact</tt>", matchType: "id" };
+      return {
+        ok: true,
+        data: '<tt><body><p begin="1" end="5">exact</p></body></tt>',
+        matchType: "id",
+      };
     });
     const res = await resolveTTMLOverlay(track, onlineBaseline);
     expect(res?.source.platform).toBe("qqmusic");
-    expect(res?.input.content).toBe("<tt>exact</tt>");
+    expect(res?.input.content).toBe('<tt><body><p begin="1" end="5">exact</p></body></tt>');
   });
 
   it("歌名搜索兜底内容不匹配时拒绝覆盖返回 null", async () => {

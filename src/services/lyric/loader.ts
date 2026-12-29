@@ -275,7 +275,7 @@ const commitResolvedAndHasParsed = (token: number, resolved: ResolvedLyric): boo
 const tryTTMLOverlay = async (token: number, track: Track, online: OnlineResult): Promise<void> => {
   const ttml = await resolveTTMLOverlay(track, online);
   if (token !== currentToken || !ttml) return;
-  commitResolvedAndHasParsed(token, ttml);
+  useMediaStore().setLyric(ttml.source, ttml.input, { overlay: true });
 };
 
 /**
