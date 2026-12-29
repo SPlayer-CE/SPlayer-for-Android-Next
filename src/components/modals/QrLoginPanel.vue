@@ -21,6 +21,7 @@ interface QrAttempt {
 /** 二维码获取失败标记，避免失败时停留在无限 loading 态 */
 const loadError = ref(false);
 let attempt: QrAttempt | undefined;
+let manuallyPaused = false;
 
 const tip = computed(() => {
   if (state.value === "expired") return t("login.qrTipExpired");
@@ -41,6 +42,7 @@ const stopAttempt = (): void => {
 const schedulePoll = (): void => {
   if (
     props.active &&
+    !manuallyPaused &&
     attempt &&
     !attempt.checking &&
     key.value &&
@@ -52,6 +54,7 @@ const schedulePoll = (): void => {
 
 const refresh = async (): Promise<void> => {
   if (refreshing.value) return;
+  manuallyPaused = false;
   stopAttempt();
   refreshing.value = true;
   loadError.value = false;
@@ -97,10 +100,11 @@ const poll = async (): Promise<void> => {
   const qrKey = key.value;
   if (!current || !qrKey || !props.active || current.checking) return;
   current.checking = true;
+  let committingSuccess = false;
   try {
     const result = await props.adapter.check(qrKey);
     if (attempt !== current || !props.active) return;
-    state.value = result.state;
+    if (result.state !== "success") state.value = result.state;
     nickname.value = result.nickname ?? nickname.value;
     avatarUrl.value = result.avatarUrl ?? avatarUrl.value;
     if (result.state === "expired") {
@@ -109,14 +113,18 @@ const poll = async (): Promise<void> => {
       return;
     }
     if (result.state === "success") {
+      committingSuccess = true;
       const profile = await props.adapter.commit?.(qrKey);
+      committingSuccess = false;
       if (attempt !== current || !props.active) return;
+      state.value = "success";
       pause();
       emit("success", profile);
       return;
     }
   } catch (err) {
     if (attempt !== current || !props.active) return;
+    if (committingSuccess) state.value = "waiting";
     console.warn("[login] poll qr status failed:", err);
   } finally {
     current.checking = false;
@@ -127,6 +135,16 @@ const poll = async (): Promise<void> => {
 };
 
 const { start: resume, stop: pause } = useTimeoutFn(poll, 1500, { immediate: false });
+
+const pauseManually = (): void => {
+  manuallyPaused = true;
+  pause();
+};
+
+const resumeManually = (): void => {
+  manuallyPaused = false;
+  schedulePoll();
+};
 
 watch(
   () => props.active,
@@ -139,7 +157,7 @@ watch(
 
 onBeforeUnmount(stopAttempt);
 
-defineExpose({ pause, resume, refresh });
+defineExpose({ pause: pauseManually, resume: resumeManually, refresh });
 </script>
 
 <template>

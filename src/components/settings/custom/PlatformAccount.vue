@@ -171,10 +171,15 @@ const handleLogin = async (): Promise<void> => {
 /** 断开连接 / 登出 */
 const handleDisconnect = async (): Promise<void> => {
   confirmOpen.value = false;
-  await adapter.value.logout();
-  dataStore.clearPlatformProfile(props.platform);
-  mediaSessionManager.invalidateSyncedApiContext();
-  toast.success(t("settings.platformLogin.toast.logoutDone", { name: platformName.value }));
+  try {
+    await adapter.value.logout();
+    dataStore.clearPlatformProfile(props.platform);
+    mediaSessionManager.invalidateSyncedApiContext();
+    toast.success(t("settings.platformLogin.toast.logoutDone", { name: platformName.value }));
+  } catch (err) {
+    console.error("[platform-account] logout failed:", err);
+    toast.error(t("login.failed"));
+  }
 };
 
 /** 手动输入 Cookie 提交 */
@@ -190,9 +195,13 @@ const handleManualCookieSubmit = async (): Promise<void> => {
       return;
     }
 
-    const latest = await adapter.value.fetchProfile();
-    if (latest) {
-      dataStore.setPlatformProfile(props.platform, latest);
+    const result = await fetchLatestProfile(props.platform);
+    if (result.status === "error") {
+      toast.error(t("settings.platformLogin.toast.loginFailed", { name: platformName.value }));
+      return;
+    }
+    if (result.profile) {
+      dataStore.setPlatformProfile(props.platform, result.profile);
       mediaSessionManager.invalidateSyncedApiContext();
       cookieModalOpen.value = false;
       manualCookie.value = "";
@@ -204,7 +213,7 @@ const handleManualCookieSubmit = async (): Promise<void> => {
       toast.error(t("settings.platformLogin.toast.cookieInvalid"));
     }
   } catch (err) {
-    toast.error(t("settings.platformLogin.toast.cookieInvalid"));
+    toast.error(t("settings.platformLogin.toast.loginFailed", { name: platformName.value }));
     console.error(err);
   } finally {
     cookieSubmitting.value = false;

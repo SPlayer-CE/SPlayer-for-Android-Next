@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "fs";
+import { mkdtempSync, readFileSync, rmSync } from "fs";
 import http from "http";
 import os from "os";
 import path from "path";
@@ -40,6 +40,7 @@ import { normalizeKGSong } from "./kugou/core/song";
 import kgAlbum from "./kugou/modules/album";
 import kgArtist from "./kugou/modules/artist";
 import kgPlaylist from "./kugou/modules/playlist";
+import kgSearch from "./kugou/modules/search";
 import kgSongUrl from "./kugou/modules/song_url";
 import { callQQMusic, clearQQMusicCache } from "./qqmusic";
 import { credentialToSession, sessionToCookieHeader } from "./qqmusic/core/credential";
@@ -406,6 +407,32 @@ describe("API/apis/sessions 持久化会话与代际控制", () => {
   });
 });
 
+describe("P1-1 /api/apis/call Origin 校验回归", () => {
+  // mobile-server.ts 顶层会立即调用 startEmbeddedApiServer() 监听端口，不能在单测中直接 import，
+  // 因此通过源码约束验证路由已恢复严格 Origin 校验且不再存在无 Origin 的静态头旁路。
+  it("/api/apis/call 仅按 isAllowedLocalOrigin 放行，移除无 Origin 原生头旁路", () => {
+    const source = readFileSync(path.resolve(process.cwd(), "API/mobile-server.ts"), "utf8");
+    expect(source).not.toContain("isAllowedLocalApiRequest");
+    expect(source).not.toContain("SPlayer-Android-Native");
+    expect(source).not.toContain("x-requested-with");
+
+    const routeStart = source.indexOf('if (pathname === "/api/apis/call") {');
+    const routeEnd = source.indexOf('if (pathname.startsWith("/api/config/"))', routeStart);
+    expect(routeStart).toBeGreaterThan(-1);
+    expect(routeEnd).toBeGreaterThan(routeStart);
+    const routeBlock = source.slice(routeStart, routeEnd);
+    expect(routeBlock).toContain(
+      "if (!isAllowedLocalOrigin(getHeaderValue(request.headers.origin))) {",
+    );
+    expect(routeBlock).toContain(
+      'sendJson(request, response, 403, { ok: false, error: "forbidden" })',
+    );
+    expect(routeBlock).toContain(
+      'platform === "netease" || platform === "qqmusic" || platform === "kugou"',
+    );
+  });
+});
+
 describe("[B2/M3/S3/S4] QM 会话校验、并发刷票、扫码与缓存回归测试", () => {
   const prevConfigDir = process.env["SP_CONFIG_DIR"];
   let tempDir = "";
@@ -580,6 +607,116 @@ describe("[B2/M3/S3/S4] QM 会话校验、并发刷票、扫码与缓存回归�
     expect(getQQMusicCookies().uin).toBe("30003");
   });
 
+  const mockQQQrSteps = (hooks?: { onCheckSig?: () => void; onAuthorize?: () => void }) => {
+    vi.mocked(nodeHttpRequest).mockImplementation(async (url, opts) => {
+      if (url.includes("ptqrlogin")) {
+        return makeTextResponse(
+          "ptuiCB('0','0','https://ssl.ptlogin2.qq.com/check_sig?uin=12345&sig=abc','0','ok','Nick')",
+        );
+      }
+      if (url.includes("check_sig")) {
+        hooks?.onCheckSig?.();
+        return makeTextResponse("ok", 200, {}, ["p_skey=pskey_value_123; Path=/;"]);
+      }
+      if (url.includes("graph.qq.com/oauth2.0/authorize")) {
+        hooks?.onAuthorize?.();
+        return makeTextResponse("", 302, {
+          location: "https://y.qq.com/portal/wx_redirect.html?code=QQ_AUTH_CODE&state=state",
+        });
+      }
+      const payload = JSON.parse(String(opts?.body ?? "{}")) as {
+        request?: { module?: string; method?: string };
+      };
+      if (
+        payload.request?.module === "QQConnectLogin.LoginServer" &&
+        payload.request?.method === "QQLogin"
+      ) {
+        return makeJsonResponse({
+          code: 0,
+          request: {
+            code: 0,
+            data: { str_musicid: "88888", musickey: "Q_H_L_qr_scanned", nick: "ScannedUser" },
+          },
+        });
+      }
+      throw new Error(`unexpected request url: ${url}`);
+    });
+  };
+
+  it("[P1-4] QQ 扫码正常确认且会话代际未变时写入新凭据并返回 status 4", async () => {
+    mockQQQrSteps();
+    const result = await login_qr_check({ type: "qq", key: "qrsig_ok" });
+    expect(result).toMatchObject({ code: 200, status: 4, nickname: "ScannedUser" });
+    expect(getQQMusicCookies()).toMatchObject({
+      uin: "88888",
+      qm_keyst: "Q_H_L_qr_scanned",
+      qqmusic_key: "Q_H_L_qr_scanned",
+    });
+  });
+
+  it("[P1-4] QQ 扫码多步请求中途登出时拒绝回写旧凭据且保持登出状态", async () => {
+    replaceQMCookiesViaRequest({ uin: "10001", qm_keyst: "Q_H_L_old", qqmusic_key: "Q_H_L_old" });
+    mockQQQrSteps({
+      onCheckSig: () => {
+        clearQQMusicCookies();
+      },
+    });
+
+    await expect(login_qr_check({ type: "qq", key: "qrsig_logout" })).rejects.toThrow(
+      /session changed during QR login/,
+    );
+    expect(getQQMusicCookies()).toEqual({});
+  });
+
+  it("[P1-4] QQ 扫码多步请求中途外部换号时拒绝覆盖新账号 Cookie", async () => {
+    replaceQMCookiesViaRequest({ uin: "10001", qm_keyst: "Q_H_L_old", qqmusic_key: "Q_H_L_old" });
+    mockQQQrSteps({
+      onAuthorize: () => {
+        replaceQMCookiesViaRequest({
+          uin: "20002",
+          qm_keyst: "Q_H_L_external",
+          qqmusic_key: "Q_H_L_external",
+        });
+      },
+    });
+
+    await expect(login_qr_check({ type: "qq", key: "qrsig_switch" })).rejects.toThrow(
+      /session changed during QR login/,
+    );
+    expect(getQQMusicCookies()).toMatchObject({
+      uin: "20002",
+      qm_keyst: "Q_H_L_external",
+    });
+  });
+
+  it("[P1-4] 微信扫码换票期间外部写入新 Cookie 时拒绝覆盖", async () => {
+    vi.mocked(nodeHttpRequest).mockImplementation(async (url) => {
+      if (url.includes("lp.open.weixin.qq.com")) {
+        return makeTextResponse("window.wx_errcode=405;window.wx_code='WX_CODE_RACE';");
+      }
+      replaceQMCookiesViaRequest({
+        uin: "20002",
+        qm_keyst: "Q_H_L_wx_external",
+        qqmusic_key: "Q_H_L_wx_external",
+      });
+      return makeJsonResponse({
+        code: 0,
+        request: {
+          code: 0,
+          data: { str_musicid: "30003", musickey: "W_X_scanned", nick: "WXUser" },
+        },
+      });
+    });
+
+    await expect(login_qr_check({ type: "wx", key: "uuid_race" })).rejects.toThrow(
+      /session changed during QR login/,
+    );
+    expect(getQQMusicCookies()).toMatchObject({
+      uin: "20002",
+      qm_keyst: "Q_H_L_wx_external",
+    });
+  });
+
   it("[M3] callQQMusic 不缓存非 200 响应与空搜索结果", async () => {
     let calls = 0;
     vi.mocked(nodeHttpRequest).mockImplementation(async () => {
@@ -625,6 +762,107 @@ describe("[B2/M3/S3/S4] QM 会话校验、并发刷票、扫码与缓存回归�
     // 非 200 响应（如 400）不应缓存
     const bad = await callQQMusic<{ code: number }>("search", { keywords: "", type: 0 });
     expect(bad.code).toBe(400);
+  });
+});
+
+describe("P1-2 KG 搜索分页条数与 total 口径一致（不混入 group/Grp 子版本）", () => {
+  beforeEach(() => {
+    vi.mocked(nodeHttpRequest).mockReset();
+  });
+
+  afterEach(() => {
+    resetRealHttp();
+  });
+
+  it("mobilecdn 返回带 group 的主结果时只返回主结果且 pagesize=limit、total 保持上游值", async () => {
+    let requestedUrl = "";
+    vi.mocked(nodeHttpRequest).mockImplementation(async (url) => {
+      requestedUrl = url;
+      return makeJsonResponse({
+        status: 1,
+        error_code: 0,
+        data: {
+          total: 50,
+          info: [
+            {
+              audio_id: 101,
+              hash: "main_hash_1",
+              songname: "Main 1",
+              group: [{ audio_id: 9001, hash: "sub_hash_1", songname: "Sub 1" }],
+            },
+            {
+              audio_id: 102,
+              hash: "main_hash_2",
+              songname: "Main 2",
+              group: [{ audio_id: 9002, hash: "sub_hash_2", songname: "Sub 2" }],
+            },
+            { audio_id: 103, hash: "main_hash_3", songname: "Main 3" },
+          ],
+        },
+      });
+    });
+
+    const result = (await kgSearch({ keywords: "分页测试", page: 1, limit: 30, type: 0 })) as {
+      total: number;
+      songs: Array<{ audioId: number; hash: string }>;
+    };
+
+    expect(requestedUrl).toContain("mobilecdn.kugou.com");
+    expect(requestedUrl).toContain("pagesize=30");
+    expect(result.total).toBe(50);
+    expect(result.songs).toHaveLength(3);
+    expect(result.songs.map((s) => s.audioId)).toEqual([101, 102, 103]);
+    expect(result.songs.map((s) => s.hash)).toEqual(["main_hash_1", "main_hash_2", "main_hash_3"]);
+  });
+
+  it("降级 legacy 搜索时同样只返回主结果不混入 Grp 子版本", async () => {
+    let legacyUrl = "";
+    vi.mocked(nodeHttpRequest).mockImplementation(async (url) => {
+      if (url.includes("mobilecdn.kugou.com")) {
+        throw new Error("mobilecdn unavailable");
+      }
+      legacyUrl = url;
+      return makeJsonResponse({
+        status: 1,
+        error_code: 0,
+        data: {
+          total: 50,
+          lists: [
+            {
+              Audioid: 201,
+              FileHash: "legacy_hash_1",
+              SongName: "Legacy 1",
+              Duration: 180,
+              Grp: [{ Audioid: 9001, FileHash: "legacy_sub_1", SongName: "Grp 1", Duration: 170 }],
+            },
+            {
+              Audioid: 202,
+              FileHash: "legacy_hash_2",
+              SongName: "Legacy 2",
+              Duration: 180,
+              Grp: [{ Audioid: 9002, FileHash: "legacy_sub_2", SongName: "Grp 2", Duration: 170 }],
+            },
+            { Audioid: 203, FileHash: "legacy_hash_3", SongName: "Legacy 3", Duration: 180 },
+          ],
+        },
+      });
+    });
+
+    const result = (await kgSearch({ keywords: "分页测试", page: 1, limit: 30, type: "song" })) as {
+      total: number;
+      songs: Array<{ audioId: number; hash: string }>;
+    };
+
+    expect(legacyUrl).toContain("songsearch.kugou.com");
+    expect(legacyUrl).toContain("pagesize=30");
+    expect(result.total).toBe(50);
+    expect(result.songs).toHaveLength(3);
+    expect(result.songs.map((s) => s.audioId)).toEqual([201, 202, 203]);
+    expect(result.songs.map((s) => s.hash)).toEqual([
+      "legacy_hash_1",
+      "legacy_hash_2",
+      "legacy_hash_3",
+    ]);
   });
 });
 

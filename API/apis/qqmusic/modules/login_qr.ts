@@ -15,7 +15,7 @@ import {
   getCredentialMusicId,
   type QQMusicCredential,
 } from "../core/credential";
-import { qmRequest, replaceQQMusicCookies } from "../core/request";
+import { getQQMusicSessionGeneration, qmRequest, replaceQQMusicCookies } from "../core/request";
 import type { QMModule, QMParams } from "../core/types";
 
 const WEB_UA =
@@ -165,6 +165,9 @@ export const login_qr_key: QMModule = async (params: QMParams) => {
  * @param params - 包含二维码 Key（QQ 为 qrsig，微信为 uuid）与扫码类型
  */
 export const login_qr_check: QMModule = async (params: QMParams) => {
+  // 记录扫码确认流程开始时的会话代际：本流程内部请求均禁用 session/auth/autoRefresh，不会自增代际，
+  // 若回写前代际变化说明外部发生了登出或 Cookie 写入，拒绝用旧扫码凭据覆盖。
+  const generationAtStart = getQQMusicSessionGeneration();
   const key = String(params.key ?? "");
   const type = String(params.type ?? "qq").toLowerCase();
   if (!key) throw new Error("缺少二维码 key");
@@ -209,6 +212,9 @@ export const login_qr_check: QMModule = async (params: QMParams) => {
       const uinStr = getCredentialMusicId(wxLoginData);
       if (!uinStr || !wxLoginData.musickey) throw new Error("微信登录响应缺少有效凭据");
       const savedCookies = credentialToSession(wxLoginData, 1);
+      if (getQQMusicSessionGeneration() !== generationAtStart) {
+        throw new Error("QQ Music session changed during QR login");
+      }
       replaceQQMusicCookies(savedCookies);
       console.info(`[qm-login] 微信扫码登录成功 (uin: ${uinStr})`);
 
@@ -343,6 +349,9 @@ export const login_qr_check: QMModule = async (params: QMParams) => {
     const uinStr = getCredentialMusicId(qqLoginData, uin);
     if (!uinStr || !qqLoginData.musickey) throw new Error("QQ 登录响应缺少有效凭据");
     const savedCookies = credentialToSession(qqLoginData, 2, uin);
+    if (getQQMusicSessionGeneration() !== generationAtStart) {
+      throw new Error("QQ Music session changed during QR login");
+    }
     replaceQQMusicCookies(savedCookies);
     console.info(`[qm-login] QQ 扫码登录成功 (uin: ${uinStr})`);
 

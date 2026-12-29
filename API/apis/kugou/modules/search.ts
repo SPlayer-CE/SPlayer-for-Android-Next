@@ -286,10 +286,7 @@ const searchSongsMobile = async (keywords: string, page: number, limit: number) 
     seen.add(key);
     songs.push(normalizeFromMobile(item));
   };
-  for (const item of raw) {
-    push(item);
-    for (const sub of item.group ?? []) push(sub);
-  }
+  for (const item of raw) push(item);
 
   return {
     code: 200,
@@ -314,10 +311,7 @@ const searchSongsLegacy = async (keywords: string, page: number, limit: number) 
     seen.add(key);
     songs.push(normalizeFromLegacy(item));
   };
-  for (const item of raw) {
-    push(item);
-    for (const sub of item.Grp ?? []) push(sub);
-  }
+  for (const item of raw) push(item);
 
   return {
     code: 200,

@@ -343,23 +343,6 @@ const isAllowedLocalOrigin = (origin: string | undefined) => {
   }
 };
 
-/**
- * 校验 /api/apis/call 调用方：浏览器请求严格校验本地 Origin；
- * Android 原生 HttpURLConnection 可能剥离 Origin，仅放行本机回环且携带原生标识头的请求。
- */
-const isAllowedLocalApiRequest = (request: IncomingMessage): boolean => {
-  const origin = getHeaderValue(request.headers.origin);
-  if (origin) return isAllowedLocalOrigin(origin);
-  const remoteAddress = request.socket?.remoteAddress || "";
-  const isLoopback =
-    remoteAddress === "127.0.0.1" ||
-    remoteAddress === "::1" ||
-    remoteAddress === "::ffff:127.0.0.1";
-  return (
-    isLoopback && getHeaderValue(request.headers["x-requested-with"]) === "SPlayer-Android-Native"
-  );
-};
-
 const isAllowedOrigin = (origin: string | undefined) => {
   if (!origin) return false;
   if (origin === "capacitor://localhost") return true;
@@ -2972,7 +2955,7 @@ export const startEmbeddedApiServer = async () => {
 
       // ── /api/apis/call → 转发到对应平台 API（NCM / QM / KG） ──────────────────
       if (pathname === "/api/apis/call") {
-        if (!isAllowedLocalApiRequest(request)) {
+        if (!isAllowedLocalOrigin(getHeaderValue(request.headers.origin))) {
           sendJson(request, response, 403, { ok: false, error: "forbidden" });
           return;
         }

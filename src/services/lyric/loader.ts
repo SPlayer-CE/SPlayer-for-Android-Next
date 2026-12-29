@@ -162,6 +162,9 @@ const fetchFromPlatform = async (
       mode === "byId"
         ? await window.api.lyrics.matchById(platform, track.id, track)
         : await window.api.lyrics.matchByQuery(platform, track);
+    if (mode === "byId" && platform === "kugou" && (!resp || !resp.ok || !resp.data)) {
+      resp = await window.api.lyrics.matchByQuery(platform, track);
+    }
   }
   // apiFetch 的 res.json() 类型为 any，防御性检查 null/undefined
   if (!resp || !resp.ok || !resp.data) return null;
