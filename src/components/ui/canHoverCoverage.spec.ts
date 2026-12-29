@@ -6,6 +6,7 @@ import SSelect from "./SSelect.vue";
 import PlayerData from "@/components/player/FullPlayer/PlayerData.vue";
 
 vi.mock("@/stores/settings", () => ({
+  defaultLyricFontSize: 48,
   useSettingsStore: () => ({
     appearance: { advancedEffects: false },
     lyric: { lyricSourcePreference: "auto" },
@@ -42,7 +43,8 @@ vi.mock("@/utils/navigate", () => ({
   navigateToResource: vi.fn(() => true),
 }));
 
-vi.mock("vue-i18n", () => ({
+vi.mock("vue-i18n", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vue-i18n")>()),
   useI18n: () => ({ t: (key: string) => key }),
 }));
 

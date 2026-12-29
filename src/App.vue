@@ -110,7 +110,9 @@ if (isAndroid) {
     const keyboardOffset = Math.max(visualKeyboardOffset, stableLayoutHeight - window.innerHeight);
     const root = document.documentElement.style;
     // Portal 弹窗直接使用可视区域，避免 WebView 已缩小时再次扣除键盘高度。
+    const visibleWidth = viewport?.width ?? window.innerWidth;
     const visibleHeight = viewport?.height ?? window.innerHeight;
+    root.setProperty("--android-visual-width", `${visibleWidth}px`);
     root.setProperty("--android-visual-height", `${visibleHeight}px`);
     root.setProperty("--android-visual-top", `${viewport?.offsetTop ?? 0}px`);
     document.documentElement.toggleAttribute("data-short-viewport", visibleHeight < 240);
@@ -128,6 +130,18 @@ if (isAndroid) {
   window.visualViewport?.addEventListener("resize", resetScroll, { passive: true });
   window.visualViewport?.addEventListener("scroll", resetScroll, { passive: true });
   window.addEventListener("resize", resetScroll, { passive: true });
+  onUnmounted(() => {
+    window.visualViewport?.removeEventListener("resize", resetScroll);
+    window.visualViewport?.removeEventListener("scroll", resetScroll);
+    window.removeEventListener("resize", resetScroll);
+    const root = document.documentElement.style;
+    root.removeProperty("--android-visual-width");
+    root.removeProperty("--android-visual-height");
+    root.removeProperty("--android-visual-top");
+    root.removeProperty("--android-keyboard-offset");
+    root.removeProperty("--android-layout-viewport-height");
+    document.documentElement.removeAttribute("data-short-viewport");
+  });
 }
 
 // Android 返回键处理

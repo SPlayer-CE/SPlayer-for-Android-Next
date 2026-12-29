@@ -45,6 +45,7 @@ import IconLucideTextQuote from "~icons/lucide/text-quote";
 import IconLucideUser from "~icons/lucide/user";
 import IconLucideDisc3 from "~icons/lucide/disc-3";
 import IconLucideListMusic from "~icons/lucide/list-music";
+import IconLucideMessageCircle from "~icons/lucide/message-circle";
 import IconLucideVolume1 from "~icons/lucide/volume-1";
 import IconLucideVolume2 from "~icons/lucide/volume-2";
 import IconLucideVolumeX from "~icons/lucide/volume-x";
@@ -1189,6 +1190,11 @@ const releaseLyricControlsWakeBlock = (): void => {
   lyricControlsWakeBlocking.value = false;
 };
 
+const showComments = (): void => {
+  if (!media.track) return;
+  status.showComments(media.track);
+};
+
 const onLyricControlsInteract = (): void => {
   armLyricControlsAutoHide();
 };
@@ -1577,8 +1583,8 @@ watch(
             :unlock-fps-limit="settings.system.androidLyric.unlockFpsLimit"
             :render-mode="androidLyricRenderMode"
             :bottom-exclusion-height-px="0"
-            :visible="lyricRendererVisible && !pickerOpen"
-            :interactive="lyricRendererInteractive"
+            :visible="lyricRendererVisible && !pickerOpen && !status.commentsOpen"
+            :interactive="lyricRendererInteractive && !status.commentsOpen"
             @seek="player.seek($event)"
           />
           <div
@@ -1897,8 +1903,8 @@ watch(
             :unlock-fps-limit="settings.system.androidLyric.unlockFpsLimit"
             :render-mode="androidLyricRenderMode"
             :bottom-exclusion-height-px="kotlinBottomExclusionPx"
-            :visible="lyricRendererVisible && !pickerOpen"
-            :interactive="lyricRendererInteractive"
+            :visible="lyricRendererVisible && !pickerOpen && !status.commentsOpen"
+            :interactive="lyricRendererInteractive && !status.commentsOpen"
             :touch-exclusion-selector="quickActionsOpen ? QUICK_ACTIONS_PANEL_SELECTOR : undefined"
             :kotlin-align-offset="0.1"
             @seek="player.seek($event)"
@@ -2000,6 +2006,18 @@ watch(
               <IconFavorite v-if="fav.isLiked(media.track)" :size="22" />
               <IconFavoriteOutline v-else :size="22" />
             </template>
+          </SButton>
+          <SButton
+            type="cover"
+            variant="ghost"
+            circle
+            :size="40"
+            :disabled="!hasTrack"
+            :aria-label="t('comments.name')"
+            class="portrait-comments-button"
+            @click.stop="showComments"
+          >
+            <template #icon><IconLucideMessageCircle :size="22" /></template>
           </SButton>
           <SButton
             v-if="media.track?.source === 'local' || media.track?.source === 'netease'"
