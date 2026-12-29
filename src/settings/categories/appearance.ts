@@ -1,11 +1,47 @@
 import type { SettingCategory } from "@/types/settings-schema";
+import { defineComponent, h } from "vue";
 import { useSettingsStore } from "@/stores/settings";
 import { useThemeStore } from "@/stores/theme";
 import { useUserStore } from "@/stores/user";
 import FontConfig from "@/components/settings/custom/FontConfig.vue";
 import BackgroundImagePicker from "@/components/settings/custom/BackgroundImagePicker.vue";
 import SidebarCustomizeConfig from "@/components/settings/custom/SidebarCustomizeConfig.vue";
-import IconLucidePalette from "~icons/lucide/palette";
+
+// 内联 Lucide palette 图标，避免在未加载 unplugin-icons 插件的测试环境中无法解析 ~icons 虚拟模块
+const IconLucidePalette = defineComponent({
+  name: "IconLucidePalette",
+  render: () =>
+    h(
+      "svg",
+      {
+        xmlns: "http://www.w3.org/2000/svg",
+        viewBox: "0 0 24 24",
+        width: "1em",
+        height: "1em",
+      },
+      [
+        h(
+          "g",
+          {
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-linecap": "round",
+            "stroke-linejoin": "round",
+            "stroke-width": "2",
+          },
+          [
+            h("path", {
+              d: "M12 22a1 1 0 0 1 0-20a10 9 0 0 1 10 9a5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z",
+            }),
+            h("circle", { cx: "13.5", cy: "6.5", r: ".5", fill: "currentColor" }),
+            h("circle", { cx: "17.5", cy: "10.5", r: ".5", fill: "currentColor" }),
+            h("circle", { cx: "6.5", cy: "12.5", r: ".5", fill: "currentColor" }),
+            h("circle", { cx: "8.5", cy: "7.5", r: ".5", fill: "currentColor" }),
+          ],
+        ),
+      ],
+    ),
+});
 
 const appearanceCategory: SettingCategory = {
   id: "appearance",
@@ -150,7 +186,7 @@ const appearanceCategory: SettingCategory = {
           key: "wavyProgressBar",
           type: "switch",
           binding: { store: "settings", path: "appearance.wavyProgressBar" },
-          defaultValue: true,
+          defaultValue: false,
         },
         {
           key: "advancedEffects",

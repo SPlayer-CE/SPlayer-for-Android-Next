@@ -135,7 +135,7 @@ export const useSettingsStore = defineStore(
       rememberCloseChoice: false,
       fontFamily: "",
       showPerformanceMonitor: false,
-      wavyProgressBar: true,
+      wavyProgressBar: false,
       advancedEffects: false,
       pageZoom: 100,
       androidDeviceModeOverride: "auto",
