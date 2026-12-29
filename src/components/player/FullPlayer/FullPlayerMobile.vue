@@ -139,9 +139,7 @@ const isPadPortrait = computed(() => isAndroidTablet.value && isPortrait.value);
 const enableWordBlockSegmentation = computed(() => isAndroidPhone.value && isPortrait.value);
 /** 歌词底部排除区高度：与 .lyric-floating-controls 使用同一尺寸，避免底栏区域和歌词预留高度脱节。 */
 const lyricBottomExclusionPx = computed(() => Math.max(260, Math.min(320, height.value * 0.3)));
-const { qualityLabel, currentLevel: qualityLevel } = usePlaybackQuality(
-  computed(() => media.track),
-);
+const { currentLevel: qualityLevel } = usePlaybackQuality(computed(() => media.track));
 const hasTrack = computed(() => Boolean(media.track));
 const volumePercent = computed(() => Math.round(status.volume * 100));
 const landscapeQueueBadgeText = computed(() =>
@@ -1006,8 +1004,10 @@ const onSeekDragEnd = (value: number) => {
 const lyricControlsVisible = ref(false);
 const lyricControlsWakeBlocking = ref(false);
 const quickActionsOpen = ref(false);
-/** 竖屏快捷操作面板选择器：面板打开期间其矩形从原生歌词层触摸命中区中排除 */
-const QUICK_ACTIONS_PANEL_SELECTOR = ".quick-actions-popover";
+const qualityMenuOpen = ref(false);
+const overlayPanelOpen = computed(() => quickActionsOpen.value || qualityMenuOpen.value);
+/** 竖屏浮层选择器：快捷面板或音质选单打开期间其矩形从原生歌词层触摸命中区中排除 */
+const OVERLAY_PANEL_SELECTOR = ".quick-actions-popover, .quality-control-popup";
 let lyricControlsTimer = 0;
 let lyricControlsWakeBlockTimer = 0;
 let ignoreControlsClickUntil = 0;
@@ -1029,7 +1029,7 @@ const sharedControlsVisible = computed(
     !isPhoneLandscape.value &&
     (currentPageType.value === "info" ||
       lyricControlsVisible.value ||
-      quickActionsOpen.value ||
+      overlayPanelOpen.value ||
       keepSharedControlsVisibleDuringLyricOpen.value),
 );
 const lyricControlsWakeShieldVisible = computed(
@@ -1053,7 +1053,7 @@ const hideLyricControls = (): void => {
 };
 
 const armLyricControlsAutoHide = (): void => {
-  if (quickActionsOpen.value) return;
+  if (overlayPanelOpen.value) return;
   clearLyricControlsTimer();
   lyricControlsTimer = window.setTimeout(hideLyricControls, LYRIC_CONTROLS_AUTO_HIDE_MS);
 };
@@ -1201,17 +1201,15 @@ const onLyricControlsInteract = (): void => {
   armLyricControlsAutoHide();
 };
 
-const onQuickActionsOpenChange = (value: boolean): void => {
-  quickActionsOpen.value = value;
-  if (value) {
+// 两个面板共用底栏计时器，最后一个面板关闭后才恢复自动隐藏。
+watch(overlayPanelOpen, (open) => {
+  if (open) {
     lyricControlsVisible.value = true;
     clearLyricControlsTimer();
-    return;
-  }
-  if (currentPageType.value === "lyric" && lyricControlsVisible.value) {
+  } else if (currentPageType.value === "lyric" && lyricControlsVisible.value) {
     armLyricControlsAutoHide();
   }
-};
+});
 
 interface MobileLyricHostController {
   setCurrentTime: (time: number) => void;
@@ -1718,7 +1716,7 @@ watch(
         </div>
       </div>
       <div class="landscape-control-right">
-        <QualityControl :cover="true" />
+        <QualityControl :cover="true" :interactive="settings.appearance.showQualitySwitch" />
         <SPopover
           v-model:open="landscapeVolumePopoverOpen"
           trigger="click"
@@ -1907,7 +1905,7 @@ watch(
             :bottom-exclusion-height-px="kotlinBottomExclusionPx"
             :visible="lyricRendererVisible && !pickerOpen && !status.commentsOpen"
             :interactive="lyricRendererInteractive && !status.commentsOpen"
-            :touch-exclusion-selector="quickActionsOpen ? QUICK_ACTIONS_PANEL_SELECTOR : undefined"
+            :touch-exclusion-selector="overlayPanelOpen ? OVERLAY_PANEL_SELECTOR : undefined"
             :kotlin-align-offset="0.1"
             @seek="player.seek($event)"
           />
@@ -2034,7 +2032,7 @@ watch(
           <QuickActionsMenu
             variant="mobile"
             :tablet="isAndroidTablet"
-            @update:open="onQuickActionsOpenChange"
+            @update:open="quickActionsOpen = $event"
           />
           <button
             v-if="!fmMode"
@@ -2088,7 +2086,24 @@ watch(
           />
           <div class="lyric-floating-time-row">
             <span>{{ formatTime(position) }}</span>
-            <span v-if="qualityLevel" class="lyric-floating-quality">{{ qualityLabel }}</span>
+            <QualityControl
+              v-if="qualityLevel"
+              cover
+              :interactive="settings.appearance.showQualitySwitch"
+              @update:open="qualityMenuOpen = $event"
+            >
+              <template #trigger="{ qualityLabel, isLossless, canSwitch }">
+                <span
+                  :class="['lyric-floating-quality', canSwitch && 'is-switchable']"
+                  @pointerdown.stop
+                  @touchstart.stop
+                >
+                  <IconSpLossless v-if="isLossless" class="text-[1.15em]" />
+                  {{ qualityLabel }}
+                </span>
+              </template>
+            </QualityControl>
+            <span v-else />
             <span>-{{ formatTime(Math.max(duration - position, 0)) }}</span>
           </div>
         </div>
@@ -2895,13 +2910,37 @@ watch(
 }
 
 .lyric-floating-quality {
+  position: relative;
   display: inline-flex;
-  min-width: 72px;
   align-items: center;
   justify-content: center;
-  color: rgb(var(--s-cover) / 0.78);
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: rgb(var(--s-cover) / 0.12);
+  color: rgb(var(--s-cover) / 0.84);
   font-weight: 600;
+  line-height: 1.1;
   letter-spacing: 0.01em;
+  user-select: none;
+  transition:
+    background-color 150ms ease,
+    transform 150ms ease;
+}
+
+.lyric-floating-quality.is-switchable {
+  cursor: pointer;
+}
+
+.lyric-floating-quality.is-switchable::after {
+  content: "";
+  position: absolute;
+  inset: -3px -14px -10px -14px;
+}
+
+.lyric-floating-quality.is-switchable:active {
+  background: rgb(var(--s-cover) / 0.22);
+  transform: scale(0.95);
 }
 
 .lyric-floating-buttons {

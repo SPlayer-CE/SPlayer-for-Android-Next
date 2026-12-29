@@ -3,16 +3,17 @@ import { playbackPointers } from "@/components/player/playbackPointers";
 import type { Artist } from "@shared/types/player";
 import { useStatusStore } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
+import { useSettingsStore } from "@/stores/settings";
 import { useFavorite } from "@/composables/useFavorite";
 import { useTimeFormat } from "@/composables/useTimeFormat";
 import { useProgressLyric } from "@/composables/useProgressLyric";
 import * as player from "@/core/player";
 import { volumeGainToPosition, volumePositionToGain } from "@/utils/volume";
 import { getValidArtists } from "@shared/utils/track";
-import { getQualityLabel, isLosslessQuality } from "@/utils/quality";
 import { usePlaybackQuality } from "@/components/player/usePlaybackQuality";
 import { usePlaylistPicker } from "@/composables/usePlaylistPicker";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
+import QualityControl from "@/components/player/QualityControl.vue";
 import QuickActionsMenu from "@/components/player/QuickActionsMenu.vue";
 import IconLucideSlidersHorizontal from "~icons/lucide/sliders-horizontal";
 import { useDownload } from "@/composables/useDownload";
@@ -27,6 +28,7 @@ import { setPlayerExpanded } from "@/services/playerTransition";
 const { t } = useI18n();
 const status = useStatusStore();
 const media = useMediaStore();
+const settings = useSettingsStore();
 const fav = useFavorite();
 /** 平板与手机横屏额外提供快捷开关入口（AM 风格不提供隐藏底栏按钮） */
 const { isAndroidTablet, isPhoneLandscape } = useResponsiveLayout();
@@ -168,13 +170,23 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
         <span class="text-cover/50 cursor-pointer select-none" @click="toggleTimeFormat">
           {{ timeDisplay[0] }}
         </span>
-        <span
-          v-if="quality"
-          class="inline-flex place-items-center gap-1 px-1.5 py-0.5 rounded-[4px] text-[max(1.5vh,13px)] leading-none text-cover/80 bg-cover/15"
-        >
-          <IconSpLossless v-if="isLosslessQuality(quality)" class="text-[1.2em]" />
-          {{ getQualityLabel(quality) }}
-        </span>
+        <QualityControl v-if="quality" cover :interactive="settings.appearance.showQualitySwitch">
+          <template #trigger="{ qualityLabel, isLossless, canSwitch }">
+            <span
+              :class="[
+                'relative inline-flex place-items-center gap-1 px-1.5 py-0.5 rounded-[4px] text-[max(1.5vh,13px)] leading-none text-cover/80 bg-cover/15 select-none',
+                canSwitch &&
+                  'cursor-pointer transition-[background-color,transform] duration-150 after:content-[\'\'] after:absolute after:-inset-x-3 after:-top-1 after:-bottom-3',
+                canSwitch && 'can-hover:hover:bg-cover/22 active:scale-95',
+              ]"
+              @pointerdown.stop
+              @touchstart.stop
+            >
+              <IconSpLossless v-if="isLossless" class="text-[1.2em]" />
+              {{ qualityLabel }}
+            </span>
+          </template>
+        </QualityControl>
         <span v-else />
         <span class="text-right text-cover/50 cursor-pointer select-none" @click="toggleTimeFormat">
           {{ timeDisplay[1] }}
