@@ -120,10 +120,15 @@ const openAlbum = (item: CoverItem): void => {
           </div>
         </header>
         <!-- Hero -->
-        <SCard v-if="heroLoading || hero" radius="xl" flush class="home-hero min-h-40 -mb-3">
+        <SCard
+          v-if="heroLoading || hero"
+          radius="xl"
+          flush
+          class="home-hero min-h-40 -mb-3 min-w-0"
+        >
           <div
-            class="flex items-stretch gap-4 p-4"
-            :class="useMobileLayout ? 'flex-col items-center p-3 gap-3' : ''"
+            class="flex min-w-0"
+            :class="useMobileLayout ? 'flex-col items-center gap-3 p-3' : 'items-stretch gap-4 p-4'"
           >
             <!-- 封面 -->
             <div
@@ -139,7 +144,7 @@ const openAlbum = (item: CoverItem): void => {
             </div>
             <!-- 信息 -->
             <div
-              class="flex min-w-0 flex-1 flex-col justify-center gap-1.5"
+              class="flex w-full max-w-full min-w-0 flex-1 flex-col justify-center gap-1.5"
               :class="useMobileLayout ? 'items-center text-center' : ''"
             >
               <STag
@@ -152,12 +157,14 @@ const openAlbum = (item: CoverItem): void => {
                 {{ hero.tag }}
               </STag>
               <h2
-                class="truncate font-bold text-on-surface"
+                class="w-full max-w-full truncate font-bold text-on-surface"
                 :class="useMobileLayout ? 'text-lg' : 'text-xl'"
               >
                 {{ hero?.title }}
               </h2>
-              <p class="truncate text-sm text-on-surface-variant/70">{{ hero?.subtitle }}</p>
+              <p class="w-full max-w-full truncate text-sm text-on-surface-variant/70">
+                {{ hero?.subtitle }}
+              </p>
               <div
                 class="mt-0.5 flex items-center gap-2"
                 :class="useMobileLayout ? 'flex-wrap justify-center' : ''"
