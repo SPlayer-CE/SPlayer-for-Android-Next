@@ -27,6 +27,13 @@ describe("isValidTtmlLyric", () => {
     expect(isValidTtmlLyric("<html><body>404</body></html>")).toBe(false);
     expect(isValidTtmlLyric("[00:01.00]lrc")).toBe(false);
     expect(isValidTtmlLyric("<tt>unclosed")).toBe(false);
+    expect(isValidTtmlLyric("<tt><body></body></tt>")).toBe(false);
+  });
+
+  it("接受带 XML 声明、标准命名空间且含 <p> 歌词行的 TTML", () => {
+    const valid =
+      '\uFEFF<?xml version="1.0" encoding="UTF-8"?><tt xmlns="http://www.w3.org/ns/ttml"><body><p begin="00:00.01" end="00:01">词</p></body></tt>';
+    expect(isValidTtmlLyric(valid)).toBe(true);
   });
 });
 

@@ -70,5 +70,11 @@ export const isValidTtmlLyric = (value: unknown): value is string => {
   if (typeof value !== "string") return false;
   const trimmed = value.trim();
   if (!trimmed || trimmed === "negative") return false;
-  return trimmed.startsWith("<") && /<tt(?:\s|>)/i.test(trimmed) && /<\/tt>\s*$/i.test(trimmed);
+  // 空 <tt> 壳（无 <p> 歌词行）不算有效 TTML
+  return (
+    trimmed.startsWith("<") &&
+    /<tt(?:\s|>)/i.test(trimmed) &&
+    /<\/tt>\s*$/i.test(trimmed) &&
+    /<p(?:\s|>)/i.test(trimmed)
+  );
 };
