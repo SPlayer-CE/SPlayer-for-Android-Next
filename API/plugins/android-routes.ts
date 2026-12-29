@@ -1,8 +1,7 @@
 import fs from "node:fs";
-import type { MarketPlugin, PluginQuality, PluginResolveUrlArgs } from "../../shared/types/plugin";
-import { PLUGIN_REGISTRY_URL } from "../../shared/defaults/plugin-api";
+import type { PluginQuality, PluginResolveUrlArgs } from "../../shared/types/plugin";
 import { androidPluginRegistry } from "./android-registry";
-import { fetchScript } from "./android-net";
+import { fetchMarketIndex } from "./market";
 import { resolveUrl } from "./android-router";
 
 type JsonObject = Record<string, unknown>;
@@ -126,13 +125,24 @@ export const handleAndroidPluginRoute = async (
     return { statusCode: 200, body: result };
   }
 
+  if (pathname === "/api/plugins/installFromMarket") {
+    const id = getString(body.id);
+    if (!id) return { statusCode: 400, body: { ok: false, error: "missing id" } };
+    try {
+      const version = getString(body.version) || undefined;
+      const info = await androidPluginRegistry.installFromMarket(id, version);
+      return { statusCode: 200, body: { ok: true, id: info.manifest.id } };
+    } catch (error) {
+      return {
+        statusCode: 200,
+        body: { ok: false, error: error instanceof Error ? error.message : String(error) },
+      };
+    }
+  }
+
   if (pathname === "/api/plugins/market") {
     try {
-      const raw = await fetchScript(PLUGIN_REGISTRY_URL);
-      const data = JSON.parse(raw) as { plugins?: MarketPlugin[] };
-      const plugins = Array.isArray(data.plugins)
-        ? data.plugins.filter((item) => item?.id && item?.updateUrl)
-        : [];
+      const plugins = await fetchMarketIndex();
       return { statusCode: 200, body: { ok: true, plugins } };
     } catch (error) {
       return {
@@ -146,9 +156,28 @@ export const handleAndroidPluginRoute = async (
     }
   }
 
+  if (pathname === "/api/plugins/checkUpdate") {
+    const id = getString(body.id);
+    if (!id) return { statusCode: 400, body: { ok: false, hasUpdate: false, error: "missing id" } };
+    const result = await androidPluginRegistry.checkUpdate(id);
+    return { statusCode: 200, body: result };
+  }
+
+  if (pathname === "/api/plugins/applyUpdate") {
+    const id = getString(body.id);
+    if (!id) return { statusCode: 400, body: { ok: false, error: "missing id" } };
+    try {
+      const plugin = await androidPluginRegistry.applyUpdate(id);
+      return { statusCode: 200, body: { ok: true, plugin } };
+    } catch (error) {
+      return {
+        statusCode: 200,
+        body: { ok: false, error: error instanceof Error ? error.message : String(error) },
+      };
+    }
+  }
+
   if (
-    pathname === "/api/plugins/checkUpdate" ||
-    pathname === "/api/plugins/applyUpdate" ||
     pathname === "/api/plugins/invokeMenu" ||
     pathname === "/api/plugins/matchLyric" ||
     pathname === "/api/plugins/matchCover"

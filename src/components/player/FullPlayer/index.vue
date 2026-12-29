@@ -16,6 +16,7 @@ import { isAndroid } from "@/services/bridge";
 import { fullPlayerContextKey } from "./context";
 import "./phone-landscape.css";
 import FullPlayerMobile from "./FullPlayerMobile.vue";
+import AmMobilePlayer from "./AmMobilePlayer.vue";
 import ClassicLayout from "./layouts/standard/ClassicLayout.vue";
 import FullCoverLayout from "./layouts/standard/FullCoverLayout.vue";
 import FullLyricLayout from "./layouts/standard/FullLyricLayout.vue";
@@ -48,6 +49,15 @@ const {
  * 横屏空间足够宽，上游布局的层次与信息密度在此更合适。
  */
 const useMobileLayout = computed(() => responsiveUseMobileLayout.value && !isPhoneLandscape.value);
+
+/** AM 界面下手机/平板竖屏且布局为 apple 时，默认使用 AM 风格竖屏播放器页 */
+const useAmMobilePlayer = computed(
+  () =>
+    useMobileLayout.value &&
+    isAndroid &&
+    settings.appearance.mobileUiStyle === "am" &&
+    layout.value === "apple",
+);
 
 /** 移动端卡片进出场动画钩子（仅 compact 竖屏布局写内联） */
 const { onEnter: onMobileCardEnter, onLeave: onMobileCardLeave } =
@@ -252,8 +262,8 @@ const onTouchEnd = (e: TouchEvent): void => {
 };
 
 provide(fullPlayerContextKey, {
-  // 手动隐藏与自动沉浸对布局等效：两者任一开启时顶/底栏淡出
-  immersive: computed(() => immersive.value || manualHidden.value),
+  // 手动隐藏与自动沉浸对布局等效：两者任一开启时顶/底栏淡出（AM 竖屏播放器控制栏常驻不淡出）
+  immersive: computed(() => !useAmMobilePlayer.value && (immersive.value || manualHidden.value)),
   lyricMounted,
   contentActive,
   onLyricReady,
@@ -311,13 +321,20 @@ provide(fullPlayerContextKey, {
 
         <!-- 平板触摸恢复拦截层：bars 隐藏时覆盖全屏，首次触摸恢复 UI -->
         <div
-          v-if="tapRestoreEnabled && (immersive || tapRestoreShield || manualHidden)"
+          v-if="
+            tapRestoreEnabled &&
+            !useAmMobilePlayer &&
+            (immersive || tapRestoreShield || manualHidden)
+          "
           class="absolute inset-0 z-[250] cursor-default"
           @pointerdown="onManualTapRestore"
         />
 
+        <!-- AM 界面默认竖屏播放器 -->
+        <AmMobilePlayer v-if="useAmMobilePlayer" />
+
         <!-- 移动端全屏布局 -->
-        <FullPlayerMobile v-if="useMobileLayout" @collapse="collapse" />
+        <FullPlayerMobile v-else-if="useMobileLayout" @collapse="collapse" />
 
         <!-- 平板横屏 / PC 布局：跟随布局设置 -->
         <template v-else>

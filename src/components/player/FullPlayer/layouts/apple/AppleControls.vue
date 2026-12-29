@@ -213,7 +213,7 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
         :disabled="!hasTrack || fmMode"
         @click="player.prevTrack()"
       >
-        <IconSpAmRewind class="size-[clamp(40px,6.4vh,80px)]" />
+        <IconSpAmRewind class="size-[clamp(28px,4.4vh,56px)]" />
       </SButton>
       <SButton
         type="cover"
@@ -239,7 +239,7 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
         :disabled="!hasTrack"
         @click="player.nextTrack()"
       >
-        <IconSpAmForward class="size-[clamp(40px,6.4vh,80px)]" />
+        <IconSpAmForward class="size-[clamp(28px,4.4vh,56px)]" />
       </SButton>
       <SButton
         type="cover"

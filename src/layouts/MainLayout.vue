@@ -11,14 +11,19 @@ import { useSettingsDialog } from "@/settings/useSettingsDialog";
 import { useMobileSidebar } from "@/composables/useMobileSidebar";
 import { useBackClosable } from "@/composables/useAndroidBack";
 import MobileFloatingNav from "@/components/layout/MobileFloatingNav.vue";
-import ModernHeader from "@/components/layout/ModernHeader.vue";
-import ModernNavRail from "@/components/layout/ModernNavRail.vue";
-import ModernBottomNav from "@/components/layout/ModernBottomNav.vue";
+import AmNavRail from "@/components/am/AmNavRail.vue";
+import AmSideBar from "@/components/am/AmSideBar.vue";
+import AmBottomNav from "@/components/am/AmBottomNav.vue";
+import AmMiniPlayerBar from "@/components/am/AmMiniPlayerBar.vue";
+import AmTabletTopBar from "@/components/am/AmTabletTopBar.vue";
+import AmHeaderMenu from "@/components/am/AmHeaderMenu.vue";
+import { isAmMainTabPath } from "@/components/am/amNav";
 import MobilePlayerBar from "@/components/player/MobilePlayerBar.vue";
 import MobileQueueOverlay from "@/components/player/MobileQueueOverlay.vue";
 import LanSyncReceiver from "@/components/layout/LanSyncReceiver.vue";
 import LanRoleChooser from "@/components/layout/LanRoleChooser.vue";
-import IconLucideX from "~icons/lucide/x";
+import IconLucideArrowLeft from "~icons/lucide/arrow-left";
+import IconLucideSearch from "~icons/lucide/search";
 import bridge, { isAndroid, isAndroidPreview } from "@/services/bridge";
 import {
   getLanSyncHostIp,
@@ -29,6 +34,7 @@ import {
 } from "@/composables/useLanSyncRole";
 
 const route = useRoute();
+const router = useRouter();
 const { t } = useI18n();
 const status = useStatusStore();
 const settings = useSettingsStore();
@@ -96,9 +102,9 @@ const { open: settingsOpen } = useSettingsDialog();
 const { open: mobileSidebarOpen, hide: closeMobileSidebar } = useMobileSidebar();
 useBackClosable(mobileSidebarOpen);
 
-/** 新版移动端界面：手机 / 平板专属布局，经典界面保持原样 */
-const modernUiEnabled = computed(() => isAndroid && settings.appearance.mobileUiStyle === "modern");
-const classicLandscape = computed(() => isPhoneLandscape.value && !modernUiEnabled.value);
+/** AM 界面：仿 Apple Music 大标题外壳与导航，经典界面保持原样 */
+const amUiEnabled = computed(() => isAndroid && settings.appearance.mobileUiStyle === "am");
+const classicLandscape = computed(() => isPhoneLandscape.value && !amUiEnabled.value);
 const pageToolbar = computed(
   () => classicLandscape.value && (route.name === "collection" || route.name === "search"),
 );
@@ -106,17 +112,18 @@ const headerSearchOpen = ref(false);
 // 歌单和搜索页将操作栏挂到播放器左侧，保留页面内的列表与滚动状态。
 const landscapeTools = shallowRef<HTMLElement | null>(null);
 provide("landscapeTools", landscapeTools);
-/** 手机竖屏：底部标签栏 */
-const modernPhoneDock = computed(
-  () => modernUiEnabled.value && !isAndroidTablet.value && !isLandscape.value,
+/** AM 手机竖屏：页面内大标题 + 底部悬浮标签栏与迷你播放胶囊 */
+const amPhonePortrait = computed(
+  () => amUiEnabled.value && !isAndroidTablet.value && !isLandscape.value,
 );
-/** 其余移动端形态（手机横屏、平板横竖屏）：侧边导航栏 */
-const modernRail = computed(() => modernUiEnabled.value && !modernPhoneDock.value);
-const modernRailCompact = computed(() => modernRail.value && !isAndroidTablet.value);
-/** 侧栏占位宽度：左 10 + 卡片 88 + 右 6，横竖屏统一（标签需放下「我喜欢的音乐」） */
-const modernRailWidth = computed(() => "104px");
+/** AM 手机横屏：左侧紧凑图标导航栏 */
+const amPhoneLandscape = computed(() => amUiEnabled.value && isPhoneLandscape.value);
+/** AM 平板（横竖屏）：左侧宽侧边栏 + 顶部搜索栏 */
+const amTablet = computed(() => amUiEnabled.value && isAndroidTablet.value);
+/** AM 手机竖屏当前是否处于主标签页 */
+const amMainTab = computed(() => isAmMainTabPath(route.path, route.query));
 
-watch(modernUiEnabled, (enabled) => {
+watch(amUiEnabled, (enabled) => {
   if (enabled) headerSearchOpen.value = false;
   else closeMobileSidebar();
 });
@@ -130,7 +137,7 @@ watch([isPlayerExpanded, settingsOpen], ([expanded, settings]) => {
 /** 悬浮底栏显隐：仅经典移动端竖屏布局、且无全屏歌曲 / 设置弹窗 / 队列浮层时显示 */
 const showFloatingNav = computed(
   () =>
-    !modernUiEnabled.value &&
+    !amUiEnabled.value &&
     !classicLandscape.value &&
     useMobileLayout.value &&
     !isPlayerExpanded.value &&
@@ -138,14 +145,15 @@ const showFloatingNav = computed(
     !status.mobileQueueOpen,
 );
 
-/** 新版底部标签栏显隐 */
-const showModernDock = computed(
+/** AM 底部悬浮标签栏与迷你播放条显隐 */
+const showAmBottomNav = computed(
   () =>
-    modernPhoneDock.value &&
+    amPhonePortrait.value &&
     !isPlayerExpanded.value &&
     !settingsOpen.value &&
     !status.mobileQueueOpen,
 );
+const showAmMiniPlayer = computed(() => showAmBottomNav.value && showPlayerBar.value);
 
 /** 路由切换动效 */
 const routeTransitionName = computed(() => {
@@ -176,6 +184,9 @@ const cachedViews = [
   "SearchPage",
   "Stats",
   "StreamingIndex",
+  "AmDiscover",
+  "AmRadio",
+  "AmLibrary",
 ];
 
 const mainContainerRef = shallowRef<HTMLElement | null>(null);
@@ -217,6 +228,8 @@ const sidebarClass = computed(() => {
  * 仅对随 main 滚动的页面生效；全高独立滚动页面（h-full）由内部列表自行留白，避免底部出现空色块。
  */
 const mainPaddingClass = computed(() => {
+  if (amPhonePortrait.value) return "";
+  if (amTablet.value && useMobileLayout.value) return "main-pad-am-tablet";
   if (!useMobileLayout.value) {
     return showPlayerBar.value && appearance.layoutMode !== "floating" ? "main-pad-pc" : "";
   }
@@ -226,6 +239,9 @@ const mainPaddingClass = computed(() => {
 
 /** 外层播放条样式 */
 const playerBarWrapperClass = computed(() => {
+  if (amTablet.value) {
+    return "fixed z-50 left-[252px] right-4 pointer-events-none";
+  }
   if (useMobileLayout.value) {
     return "fixed z-50 left-0 right-0 pointer-events-none";
   }
@@ -241,54 +257,41 @@ const playerBarWrapperClass = computed(() => {
   }
 });
 
-/** 根容器样式：新版侧栏宽度与移动端底部占位变量 */
+/** 根容器样式 */
 const mainStyle = computed(() => {
-  const style: Record<string, string> = {
+  return {
     height: "var(--page-zoom-100dvh, 100dvh)",
-  };
-  if (modernRail.value) {
-    style["--modern-rail-width"] = modernRailWidth.value;
-  }
-  if (modernUiEnabled.value && useMobileLayout.value) {
-    // 新版悬浮胶囊 dock：高 56 + 底部 8 + 安全区（见 ModernBottomNav）；侧栏模式无 dock
-    style["--phone-nav-total-height"] = modernPhoneDock.value
-      ? "calc(64px + var(--safe-area-bottom, 0px))"
-      : "var(--safe-area-bottom, 0px)";
-  }
-  return style as CSSProperties;
+    ...(amPhonePortrait.value
+      ? { "--am-bottom-space": showAmMiniPlayer.value ? "166px" : "86px" }
+      : { "--am-bottom-space": "32px" }),
+  } as CSSProperties;
 });
 
-/** 移动端播放栏动态 bottom：新版按底部标签栏 / 侧栏模式适配 */
+/** 移动端播放栏动态 bottom */
 const mobilePlayerBarStyle = computed(() => {
-  if (!useMobileLayout.value) return {};
-  if (modernUiEnabled.value) {
+  if (amTablet.value) {
     return {
-      bottom: modernPhoneDock.value
-        ? "calc(64px + var(--safe-area-bottom, 0px) + var(--phone-player-gap))"
-        : "calc(var(--safe-area-bottom, 0px) + var(--phone-player-gap))",
+      bottom: "calc(var(--safe-area-bottom, 0px) + 10px)",
       transform: "translateY(var(--android-keyboard-offset, 0px))",
     };
   }
+  if (!useMobileLayout.value) return {};
   return {
     bottom: "calc(var(--phone-nav-total-height) + var(--phone-player-gap))",
     transform: "translateY(var(--android-keyboard-offset, 0px))",
   };
 });
 
-/** 播放栏外层定位：新版侧栏模式需为左侧导航栏让位 */
-const playerBarOuterStyle = computed(() => {
-  if (!modernRail.value) return mobilePlayerBarStyle.value;
-  return {
-    ...mobilePlayerBarStyle.value,
-    // 播放栏与 #main 为兄弟节点，无法继承 #main 上的自定义属性，直接写入侧栏宽度
-    left: modernRailWidth.value,
-  } as CSSProperties;
-});
+/** 播放栏外层定位 */
+const playerBarOuterStyle = computed(() => mobilePlayerBarStyle.value);
 
 /** 内层播放条样式 */
 const playerBarInnerClass = computed(() => {
   // 禁用底部播放栏交互
   const base = isPlayerExpanded.value ? "pointer-events-none" : "pointer-events-auto";
+  if (amTablet.value) {
+    return `${base} h-20 rounded-2xl overflow-hidden shadow-xl bg-surface-panel border border-solid border-on-surface/8`;
+  }
   if (useMobileLayout.value) {
     return `${base}`;
   }
@@ -338,24 +341,27 @@ watch(isPlayerExpanded, (expanded) => {
       isPhoneLayout ? 'phone-layout' : '',
       showPlayerBar ? 'show-player' : '',
       isPlayerExpanded ? 'show-full-player opacity-0 scale-90' : '',
-      modernUiEnabled ? 'modern-shell' : '',
+      amUiEnabled ? 'am-shell' : '',
       classicLandscape ? 'classic-landscape' : '',
     ]"
   >
-    <!-- 侧边栏（PC / Android 平板显示） -->
+    <!-- 侧边栏（PC / Android 平板经典界面显示） -->
     <aside
-      v-if="usePcLayout && !modernUiEnabled"
+      v-if="usePcLayout && !amUiEnabled"
       class="shrink-0 overflow-y-auto z-10 transition-[width,margin] duration-300"
       :class="[appearance.sidebarCollapsed ? 'w-16' : 'w-60', sidebarClass]"
     >
       <SideBar />
     </aside>
 
-    <!-- 新版移动端：侧边导航栏（手机横屏 / 平板） -->
-    <ModernNavRail v-if="modernRail" :compact="modernRailCompact" />
+    <!-- AM 手机横屏：左侧紧凑图标导航栏 -->
+    <AmNavRail v-if="amPhoneLandscape" />
 
-    <!-- 手机：悬浮圆角导航面板（替代全高贴边侧边栏） -->
-    <template v-if="useMobileLayout && !modernUiEnabled">
+    <!-- AM 平板：左侧宽侧边栏 -->
+    <AmSideBar v-if="amTablet" />
+
+    <!-- 手机经典界面：悬浮圆角导航面板（替代全高贴边侧边栏） -->
+    <template v-if="useMobileLayout && !amUiEnabled">
       <Transition name="fade">
         <div
           v-if="mobileSidebarOpen"
@@ -390,61 +396,52 @@ watch(isPlayerExpanded, (expanded) => {
       </Transition>
     </template>
 
-    <!-- 新版移动端：全高侧边导航抽屉 -->
-    <template v-if="modernUiEnabled">
-      <Transition name="fade">
-        <div
-          v-if="mobileSidebarOpen"
-          class="fixed inset-0 z-60"
-          :class="liquidGlassEnabled ? 'bg-black/22' : 'bg-black/40'"
-          @click="closeMobileSidebar"
-        />
-      </Transition>
-      <Transition name="modern-drawer">
-        <aside
-          v-if="mobileSidebarOpen"
-          class="modern-nav-sheet fixed left-0 top-0 bottom-0 z-70 flex flex-col overflow-hidden rounded-r-[24px]"
-          :class="
-            liquidGlassEnabled
-              ? 'liquid-glass-popup'
-              : 'bg-surface-panel border-r border-r-solid border-r-outline-variant/20 shadow-2xl'
-          "
-          :style="{
-            width: 'min(340px, calc(var(--page-zoom-100vw, 100vw) - 56px))',
-            paddingTop: 'env(safe-area-inset-top, 0px)',
-            paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-          }"
-        >
-          <SideBar class="min-h-0 flex-1" force-expanded />
-          <SButton
-            class="absolute right-3 z-10"
-            :style="{ top: 'calc(env(safe-area-inset-top, 0px) + 14px)' }"
-            variant="tertiary"
-            circle
-            :size="36"
-            :icon-size="18"
-            :aria-label="t('common.close')"
-            @click="closeMobileSidebar"
-          >
-            <template #icon><IconLucideX /></template>
-          </SButton>
-        </aside>
-      </Transition>
-    </template>
-
     <!-- 右侧主区域 -->
     <div class="flex-1 flex flex-col min-w-0">
-      <!-- 顶部导航 -->
+      <!-- AM 平板顶部搜索栏 -->
+      <AmTabletTopBar v-if="amTablet" />
+      <!-- AM 手机横屏顶部条 -->
       <header
-        v-if="modernUiEnabled"
-        class="modern-topbar shrink-0 flex items-center px-3"
+        v-else-if="amPhoneLandscape"
+        class="shrink-0 flex items-center gap-2 px-3"
         :style="{
           height: 'calc(56px + env(safe-area-inset-top, 0px))',
           paddingTop: 'env(safe-area-inset-top, 0px)',
         }"
       >
-        <ModernHeader />
+        <button
+          type="button"
+          class="h-10 px-3.5 rounded-full inline-flex items-center gap-2 border-none bg-on-surface/8 text-on-surface-variant cursor-pointer shrink-0"
+          @click="router.push('/search')"
+        >
+          <IconLucideSearch class="size-4" />
+          <span class="text-xs">{{ t("nav.searchPlaceholder") }}</span>
+        </button>
+        <div class="flex-1 min-w-1" />
+        <MobilePlayerBar v-if="showPlayerBar" landscape />
+        <AmHeaderMenu />
       </header>
+      <!-- AM 手机竖屏：仅无自带 AM 头部的非主标签子页显示返回顶栏；歌单详情自带返回/分享/菜单头部 -->
+      <template v-else-if="amPhonePortrait">
+        <header
+          v-if="!amMainTab && route.name !== 'collection'"
+          class="shrink-0 flex items-center justify-between px-5"
+          :style="{
+            height: 'calc(58px + env(safe-area-inset-top, 0px))',
+            paddingTop: 'env(safe-area-inset-top, 0px)',
+          }"
+        >
+          <button
+            type="button"
+            class="size-11 rounded-full inline-flex items-center justify-center border-none bg-on-surface/8 text-on-surface cursor-pointer"
+            :aria-label="t('common.back')"
+            @click="router.back()"
+          >
+            <IconLucideArrowLeft class="size-5" />
+          </button>
+          <AmHeaderMenu />
+        </header>
+      </template>
       <header
         v-else
         class="shrink-0 flex items-center"
@@ -505,7 +502,7 @@ watch(isPlayerExpanded, (expanded) => {
     leave-to-class="translate-y-full"
   >
     <div
-      v-if="showPlayerBar && !classicLandscape"
+      v-if="showPlayerBar && !classicLandscape && !amPhonePortrait && !amPhoneLandscape"
       :class="playerBarWrapperClass"
       :style="playerBarOuterStyle"
     >
@@ -517,8 +514,11 @@ watch(isPlayerExpanded, (expanded) => {
 
   <!-- Vue 悬浮底栏（替代原生液态玻璃底栏） -->
   <MobileFloatingNav v-if="showFloatingNav" />
-  <!-- 新版移动端底部标签栏 -->
-  <ModernBottomNav v-if="showModernDock" :has-player="showPlayerBar" />
+  <!-- AM 手机竖屏底部悬浮标签栏与迷你播放胶囊 -->
+  <template v-if="showAmBottomNav">
+    <AmBottomNav />
+    <AmMiniPlayerBar v-if="showAmMiniPlayer" />
+  </template>
 
   <!-- 局域网页面流转角色选择：浏览器预览模式首次打开时弹出 -->
   <LanRoleChooser v-if="showRoleChooser" @choose="chooseLanRole" />
@@ -568,15 +568,8 @@ watch(isPlayerExpanded, (expanded) => {
 .landscape-tools {
   container: landscape-tools / inline-size;
 }
-.modern-shell {
-  background-image:
-    radial-gradient(120% 60% at 50% -12%, rgb(var(--s-primary) / 0.12), transparent 62%),
-    radial-gradient(90% 50% at 100% 0%, rgb(var(--s-primary) / 0.06), transparent 60%);
-}
-:global(html.dark .modern-shell) {
-  background-image:
-    radial-gradient(120% 60% at 50% -12%, rgb(var(--s-primary) / 0.2), transparent 64%),
-    radial-gradient(90% 50% at 100% 0%, rgb(var(--s-primary) / 0.1), transparent 60%);
+.main-pad-am-tablet:not(:has(> .h-full)) {
+  padding-bottom: calc(var(--safe-area-bottom, 0px) + 84px);
 }
 .main-pad-pc:not(:has(> .h-full)) {
   padding-bottom: 80px;
@@ -622,16 +615,7 @@ watch(isPlayerExpanded, (expanded) => {
   opacity: 0;
   transform: translateY(-8px) scale(0.92);
 }
-.modern-drawer-enter-active {
-  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.modern-drawer-leave-active {
-  transition: transform 0.18s cubic-bezier(0.4, 0, 1, 1);
-}
-.modern-drawer-enter-from,
-.modern-drawer-leave-to {
-  transform: translateX(-100%);
-}
+
 .fade-enter-active,
 .fade-leave-active {
   transition: opacity 0.24s ease;

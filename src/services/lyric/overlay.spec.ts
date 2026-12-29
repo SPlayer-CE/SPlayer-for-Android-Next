@@ -49,7 +49,7 @@ afterEach(() => {
 it.each(["negative", "<tt><body></body></tt>", "timeout"])(
   "10 秒后 TTML 返回 %s 时保留原歌词与当前行",
   async (data) => {
-    overlay.mockImplementationOnce(async () => {
+    overlay.mockImplementation(async () => {
       await new Promise((resolve) => setTimeout(resolve, 10000));
       if (data === "timeout") throw new Error("timeout");
       return { ok: true, data };
@@ -57,7 +57,7 @@ it.each(["negative", "<tt><body></body></tt>", "timeout"])(
     const loading = loadForTrack(null);
     await vi.advanceTimersByTimeAsync(9000);
     const media = useMediaStore();
-    expect(overlay).toHaveBeenCalledOnce();
+    expect(overlay).toHaveBeenCalledTimes(2);
     expect(media.parsedLyric.length).toBe(2);
     media.updateLyricIndex(9000);
     const lines = media.parsedLyric;

@@ -5,6 +5,7 @@ import { useSettingsStore } from "@/stores/settings";
 import { watchLyricPreference } from "@/services/lyric/loader";
 import {
   applyLyricLanguages,
+  applyTimestampOffset,
   extractLyricAuthors,
   normalizeLyricLines,
   parseLyric,
@@ -233,6 +234,7 @@ export const useMediaStore = defineStore("media", () => {
           },
         );
         nextLines = applyLyricExclude(result.lines, track.value);
+        if (source.timeShiftMs) applyTimestampOffset(nextLines, source.timeShiftMs);
         normalizeLyricLines(nextLines);
         // Fuck Mode
         if (settings.preset.uncensorProfanity) {

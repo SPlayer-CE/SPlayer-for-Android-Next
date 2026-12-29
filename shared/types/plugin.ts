@@ -134,6 +134,8 @@ export interface PluginManifest {
   hash: string;
   /** 更新检查地址（来自 @updateUrl，指向 raw .js）；宿主拉取后读其 @version 与本地比对 */
   updateUrl?: string;
+  /** 安装渠道：市场安装或手动导入；缺省按市场渠道策略核对（兼容旧版本已装插件） */
+  installSource?: "market" | "manual";
   /** 更新说明（来自 @changelog）；检查到新版时取远端这一份展示在卡片上 */
   changelog?: string;
   /** 安装时间戳（ms） */

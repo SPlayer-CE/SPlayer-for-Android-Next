@@ -36,6 +36,16 @@ const playerCategory: SettingCategory = {
           defaultValue: "current",
         },
         {
+          key: "songListPlayBehavior",
+          type: "select",
+          binding: { store: "settings", path: "player.songListPlayBehavior" },
+          options: [
+            { value: "current", labelKey: "settings.songListPlayBehavior.current" },
+            { value: "all", labelKey: "settings.songListPlayBehavior.all" },
+          ],
+          defaultValue: "all",
+        },
+        {
           key: "fadeEnabled",
           type: "switch",
           platform: "desktop",
