@@ -992,6 +992,49 @@ describe("[M1/M2/M7/M8/S1] KG 音质去重、降档语义、分页上限、刷�
     expect(trialRes.data).toMatchObject({ isTrial: true, isFallback: true });
   });
 
+  it("[回归] KG 上游 status=1/priv_status=1 的完整流不因搜索时长元数据偏大被误判为试听", async () => {
+    saveSessionCookies("kugou", {
+      userid: "12345",
+      token: "kg_tok",
+      dfid: "dfid_1",
+      tokenRefreshAt: String(Date.now()),
+    });
+    vi.mocked(nodeHttpRequest).mockImplementation(async (url) => {
+      const parsed = new URL(url);
+      const quality = parsed.searchParams.get("quality");
+      // 模拟真机：flac/320 仅回 60s 试听片段，128 档回 status=1/priv_status=1 完整流但 timeLength=235s（搜索元数据 309s）
+      if (quality === "flac" || quality === "320") {
+        return makeJsonResponse({
+          status: 1,
+          error_code: 0,
+          data: {
+            status: 2,
+            priv_status: 0,
+            hash_offset: { start_ms: 0, end_ms: 60000 },
+            url: "https://cdn.kugou.test/preview60s.mp3",
+          },
+        });
+      }
+      return makeJsonResponse({
+        status: 1,
+        error_code: 0,
+        data: {
+          status: 1,
+          priv_status: 1,
+          timeLength: 235,
+          url: "https://cdn.kugou.test/full235s.mp3",
+        },
+      });
+    });
+    const res = (await kgSongUrl({
+      hash: "10e80d97ae5dbf6f13108c3c7fdfda9b",
+      level: "lossless",
+      durationMs: 309000,
+    })) as { code: number; data?: { url?: string; isTrial?: boolean } };
+    expect(res.code).toBe(200);
+    expect(res.data).toMatchObject({ url: "https://cdn.kugou.test/full235s.mp3", isTrial: false });
+  });
+
   it("[M2] fetchAllPages 具备 maxPages 上限防止无限分页", async () => {
     let called = 0;
     const result = await fetchAllPages(

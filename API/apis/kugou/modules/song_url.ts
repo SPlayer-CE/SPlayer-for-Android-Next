@@ -63,6 +63,7 @@ interface PlaybackData {
   timelength?: number | string;
   duration_ms?: number | string;
   timeLength?: number | string;
+  status?: number | string;
 }
 
 interface PlaybackResponse extends PlaybackData {
@@ -77,16 +78,22 @@ const isTrialStream = (data: PlaybackData, trackDurationMs: number): boolean => 
   const endMs = Number(data.hash_offset?.end_ms);
   const endByte = Number(data.hash_offset?.end_byte);
   const fileSize = Number(data.fileSize ?? data.filesize);
-  return (
+  const explicitTrial =
     [data.isFreePart, data.IsFreePart, data.is_free_part].some(
       (flag) => String(flag) === "1" || flag === true || flag === "true",
     ) ||
     data.priv_status === 0 ||
-    data.priv_status === "0" ||
+    data.priv_status === "0";
+  if (explicitTrial) return true;
+  if (
     (endByte > 0 && endByte + 1024 < fileSize) ||
-    (endMs > 0 && endMs + 4000 < (durationMs || trackDurationMs)) ||
-    (durationMs > 0 && durationMs + 4000 < trackDurationMs)
-  );
+    (endMs > 0 && endMs + 4000 < (durationMs || trackDurationMs))
+  ) {
+    return true;
+  }
+  // 上游明确返回完整流（status=1 或已授权 priv_status）时，不再因搜索元数据时长与音源实际长度差异误判为试听
+  if (Number(data.status) === 1 || Number(data.priv_status) > 0) return false;
+  return durationMs > 0 && durationMs + 4000 < trackDurationMs;
 };
 
 const fetchLiteQualityOptions = async (
