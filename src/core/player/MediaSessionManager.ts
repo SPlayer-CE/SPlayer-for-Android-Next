@@ -16,7 +16,6 @@ import bridge, { isAndroidNative } from "@/services/bridge";
 import { isLanSyncReceiver } from "@/composables/useLanSyncRole";
 import { isApplyingRemoteState } from "@/composables/lanSyncRemote";
 import { ownsTogetherPlayback } from "@/services/togetherSession";
-import { withNeteasePlaybackQuality } from "@/utils/quality";
 
 /** 平台 → 插件源名（对齐 audioSource.PLATFORM_TO_PLUGIN_SOURCE） */
 const PLUGIN_SOURCE_BY_PLATFORM: Record<string, string> = {
@@ -85,6 +84,8 @@ export interface AndroidNativeCustomActionEvent {
   album?: string;
   coverUrl?: string;
   durationMs?: number;
+  /** 原生播放代次（切歌或重载递增），用于拦截滞后的解码音质事件 */
+  playbackGeneration?: number;
 }
 
 /** 队列中单首曲目的原生 payload */
@@ -139,6 +140,35 @@ class MediaSessionManager {
   private customActionUnsubscribe: (() => void) | null = null;
   private queueWatchStop: (() => void) | null = null;
   private notificationPrefsWatchStop: (() => void) | null = null;
+  private playbackPrefsWatchStop: (() => void) | null = null;
+  private playerModulePromise: Promise<typeof import("@/core/player")> | null = null;
+  /** 同曲重载（切音质等）待确认曲目键：收到对应 trackChanged 时跳过重复历史记录与歌词重载 */
+  private pendingReloadTrackKey: string | null = null;
+
+  /** 标记下一次原生 trackChanged 为同曲重载 */
+  public markPendingReloadTrack(track: Pick<Track, "source" | "id">): void {
+    this.pendingReloadTrackKey = `${track.source}:${track.id}`;
+  }
+
+  /** 清空同曲重载标记 */
+  public clearPendingReloadTrack(): void {
+    this.pendingReloadTrackKey = null;
+  }
+
+  /** 消费同曲重载标记；命中同一曲目返回 true，其他情况一律清空并返回 false */
+  private consumePendingReloadTrack(track: Pick<Track, "source" | "id">): boolean {
+    const matched = this.pendingReloadTrackKey === `${track.source}:${track.id}`;
+    this.pendingReloadTrackKey = null;
+    return matched;
+  }
+
+  /** 懒加载并缓存 player 模块，仅对需要调 player 的控制动作使用，避免阻塞 trackChanged 同步派发 */
+  private getPlayerModule(): Promise<typeof import("@/core/player")> {
+    if (!this.playerModulePromise) {
+      this.playerModulePromise = import("@/core/player");
+    }
+    return this.playerModulePromise;
+  }
 
   /** 初始化媒体会话：注册 customAction 监听 + 队列变更自动推送 + 同步 API 上下文 */
   public init(): void {
@@ -175,6 +205,25 @@ class MediaSessionManager {
       );
     }
 
+    // 在线音质/试听/歌曲缓存开关变更后即时同步原生，避免设置页改音质后队列仍沿用旧档位
+    if (!this.playbackPrefsWatchStop) {
+      const settings = useSettingsStore();
+      this.playbackPrefsWatchStop = watch(
+        () =>
+          [
+            settings.player.songLevel,
+            settings.player.allowTrialPlay,
+            settings.system.cache?.songCache?.enabled,
+          ] as const,
+        ([nextLevel], prev) => {
+          if (prev && nextLevel !== prev[0]) {
+            useStatusStore().currentSource = null;
+          }
+          void this.syncAndroidApiContext(false);
+        },
+      );
+    }
+
     // 同步 API 上下文
     void this.syncAndroidApiContext();
   }
@@ -193,6 +242,11 @@ class MediaSessionManager {
       this.notificationPrefsWatchStop();
       this.notificationPrefsWatchStop = null;
     }
+    if (this.playbackPrefsWatchStop) {
+      this.playbackPrefsWatchStop();
+      this.playbackPrefsWatchStop = null;
+    }
+    this.pendingReloadTrackKey = null;
     if (queuePushTimer !== undefined) {
       window.clearTimeout(queuePushTimer);
       queuePushTimer = undefined;
@@ -223,26 +277,27 @@ class MediaSessionManager {
     }, QUEUE_PUSH_DEBOUNCE_MS);
   }
 
-  /** 处理原生 customAction 事件 */
-  private handleCustomAction = async (event: AndroidNativeCustomActionEvent): Promise<void> => {
-    // 延迟导入避免循环依赖
-    const player = await import("@/core/player");
+  /** 处理原生 customAction 事件（trackChanged 同步派发，避免与 audioFormatChanged 异步交错） */
+  private handleCustomAction = (event: AndroidNativeCustomActionEvent): void => {
     switch (event.action) {
       case "next":
-        void player.nextTrack();
+        void this.getPlayerModule().then((player) => player.nextTrack());
         break;
       case "previous":
-        void player.prevTrack();
+        void this.getPlayerModule().then((player) => player.prevTrack());
         break;
       case "play":
-        void player.play();
+        void this.getPlayerModule().then((player) => player.play());
         break;
       case "pause":
-        void player.pause();
+        void this.getPlayerModule().then((player) => player.pause());
         break;
       case "seek":
         // 房间模式下系统媒体控件的进度跳转：先同步房间，再由房间指令回到本机
-        if (typeof event.positionMs === "number") void player.seek(event.positionMs);
+        if (typeof event.positionMs === "number") {
+          const positionMs = event.positionMs;
+          void this.getPlayerModule().then((player) => player.seek(positionMs));
+        }
         break;
       case "trackChanged":
         if (typeof event.playListIndex === "number" && event.playListIndex >= 0) {
@@ -252,6 +307,7 @@ class MediaSessionManager {
             event.source,
             event.url,
             event.preload === true,
+            event.playbackGeneration,
           );
         } else if (useStatusStore().fmMode && typeof event.songId === "number") {
           void this.applyNativeFmTrackChanged(event);
@@ -509,6 +565,7 @@ class MediaSessionManager {
     _source?: "auto" | "next" | "previous" | "index" | "fm",
     sourceUrl?: string,
     preload = false,
+    playbackGeneration?: number,
   ): Promise<void> {
     if (!isAndroidNative) return;
     // 接收端禁止原生自治切歌：从设备只跟随主机广播的曲目，否则会与主机产生双跳
@@ -516,20 +573,33 @@ class MediaSessionManager {
 
     const status = useStatusStore();
     const media = useMediaStore();
+    if (
+      typeof playbackGeneration === "number" &&
+      Number.isFinite(playbackGeneration) &&
+      media.playbackGeneration !== undefined &&
+      playbackGeneration < media.playbackGeneration
+    ) {
+      return;
+    }
+
     const list = queueStore.queue.value;
 
     if (playListIndex < 0 || playListIndex >= list.length) {
       console.warn("[MediaSession] applyNativeTrackChanged: playListIndex 越界", { playListIndex });
       // 终局无曲可跟：原生不会再发事件，这里复位否则前端永久转圈
+      this.clearPendingReloadTrack();
       status.trackLoading = false;
       return;
     }
 
     const nextTrack = list[playListIndex];
     if (!nextTrack) {
+      this.clearPendingReloadTrack();
       status.trackLoading = false;
       return;
     }
+
+    const isSameTrackReload = this.consumePendingReloadTrack(nextTrack);
 
     // 同步 playIndex
     status.playIndex = playListIndex;
@@ -546,18 +616,16 @@ class MediaSessionManager {
       }
     }
 
-    // 更新 UI：设置 track 并刷新元数据
-    const playbackTrack = withNeteasePlaybackQuality(
-      nextTrack,
-      useSettingsStore().player.songLevel,
-    );
-    media.setTrack(playbackTrack);
+    // 更新 UI：设置 track 并刷新元数据（消费先到的 pendingDecodedQuality，否则由 audioFormatChanged 回填）
+    media.setTrack(nextTrack, { playbackGeneration });
     // Android 分支不经 loadTrack 的历史记录点，这里补记播放历史（对齐桌面行为）；
-    // 预载只装载未发声，不算一次播放
-    if (!preload) void useHistoryStore().record(playbackTrack);
+    // 预载只装载未发声、同曲重载音质也不重复记历史与重载歌词
+    if (!preload && !isSameTrackReload) void useHistoryStore().record(nextTrack);
     // 切歌时重置歌词状态并重新加载，避免残留上一首歌词
-    lyricLoader.beginLoad();
-    void lyricLoader.loadForTrack(null);
+    if (!isSameTrackReload) {
+      lyricLoader.beginLoad();
+      void lyricLoader.loadForTrack(null);
+    }
     await this.updateMetadata();
   }
 
@@ -583,6 +651,15 @@ class MediaSessionManager {
       }
     }
 
+    if (
+      typeof event.playbackGeneration === "number" &&
+      Number.isFinite(event.playbackGeneration) &&
+      media.playbackGeneration !== undefined &&
+      event.playbackGeneration < media.playbackGeneration
+    ) {
+      return;
+    }
+
     if (event.url) status.currentSource = event.url;
     status.trackLoading = false;
 
@@ -598,23 +675,22 @@ class MediaSessionManager {
           cover: event.coverUrl,
           duration: event.durationMs ?? 0,
         };
-        const playbackFallback = withNeteasePlaybackQuality(
-          fallback,
-          useSettingsStore().player.songLevel,
-        );
-        media.setTrack(playbackFallback);
-        void useHistoryStore().record(playbackFallback);
+        const isSameTrackReload = this.consumePendingReloadTrack(fallback);
+        media.setTrack(fallback, { playbackGeneration: event.playbackGeneration });
+        if (!isSameTrackReload && event.preload !== true) void useHistoryStore().record(fallback);
         await this.updateMetadata();
       }
       return;
     }
 
-    const playbackTrack = withNeteasePlaybackQuality(track, useSettingsStore().player.songLevel);
-    media.setTrack(playbackTrack);
+    const isSameTrackReload = this.consumePendingReloadTrack(track);
+    media.setTrack(track, { playbackGeneration: event.playbackGeneration });
     // Android 分支不经 loadTrack 的历史记录点，这里补记播放历史（对齐桌面行为）
-    void useHistoryStore().record(playbackTrack);
-    lyricLoader.beginLoad();
-    void lyricLoader.loadForTrack(null);
+    if (!isSameTrackReload && event.preload !== true) void useHistoryStore().record(track);
+    if (!isSameTrackReload) {
+      lyricLoader.beginLoad();
+      void lyricLoader.loadForTrack(null);
+    }
     await this.updateMetadata();
   }
 

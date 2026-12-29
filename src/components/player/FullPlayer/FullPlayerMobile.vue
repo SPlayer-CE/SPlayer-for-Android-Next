@@ -14,7 +14,7 @@ import { usePlaylistPicker } from "@/composables/usePlaylistPicker";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import * as player from "@/core/player";
 import { formatTime } from "@/utils/time";
-import { getQualityLabel } from "@/utils/quality";
+import { usePlaybackQuality } from "@/components/player/usePlaybackQuality";
 import { getValidArtists } from "@shared/utils/track";
 import { isAndroid, isAndroidNative, isAndroidPreview, resolveCoverUrl } from "@/services/bridge";
 
@@ -139,7 +139,9 @@ const isPadPortrait = computed(() => isAndroidTablet.value && isPortrait.value);
 const enableWordBlockSegmentation = computed(() => isAndroidPhone.value && isPortrait.value);
 /** 歌词底部排除区高度：与 .lyric-floating-controls 使用同一尺寸，避免底栏区域和歌词预留高度脱节。 */
 const lyricBottomExclusionPx = computed(() => Math.max(260, Math.min(320, height.value * 0.3)));
-const qualityLabel = computed(() => getQualityLabel(media.detail?.quality ?? media.track?.quality));
+const { qualityLabel, currentLevel: qualityLevel } = usePlaybackQuality(
+  computed(() => media.track),
+);
 const hasTrack = computed(() => Boolean(media.track));
 const volumePercent = computed(() => Math.round(status.volume * 100));
 const landscapeQueueBadgeText = computed(() =>
@@ -2086,7 +2088,7 @@ watch(
           />
           <div class="lyric-floating-time-row">
             <span>{{ formatTime(position) }}</span>
-            <span class="lyric-floating-quality">{{ qualityLabel }}</span>
+            <span v-if="qualityLevel" class="lyric-floating-quality">{{ qualityLabel }}</span>
             <span>-{{ formatTime(Math.max(duration - position, 0)) }}</span>
           </div>
         </div>

@@ -105,7 +105,7 @@ describe("酷狗音源试听片段处理", () => {
     expect(result?.cacheRequest).toBeTypeOf("function");
     await result?.cacheRequest?.();
     expect(mocks.songFetch).toHaveBeenCalledWith(
-      `o:kugou:${track.id}:${track.extId}:hq`,
+      `o:kugou:v2:${track.id}:${track.extId ?? ""}:${track.album?.id ?? ""}:hq`,
       "kugou",
       "https://kg.test/full.mp3",
     );

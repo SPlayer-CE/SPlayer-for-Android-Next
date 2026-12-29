@@ -10,6 +10,7 @@ import * as player from "@/core/player";
 import { volumeGainToPosition, volumePositionToGain } from "@/utils/volume";
 import { getValidArtists } from "@shared/utils/track";
 import { getQualityLabel, isLosslessQuality } from "@/utils/quality";
+import { usePlaybackQuality } from "@/components/player/usePlaybackQuality";
 import { usePlaylistPicker } from "@/composables/usePlaylistPicker";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import QuickActionsMenu from "@/components/player/QuickActionsMenu.vue";
@@ -61,7 +62,7 @@ const goToArtist = (artist: Artist): void => {
   if (navigateToResource(artistTarget(artist))) setPlayerExpanded(false);
 };
 
-const quality = computed(() => media.detail?.quality ?? displayTrack.value?.quality);
+const { quality } = usePlaybackQuality(displayTrack);
 
 const volumePosition = computed(() => volumeGainToPosition(status.volume));
 

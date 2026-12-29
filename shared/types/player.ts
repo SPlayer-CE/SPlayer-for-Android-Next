@@ -221,6 +221,11 @@ export type PlayerEvent =
   | { type: "toggleLike" }
   /** data 为双声道 FftData（PC 主进程）或单声道数组（Android 桥），lowFreq 仅 Android 原生推送 */
   | { type: "fftData"; data: FftData | number[]; lowFreq?: number }
+  /** Android 原生 Media3 实际解码音频格式变更事件 */
+  | {
+      type: "audioFormatChanged";
+      data: { quality: AudioQuality; trackKey?: string; playbackGeneration?: number };
+    }
   | { type: "error"; error: string }
   | { type: "deviceChanged"; data: { defaultDevice: string | null } };
 

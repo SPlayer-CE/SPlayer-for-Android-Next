@@ -13,7 +13,7 @@ import { usePlaylistPicker } from "@/composables/usePlaylistPicker";
 import { useFloatingPlayerBar } from "@/composables/useFloatingPlayerBar";
 import { formatTime } from "@/utils/time";
 import { formatFileSize } from "@/utils/format";
-import { isLosslessQuality, getQualityLabel } from "@/utils/quality";
+import { isLosslessQuality, getQualityLabel, getQualityLevel } from "@/utils/quality";
 import { navigateToAlbum, navigateToArtist } from "@/utils/navigate";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import { useTogetherStore } from "@/stores/together";
@@ -812,7 +812,11 @@ defineExpose({
                     ]"
                   >
                     <span
-                      v-if="item.quality && !settings.preset.hideQualityTag"
+                      v-if="
+                        item.quality &&
+                        getQualityLevel(item.quality) &&
+                        !settings.preset.hideQualityTag
+                      "
                       class="shrink-0 px-1 rounded text-[10px] leading-[18px] font-bold border border-solid"
                       :class="
                         isLosslessQuality(item.quality)

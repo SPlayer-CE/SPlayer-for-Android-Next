@@ -1,6 +1,6 @@
-import type { AudioQuality, Track, TrackSource } from "@shared/types/player";
+import type { Track, TrackSource } from "@shared/types/player";
 import type { Platform } from "@shared/types/platform";
-import { getNeteasePlaybackQuality, type QualityLevel } from "@/utils/quality";
+import type { QualityLevel } from "@/utils/quality";
 import { useStreamingStore } from "@/stores/streaming";
 import { useSettingsStore } from "@/stores/settings";
 import { usePluginsStore } from "@/stores/plugins";
@@ -52,7 +52,10 @@ const cacheKeyForTrack = (track: Track, songLevel: QualityLevel): string | null 
     return `s:${track.serverId}:${track.originalId}:`;
   }
   if (track.source === "kugou" && track.id) {
-    return `o:kugou:${track.id}:${track.extId ?? ""}:${songLevel}`;
+    return `o:kugou:v2:${track.id}:${track.extId ?? ""}:${track.album?.id ?? ""}:${songLevel}`;
+  }
+  if (track.source === "qqmusic" && track.id) {
+    return `o:qqmusic:v2:${track.id}:${track.mediaId ?? ""}:${songLevel}`;
   }
   if (isOnlinePlatform(track.source) && track.id) {
     return `o:${track.source}:${track.id}:${songLevel}`;
@@ -66,6 +69,7 @@ export type OnlineResolveResult =
       ok: true;
       url: string;
       isTrial: boolean;
+      isFallback?: boolean;
       provider: "official" | "plugin" | "trial";
       pluginId?: string;
     }
@@ -175,8 +179,17 @@ export const resolveByPlugin = async (
   return fail(ErrorCode.URL_RESOLVE_FAILED);
 };
 
+/** 判断解析结果是否属于音质降档：优先采用后端返回的明确布尔值，缺省时回退比较档位。 */
+const resolveFallbackFlag = (
+  res: { isFallback?: unknown; level?: unknown },
+  requestedLevel: QualityLevel,
+): boolean =>
+  typeof res.isFallback === "boolean"
+    ? res.isFallback
+    : typeof res.level === "string" && res.level.length > 0 && res.level !== requestedLevel;
+
 /**
- * 解析在线音频?URL
+ * 解析在线音频源 URL
  * @param track - 要解析的 track
  * @param songLevel - 在线歌曲音质档位（仅内置官方接口生效）
  */
@@ -198,7 +211,16 @@ const resolveOnlineUrl = async (
       if (!resolved.available) {
         officialErrorCode = resolved.errorCode;
       } else if (!resolved.isTrial) {
-        return { ok: true, url: resolved.url, isTrial: false, provider: "official" };
+        return {
+          ok: true,
+          url: resolved.url,
+          isTrial: false,
+          isFallback: resolveFallbackFlag(
+            resolved as { isFallback?: unknown; level?: unknown },
+            songLevel,
+          ),
+          provider: "official",
+        };
       } else {
         trialUrl = resolved.url;
       }
@@ -211,7 +233,13 @@ const resolveOnlineUrl = async (
     try {
       const resolved = await resolveQQMusicUrl(track, songLevel);
       if (resolved.available) {
-        return { ok: true, url: resolved.url, isTrial: false, provider: "official" };
+        return {
+          ok: true,
+          url: resolved.url,
+          isTrial: false,
+          isFallback: resolveFallbackFlag(resolved, songLevel),
+          provider: "official",
+        };
       }
       officialErrorCode = resolved.errorCode;
     } catch (err) {
@@ -225,7 +253,13 @@ const resolveOnlineUrl = async (
       if (!resolved.available) {
         officialErrorCode = resolved.errorCode;
       } else if (!resolved.isTrial) {
-        return { ok: true, url: resolved.url, isTrial: false, provider: "official" };
+        return {
+          ok: true,
+          url: resolved.url,
+          isTrial: false,
+          isFallback: resolveFallbackFlag(resolved, songLevel),
+          provider: "official",
+        };
       } else {
         trialUrl = resolved.url;
       }
@@ -253,7 +287,6 @@ export interface ResolvedTrackSource {
   fromCache: boolean;
   provider: "local" | "cache" | "streaming" | "official" | "plugin" | "trial";
   pluginId?: string;
-  playbackQuality?: AudioQuality;
   cacheRequest?: () => Promise<void>;
 }
 
@@ -283,8 +316,6 @@ export const resolveTrackSource = async (
   }
   const settings = useSettingsStore();
   const songLevel = settings.player.songLevel;
-  const playbackQuality =
-    track.source === "netease" ? getNeteasePlaybackQuality(songLevel) : undefined;
   const cacheKey = cacheKeyForTrack(track, songLevel);
   const cacheEnabled = settings.system.cache?.songCache?.enabled === true && cacheKey !== null;
   if (cacheEnabled) {
@@ -294,7 +325,6 @@ export const resolveTrackSource = async (
         source: normalizeNeteaseMediaUrl(cached) ?? cached,
         fromCache: true,
         provider: "cache",
-        playbackQuality,
       };
     }
   }
@@ -346,9 +376,10 @@ export const resolveTrackSource = async (
         fromCache: false,
         provider: resolved.provider,
         pluginId: resolved.pluginId,
-        playbackQuality,
       };
-      if (cacheEnabled && !resolved.isTrial) {
+      const unverifiedPlugin =
+        resolved.provider === "plugin" && (track.source === "qqmusic" || track.source === "kugou");
+      if (cacheEnabled && !resolved.isTrial && !resolved.isFallback && !unverifiedPlugin) {
         result.cacheRequest = async () => {
           void bridge.cache.song.fetch(cacheKey, track.source, url).catch(() => {});
         };

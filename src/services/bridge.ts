@@ -6,6 +6,7 @@
  * - Android：路由到嵌入式本地 API（fetch）或 Capacitor 原生插件
  */
 
+import { androidPlayerState } from "./androidPlayback";
 import type {
   ConfigApi,
   SystemConfig,
@@ -48,6 +49,7 @@ import type {
   PlayerStatus,
   PlayerState,
   AudioDevice,
+  AudioQuality,
   PlayerEvent,
   LoadResult,
   Track,
@@ -2225,15 +2227,7 @@ const bridge = {
 
       const onPlaybackStateChanged = (data: unknown) => {
         const state = data as Record<string, unknown>;
-        const playing = Boolean(state.playing);
-        const paused = Boolean(state.paused);
-        const buffering = Boolean(state.buffering);
-        const ready = Boolean(state.ready);
-        let playerState: "playing" | "paused" | "loading" | "idle" = "idle";
-        if (buffering) playerState = "loading";
-        else if (playing) playerState = "playing";
-        else if (paused && ready) playerState = "paused";
-        else if (paused) playerState = "idle";
+        const playerState = androidPlayerState(state);
         callback({
           type: "status",
           data: {
@@ -2275,6 +2269,26 @@ const bridge = {
         console.warn(`[bridge:android] diagnostic ${String(payload.tag ?? "")}`, payload.message);
       };
 
+      const onAudioFormatChanged = (data: unknown) => {
+        const payload = data as Record<string, unknown>;
+        const codec = typeof payload.codec === "string" ? payload.codec : "";
+        if (!codec) return;
+        const quality: AudioQuality = {
+          codec,
+          sampleRate: Number(payload.sampleRate ?? 0),
+          bitsPerSample: Number(payload.bitsPerSample ?? 0),
+          bitRate: Number(payload.bitRate ?? 0),
+          channels: Number(payload.channels ?? 2),
+        };
+        const trackKey = typeof payload.trackKey === "string" ? payload.trackKey : undefined;
+        const playbackGeneration =
+          typeof payload.playbackGeneration === "number" &&
+          Number.isFinite(payload.playbackGeneration)
+            ? payload.playbackGeneration
+            : undefined;
+        callback({ type: "audioFormatChanged", data: { quality, trackKey, playbackGeneration } });
+      };
+
       const onVisualizerData = (data: unknown) => {
         const payload = data as Record<string, unknown>;
         const fftB64 = payload.fftB64 as string;
@@ -2304,6 +2318,7 @@ const bridge = {
           const p4 = await plugin.addListener("error", onError);
           const p5 = await plugin.addListener("visualizerData", onVisualizerData);
           const p6 = await plugin.addListener("diagnosticLog", onDiagnosticLog);
+          const p7 = await plugin.addListener("audioFormatChanged", onAudioFormatChanged);
           listeners.push(
             Promise.resolve(p1),
             Promise.resolve(p2),
@@ -2311,6 +2326,7 @@ const bridge = {
             Promise.resolve(p4),
             Promise.resolve(p5),
             Promise.resolve(p6),
+            Promise.resolve(p7),
           );
           console.info("[bridge:android] player listeners registered");
         } catch (error) {

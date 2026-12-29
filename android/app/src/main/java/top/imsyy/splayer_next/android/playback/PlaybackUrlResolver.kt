@@ -15,6 +15,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import org.json.JSONObject
 import top.imsyy.splayer_next.android.cache.SongCacheFetcher
 
@@ -40,9 +41,14 @@ class PlaybackUrlResolver(
     private const val CONNECT_TIMEOUT_MS = 8000
     private const val READ_TIMEOUT_MS = 8000
 
+    /** 辅助平台官方接口（QM / KG）可能触发多档探测或代理跳转，读超时放宽到 25s。 */
+    private const val PLATFORM_OFFICIAL_READ_TIMEOUT_MS = 25_000
+
     /** 插件沙箱解析耗时不可控（脚本内多次上游请求），读超时放宽到 30s。 */
     private const val PLUGIN_READ_TIMEOUT_MS = 30000
     private const val CACHE_SIZE = 64
+    private const val HEX_HASH_LENGTH = 32
+    private val HEX_HASH_REGEX = Regex("^[0-9a-fA-F]{32}$")
 
     /** 失败 songId 短期负缓存窗口（毫秒）：跨多次 prefetch 周期同一首失败时避免持续打上游 /song/url 接口。 */
     private const val NEGATIVE_CACHE_TTL_MS = 30_000L
@@ -250,6 +256,11 @@ class PlaybackUrlResolver(
   @Volatile
   private var pluginSources: Map<String, List<String>> = emptyMap()
 
+  /** 上下文代际：每次音质/账号/插件/缓存上下文失效时递增，丢弃旧代际的在途预解析结果。 */
+  private val contextGeneration = AtomicLong(0L)
+
+  fun currentSongLevelRaw(): String = songLevelRaw
+
   @Synchronized
   fun updateContext(
     baseUrl: String?,
@@ -260,7 +271,8 @@ class PlaybackUrlResolver(
     playSongDemoState: Boolean,
     songCacheEnabledState: Boolean,
     pluginSourcesState: Map<String, List<String>>,
-  ) {
+    force: Boolean = false,
+  ): Boolean {
     val newBaseUrl = baseUrl?.trim() ?: ""
     val newCookie = cookieValue?.trim() ?: ""
     val newLevel = normalizeLevel(if (!level.isNullOrEmpty()) level else this.songLevel, disableAiAudioState)
@@ -269,6 +281,7 @@ class PlaybackUrlResolver(
     // 任一上下文变化都要清缓存：
     // - level 变 → URL 文件/码率/endpoint 不同；rawLevel 变 → 缓存 key 不同
     // - cookie 变 → 换账号，旧账号缓存的 VIP URL / 失败记录都不再适用
+    // - force → QM / KG 等辅助平台登录态或版本切换时主动失效缓存
     // - baseUrl 变 → embedded API 地址变更（极罕见），缓存失效
     // - songCacheEnabled / pluginSources 变 → 回退链可用性变化
     val contextChanged =
@@ -290,13 +303,19 @@ class PlaybackUrlResolver(
     this.songCacheEnabled = songCacheEnabledState
     this.pluginSources = pluginSourcesState
 
-    if (contextChanged) {
+    val invalidated = force || contextChanged
+    if (invalidated) {
+      contextGeneration.incrementAndGet()
       synchronized(cacheLock) {
         cache.clear()
         negativeCache.clear()
         downloadCache.clear()
       }
+      synchronized(inFlight) {
+        inFlight.clear()
+      }
     }
+    return invalidated
   }
 
   fun clear(songId: Long) {
@@ -325,6 +344,31 @@ class PlaybackUrlResolver(
     }
   }
 
+  /** 清除指定曲目的解析缓存（支持 NCM / QM / KG） */
+  fun clear(track: PlaybackQueue.Track?) {
+    if (track == null) return
+    if (track.source == "netease" && track.songId > 0) {
+      clear(track.songId)
+      return
+    }
+    if (track.source.isEmpty() || track.sourceId.isEmpty()) return
+    val prefix = "o:${track.source}:v2:${track.sourceId}:"
+    synchronized(cacheLock) {
+      val cacheIterator = cache.entries.iterator()
+      while (cacheIterator.hasNext()) {
+        if (cacheIterator.next().key.startsWith(prefix)) {
+          cacheIterator.remove()
+        }
+      }
+      val negativeIterator = negativeCache.entries.iterator()
+      while (negativeIterator.hasNext()) {
+        if (negativeIterator.next().key.startsWith(prefix)) {
+          negativeIterator.remove()
+        }
+      }
+    }
+  }
+
   /** 刷新失效直链：清缓存后走一遍下载 → 播放回退链，拒用与原失效链接相同的地址。 */
   internal fun refreshExpiredUrl(
     songId: Long,
@@ -333,6 +377,26 @@ class PlaybackUrlResolver(
     clear(songId)
     return resolveDownloadUrlSync(songId, usePlayback = false, expiredUrl = expiredUrl)?.url
   }
+
+  /** 刷新任意在线平台曲目（NCM / QM / KG）的失效直链，拒用原失效地址。 */
+  internal fun refreshExpiredUrl(
+    track: PlaybackQueue.Track,
+    expiredUrl: String,
+  ): String? {
+    if (track.source == "netease" && track.songId > 0) {
+      return refreshExpiredUrl(track.songId, expiredUrl)
+    }
+    if (track.source != "qqmusic" && track.source != "kugou") return null
+    clear(track)
+    val outcome = resolvePlatformOfficialTrack(track, expiredUrl)
+    return outcome.resolvedUrl ?: outcome.trialUrl?.takeIf { playSongDemo }
+  }
+
+  /** 下载接口单次查询结果，附带是否降档标记，防止降档直链污染高档下载缓存。 */
+  private class DownloadFetchOutcome(
+    val result: DownloadUrlResult,
+    val isFallback: Boolean,
+  )
 
   /**
    * 阻塞解析下载 URL，对齐 PC 端 [resolveNeteaseDownloadUrl] 流程：
@@ -350,10 +414,12 @@ class PlaybackUrlResolver(
     expiredUrl: String? = null,
   ): DownloadUrlResult? {
     if (songId <= 0) return null
+    val generation: Long
     val level: String
     val baseUrl: String
     val cookieValue: String
     synchronized(this) {
+      generation = contextGeneration.get()
       level = normalizeLevel(songLevel, disableAiAudio)
       baseUrl = apiBaseUrl
       cookieValue = cookie
@@ -370,27 +436,34 @@ class PlaybackUrlResolver(
 
     // 1. 官方下载接口
     if (!usePlayback) {
-      val downloadResult = fetchDownloadUrl(baseUrl, cookieValue, songId, level)
-      if (downloadResult != null && downloadResult.url != expiredUrl) {
-        synchronized(cacheLock) {
-          downloadCache[dlCacheKey] = downloadResult
+      val downloadOutcome = fetchDownloadUrl(baseUrl, cookieValue, songId, level)
+      if (contextGeneration.get() != generation) return null
+      if (downloadOutcome != null && downloadOutcome.result.url != expiredUrl) {
+        if (!downloadOutcome.isFallback) {
+          synchronized(cacheLock) {
+            if (contextGeneration.get() == generation) {
+              downloadCache[dlCacheKey] = downloadOutcome.result
+            }
+          }
         }
-        return downloadResult
+        return downloadOutcome.result
       }
     }
 
     // 2. 回落播放接口（复用 resolveSyncInternal 的完整回落链，同时过滤刚失效的直链）
-    val playUrl = resolveSyncInternal(songId, expiredUrl).resolvedUrl
-    if (playUrl != null) {
-      // 播放接口不返回格式/体积，仅 URL
-      val result = DownloadUrlResult(url = playUrl)
+    val playOutcome = resolveSyncInternal(songId, expiredUrl)
+    val playUrl = playOutcome.resolvedUrl
+    if (playUrl == null || contextGeneration.get() != generation) return null
+    // 播放接口不返回格式/体积，仅 URL；仅非降档结果才写入当前档位下载缓存
+    val result = DownloadUrlResult(url = playUrl)
+    if (!playOutcome.isFallback) {
       synchronized(cacheLock) {
-        downloadCache[dlCacheKey] = result
+        if (contextGeneration.get() == generation) {
+          downloadCache[dlCacheKey] = result
+        }
       }
-      return result
     }
-
-    return null
+    return result
   }
 
   /**
@@ -402,7 +475,7 @@ class PlaybackUrlResolver(
     cookieValue: String,
     songId: Long,
     level: String,
-  ): DownloadUrlResult? {
+  ): DownloadFetchOutcome? {
     var connection: HttpURLConnection? = null
     try {
       // cookie 只走请求头：query 再带一份会让请求行+Cookie 头越过 nanohttpd 8192 上限，代理层直接 500
@@ -426,11 +499,17 @@ class PlaybackUrlResolver(
       }
       val root = JSONObject(readBody(connection))
       val data = root.optJSONObject("data") ?: return null
+      if (!data.isNull("freeTrialInfo")) return null
       val url = normalizeMediaUrl(data.optString("url", ""))
       if (url.isNullOrEmpty() || "null" == url) return null
       val format = if (!data.isNull("type")) data.optString("type", "") else null
       val size = data.optLong("size", 0L)
-      return DownloadUrlResult(url = url, format = format, size = size)
+      val actualLevel = if (!data.isNull("level")) data.optString("level", "").trim().lowercase(Locale.ROOT) else ""
+      val isFallback = actualLevel.isNotEmpty() && actualLevel != level
+      return DownloadFetchOutcome(
+        result = DownloadUrlResult(url = url, format = format, size = size),
+        isFallback = isFallback,
+      )
     } catch (e: Exception) {
       Log.w(TAG, "fetchDownloadUrl failed songId=$songId level=$level", e)
       return null
@@ -441,7 +520,7 @@ class PlaybackUrlResolver(
 
   /**
    * 解析 track 的播放 URL，链序对齐 JS audioSource.resolveTrackSource：
-   * url 就绪 → local → 歌曲缓存 → netease 官方（trial 捕获）→ 插件 → trial。
+   * url 就绪 → local → 歌曲缓存 → 平台官方（NCM / QM / KG，捕获 trial）→ 插件 → trial。
    * 传入 [expiredUrl] 表示官方刷新链已走完，跳过刚失效直链与重复官方请求，仅尝试缓存和插件。
    */
   fun resolveTrack(
@@ -453,10 +532,11 @@ class PlaybackUrlResolver(
     if (track.source == "local") return track.path
     lookupSongCache(track)?.let { return it }
     val outcome =
-      if (expiredUrl == null && track.source == "netease" && track.songId > 0) {
-        resolveSyncInternal(track.songId)
-      } else {
-        null
+      when {
+        expiredUrl != null -> null
+        track.source == "netease" && track.songId > 0 -> resolveSyncInternal(track.songId)
+        track.source == "qqmusic" || track.source == "kugou" -> resolvePlatformOfficialTrack(track)
+        else -> null
       }
     return outcome?.resolvedUrl
       ?: resolveByPlugin(track, PLUGIN_SOURCES[track.source], expiredUrl)
@@ -464,16 +544,49 @@ class PlaybackUrlResolver(
   }
 
   /** 歌曲缓存 key（对齐 JS cacheKeyForTrack）；无法生成返回 null。 */
-  fun songCacheKeyFor(track: PlaybackQueue.Track): String? =
+  fun songCacheKeyFor(
+    track: PlaybackQueue.Track,
+    songLevelRaw: String = this.songLevelRaw,
+  ): String? =
     when {
       track.source == "streaming" && !track.serverId.isNullOrEmpty() && !track.originalId.isNullOrEmpty() ->
         "s:${track.serverId}:${track.originalId}:"
-      track.source == "netease" && track.sourceId.isNotEmpty() ->
-        "o:netease:${track.sourceId}:$songLevelRaw"
+      track.source == "qqmusic" && track.sourceId.isNotEmpty() ->
+        "o:qqmusic:v2:${track.sourceId}:${track.mediaId.orEmpty()}:$songLevelRaw"
+      track.source == "kugou" && track.sourceId.isNotEmpty() ->
+        "o:kugou:v2:${track.sourceId}:${track.extId.orEmpty()}:${track.albumId.orEmpty()}:$songLevelRaw"
       PLUGIN_SOURCES.containsKey(track.source) && track.sourceId.isNotEmpty() ->
-        "o:${track.source}:${track.sourceId}:"
+        "o:${track.source}:${track.sourceId}:$songLevelRaw"
       else -> null
     }
+
+  /** 预取和过期刷新只回传 URL。NCM / QM / KG 均仅允许同一变体、同一档位的正式未降档直链落盘。 */
+  internal fun songCacheWriteKeyFor(
+    track: PlaybackQueue.Track,
+    url: String,
+  ): String? {
+    val level = songLevelRaw
+    if (track.resolvedSongLevelRaw != null && track.resolvedSongLevelRaw != level) return null
+    val key = songCacheKeyFor(track, level) ?: return null
+    val verified =
+      when (track.source) {
+        "qqmusic", "kugou" -> synchronized(cacheLock) { cache[key] == url }
+        "netease" -> {
+          if (track.songId <= 0L) {
+            false
+          } else {
+            val normalizedLevel = synchronized(this) { normalizeLevel(songLevel, disableAiAudio) }
+            val officialKey = "${track.songId}:$normalizedLevel"
+            val downloadKey = "dl:${track.songId}:$normalizedLevel"
+            synchronized(cacheLock) {
+              cache[officialKey] == url || downloadCache[downloadKey]?.url == url
+            }
+          }
+        }
+        else -> true
+      }
+    return if (verified) key else null
+  }
 
   /** 查本地歌曲缓存；未开启缓存 / 无 key / 未命中 / 内容不像音频时返回 null。 */
   private fun lookupSongCache(track: PlaybackQueue.Track): String? {
@@ -497,6 +610,7 @@ class PlaybackUrlResolver(
     expiredUrl: String? = null,
   ): String? {
     if (pluginSource == null) return null
+    val generation = contextGeneration.get()
     val candidates = pluginSources[pluginSource] ?: return null
     val origin = apiOrigin()
     if (origin.isEmpty() || candidates.isEmpty()) return null
@@ -512,7 +626,9 @@ class PlaybackUrlResolver(
         }.toMutableList()
     try {
       while (pending.isNotEmpty()) {
+        if (contextGeneration.get() != generation) return null
         CompletableFuture.anyOf(*pending.toTypedArray()).get()
+        if (contextGeneration.get() != generation) return null
         val iterator = pending.iterator()
         while (iterator.hasNext()) {
           val future = iterator.next()
@@ -535,30 +651,38 @@ class PlaybackUrlResolver(
   }
 
   /** 构造插件 musicInfo（对齐 JS resolveByPlugin 的 MusicInfoBase 形状）。 */
-  private fun buildPluginMusicInfo(
+  internal fun buildPluginMusicInfo(
     track: PlaybackQueue.Track,
     pluginSource: String,
   ): org.json.JSONObject? {
     if (track.sourceId.isEmpty()) return null
+    val songId = track.sourceId
+    val isHash = songId.length == HEX_HASH_LENGTH && HEX_HASH_REGEX.matches(songId)
+    val hash = if (isHash || track.source == "kugou" || pluginSource == "kg") songId else null
     val info = org.json.JSONObject()
-    info.put("id", track.sourceId)
-    info.put("songmid", track.sourceId)
-    info.put("songId", track.sourceId)
+    info.put("id", songId)
+    info.put("songmid", songId)
+    info.put("songId", songId)
     info.put("name", track.title)
     info.put("singer", track.artist)
     info.put("source", pluginSource)
-    val totalSec = if (track.durationMs > 0) (track.durationMs / 1000).toInt() else 0
+    val totalSec = if (track.durationMs > 0) Math.round(track.durationMs / 1000.0).toInt() else 0
     if (totalSec > 0) {
       info.put("interval", String.format(Locale.US, "%02d:%02d", totalSec / 60, totalSec % 60))
     }
-    val meta = org.json.JSONObject()
-    meta.put("songId", track.sourceId)
-    meta.put("albumName", track.album)
-    if (!track.albumId.isNullOrEmpty()) {
-      meta.put("albumId", track.albumId)
+    info.put("img", if (track.coverUrl.isNotEmpty()) track.coverUrl else JSONObject.NULL)
+    if (hash != null) {
+      info.put("hash", hash)
     }
-    if (track.coverUrl.isNotEmpty()) {
-      meta.put("picUrl", track.coverUrl)
+    info.put("albumId", track.albumId.orEmpty())
+    info.put("albumName", track.album)
+    val meta = org.json.JSONObject()
+    meta.put("songId", songId)
+    meta.put("albumName", track.album)
+    meta.put("albumId", track.albumId.orEmpty())
+    meta.put("picUrl", if (track.coverUrl.isNotEmpty()) track.coverUrl else JSONObject.NULL)
+    if (hash != null) {
+      meta.put("hash", hash)
     }
     info.put("meta", meta)
     return info
@@ -609,17 +733,199 @@ class PlaybackUrlResolver(
   /** embedded API origin（apiBaseUrl 去掉 /api/netease 前缀）。 */
   private fun apiOrigin(): String = apiBaseUrl.removeSuffix("/api/netease")
 
+  /**
+   * 经内嵌 /api/apis/call 解析 QM / KG 官方直链，与前端 resolveQQMusicUrl / resolveKugouUrl 保持一致。
+   */
+  private fun resolvePlatformOfficialTrack(
+    track: PlaybackQueue.Track,
+    expiredUrl: String? = null,
+  ): ResolveOutcome {
+    if (track.sourceId.isEmpty()) return ResolveOutcome(null, null)
+    val generation = contextGeneration.get()
+    val platform = track.source
+    val levelRaw = songLevelRaw
+    val origin = apiOrigin()
+    if (origin.isEmpty()) return ResolveOutcome(null, null)
+    val cacheKey = songCacheKeyFor(track, levelRaw) ?: return ResolveOutcome(null, null)
+
+    synchronized(cacheLock) {
+      val hit = cache[cacheKey]
+      if (hit != null && hit != expiredUrl) return ResolveOutcome(hit, null)
+      val failedAt = negativeCache[cacheKey]
+      if (failedAt != null) {
+        if (System.currentTimeMillis() - failedAt < NEGATIVE_CACHE_TTL_MS) {
+          return ResolveOutcome(null, null)
+        }
+        negativeCache.remove(cacheKey)
+      }
+    }
+
+    var connection: HttpURLConnection? = null
+    try {
+      val params = JSONObject()
+      if (platform == "qqmusic") {
+        params.put("mid", track.sourceId)
+        if (!track.mediaId.isNullOrEmpty()) params.put("mediaMid", track.mediaId)
+        params.put("level", levelRaw)
+      } else {
+        params.put("hash", track.sourceId)
+        if (!track.extId.isNullOrEmpty()) params.put("audioId", track.extId)
+        if (!track.albumId.isNullOrEmpty()) params.put("albumId", track.albumId)
+        params.put("level", levelRaw)
+        if (track.durationMs > 0) params.put("durationMs", track.durationMs)
+      }
+      val body = JSONObject()
+      body.put("platform", platform)
+      body.put("name", "song_url")
+      body.put("params", params)
+      val payload = body.toString().toByteArray(StandardCharsets.UTF_8)
+
+      connection = URL("$origin/api/apis/call").openConnection() as HttpURLConnection
+      connection.requestMethod = "POST"
+      connection.connectTimeout = CONNECT_TIMEOUT_MS
+      connection.readTimeout = PLATFORM_OFFICIAL_READ_TIMEOUT_MS
+      connection.setRequestProperty("Accept", "application/json")
+      connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+      // /api/apis/call 仅放行本机回环 Origin（KotlinApiServer 代理透传该头到内嵌 Node 鉴权）
+      connection.setRequestProperty("Origin", "http://127.0.0.1")
+      connection.setRequestProperty("X-Requested-With", "SPlayer-Android-Native")
+      connection.doOutput = true
+      connection.setFixedLengthStreamingMode(payload.size)
+      connection.outputStream.use { it.write(payload) }
+
+      if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+        val snippet = readErrorSnippet(connection)
+        Log.w(
+          TAG,
+          "resolvePlatformOfficialTrack $platform/${track.sourceId} http=${connection.responseCode} body=$snippet",
+        )
+        return ResolveOutcome(null, null)
+      }
+
+      val root = JSONObject(readBody(connection))
+      if (contextGeneration.get() != generation) return ResolveOutcome(null, null)
+      if (!root.optBoolean("ok", false)) return ResolveOutcome(null, null)
+      val dataObj = root.optJSONObject("data") ?: return ResolveOutcome(null, null)
+      val code = dataObj.optInt("code", 0)
+      val item =
+        when {
+          platform == "qqmusic" -> dataObj.optJSONArray("data")?.optJSONObject(0)
+          code == 200 -> dataObj.optJSONObject("data")
+          else -> null
+        }
+      val url = item?.optString("url", "")
+      if (item != null && !url.isNullOrBlank() && url != "null" && url != expiredUrl) {
+        if (item.optBoolean("isTrial", false)) return ResolveOutcome(null, url)
+        // 服务端显式返回布尔字段 isFallback 时以服务端为准（如酷狗 sq→128→lq 并非降档）；
+        // 仅在缺失 isFallback 字段时回退比较返回档位与请求档位。
+        val fallback =
+          if (item.has("isFallback") && !item.isNull("isFallback")) {
+            item.optBoolean("isFallback", false)
+          } else {
+            val level = item.optString("level", "")
+            level.isNotBlank() && level != levelRaw
+          }
+        if (!fallback) {
+          synchronized(cacheLock) {
+            if (contextGeneration.get() == generation) {
+              cache[cacheKey] = url
+              negativeCache.remove(cacheKey)
+            }
+          }
+        }
+        return ResolveOutcome(url, null, fallback)
+      }
+      if (expiredUrl == null) {
+        synchronized(cacheLock) {
+          if (contextGeneration.get() == generation) negativeCache[cacheKey] = System.currentTimeMillis()
+        }
+      }
+      return ResolveOutcome(null, null)
+    } catch (e: Exception) {
+      Log.w(TAG, "resolvePlatformOfficialTrack failed $platform/${track.sourceId}", e)
+      return ResolveOutcome(null, null)
+    } finally {
+      connection?.disconnect()
+    }
+  }
+
   private fun resolveKey(track: PlaybackQueue.Track): String {
     if (track.playListIndex >= 0) return "i:${track.playListIndex}"
     if (track.source.isNotEmpty() || track.sourceId.isNotEmpty()) return "s:${track.source}:${track.sourceId}"
     return "n:${track.songId}"
   }
 
-  /** 官方接口解析结果：resolvedUrl 为正式可播 URL；trialUrl 为试听 URL（可能同时为 null）。 */
+  /** 官方接口解析结果：resolvedUrl 为正式可播 URL；trialUrl 为试听 URL；isFallback 标示是否降档。 */
   private class ResolveOutcome(
     val resolvedUrl: String?,
     val trialUrl: String?,
+    val isFallback: Boolean = false,
   )
+
+  /** 网易云单档 HTTP 查询结果，拆分出外层循环以保持控制流清晰。 */
+  private class NeteaseLevelProbe(
+    val hadBusinessResponse: Boolean = false,
+    val url: String? = null,
+    val actualLevel: String = "",
+    val isTrial: Boolean = false,
+  )
+
+  private fun probeNeteaseLevel(
+    baseUrl: String,
+    cookieValue: String,
+    songId: Long,
+    requestLevel: String,
+  ): NeteaseLevelProbe {
+    var connection: HttpURLConnection? = null
+    return try {
+      // dolby 走旧版接口，其余走 /song/url/v1
+      // cookie 只走请求头：query 再带一份会让请求行+Cookie 头越过 nanohttpd 8192 上限，代理层直接 500
+      val endpoint =
+        if ("dolby" == requestLevel) {
+          "$baseUrl/song/url?id=$songId&br=999000&immerseType=c51&timestamp=${System.currentTimeMillis()}"
+        } else {
+          "$baseUrl/song/url/v1?id=$songId&level=${URLEncoder.encode(
+            requestLevel,
+            StandardCharsets.UTF_8.name(),
+          )}&timestamp=${System.currentTimeMillis()}"
+        }
+
+      connection = URL(endpoint).openConnection() as HttpURLConnection
+      connection.requestMethod = "GET"
+      connection.connectTimeout = CONNECT_TIMEOUT_MS
+      connection.readTimeout = READ_TIMEOUT_MS
+      connection.setRequestProperty("Accept", "application/json")
+      if (cookieValue.isNotEmpty()) {
+        connection.setRequestProperty("Cookie", cookieValue)
+      }
+      connection.connect()
+
+      val httpCode = connection.responseCode
+      if (httpCode != HttpURLConnection.HTTP_OK) {
+        Log.w(TAG, "resolveSync songId=$songId level=$requestLevel http=$httpCode body=${readErrorSnippet(connection)}")
+        return NeteaseLevelProbe()
+      }
+      val root = JSONObject(readBody(connection))
+      val first = root.optJSONArray("data")?.optJSONObject(0)
+      val url = first?.let { normalizeMediaUrl(it.optString("url", "")) }
+      if (first == null || url.isNullOrEmpty() || "null" == url) {
+        return NeteaseLevelProbe(hadBusinessResponse = true)
+      }
+      val actualLevel =
+        if (!first.isNull("level")) first.optString("level", "").trim().lowercase(Locale.ROOT) else ""
+      NeteaseLevelProbe(
+        hadBusinessResponse = true,
+        url = url,
+        actualLevel = actualLevel,
+        isTrial = !first.isNull("freeTrialInfo"),
+      )
+    } catch (e: Exception) {
+      Log.w(TAG, "resolveSync failed songId=$songId level=$requestLevel", e)
+      NeteaseLevelProbe()
+    } finally {
+      connection?.disconnect()
+    }
+  }
 
   /** 阻塞解析 songId 的正式 URL（不含试听）；命中缓存 / 失败 / 未配置返 null。 */
   fun resolveSync(songId: Long): String? = resolveSyncInternal(songId).resolvedUrl
@@ -634,27 +940,28 @@ class PlaybackUrlResolver(
     expiredUrl: String? = null,
   ): ResolveOutcome {
     if (songId <= 0) return ResolveOutcome(null, null)
+    val generation: Long
     val level: String
     val baseUrl: String
     val cookieValue: String
     synchronized(this) {
+      generation = contextGeneration.get()
       level = normalizeLevel(songLevel, disableAiAudio)
       baseUrl = apiBaseUrl
       cookieValue = cookie
     }
-    var cacheKey = "$songId:$level"
-    val originalCacheKey = cacheKey
+    val originalCacheKey = "$songId:$level"
     synchronized(cacheLock) {
-      val hit = cache[cacheKey]
+      val hit = cache[originalCacheKey]
       if (hit != null && hit != expiredUrl) return ResolveOutcome(hit, null)
       // 负缓存命中：TTL 内跳过重复网络调用。仅业务层“无可播 URL”入负缓存，
       // 网络异常/超时/HTTP 非 200 不入负缓存，以免临时故障吃掉后续 retry 机会。
-      val failedAt = negativeCache[cacheKey]
+      val failedAt = negativeCache[originalCacheKey]
       if (failedAt != null) {
         if (System.currentTimeMillis() - failedAt < NEGATIVE_CACHE_TTL_MS) {
           return ResolveOutcome(null, null)
         }
-        negativeCache.remove(cacheKey)
+        negativeCache.remove(originalCacheKey)
       }
     }
     if (baseUrl.isEmpty()) {
@@ -665,9 +972,7 @@ class PlaybackUrlResolver(
     var qualityData: JSONObject? = null
     if (level == "dolby" || level == "jymaster" || level == "sky" || level == "jyeffect") {
       qualityData = fetchQualityData(baseUrl, cookieValue, songId)
-      if (qualityData != null && !isPlayableQualityLevel(qualityData, level)) {
-        cacheKey = "$songId:hires"
-      }
+      if (contextGeneration.get() != generation) return ResolveOutcome(null, null)
     }
 
     var resolvedUrl: String? = null
@@ -675,91 +980,50 @@ class PlaybackUrlResolver(
     var hadBusinessResponse = false
     var sawExpiredUrl = false
     var resolvedLevel = if (qualityData != null && !isPlayableQualityLevel(qualityData, level)) "hires" else level
+    var resolvedActualLevel = ""
     val requestLevels = filterRequestLevels(getRequestLevels(resolvedLevel), qualityData)
 
-    if (requestLevels.isEmpty()) {
-      synchronized(cacheLock) {
-        negativeCache[originalCacheKey] = System.currentTimeMillis()
-        negativeCache[cacheKey] = System.currentTimeMillis()
-      }
-      return ResolveOutcome(null, null)
-    }
     for (requestLevel in requestLevels) {
-      var connection: HttpURLConnection? = null
-      try {
-        // dolby 走旧版接口，其余走 /song/url/v1
-        // cookie 只走请求头：query 再带一份会让请求行+Cookie 头越过 nanohttpd 8192 上限，代理层直接 500
-        val endpoint =
-          if ("dolby" == requestLevel) {
-            "$baseUrl/song/url?id=$songId&br=999000&immerseType=c51&timestamp=${System.currentTimeMillis()}"
-          } else {
-            "$baseUrl/song/url/v1?id=$songId&level=${URLEncoder.encode(
-              requestLevel,
-              StandardCharsets.UTF_8.name(),
-            )}&timestamp=${System.currentTimeMillis()}"
-          }
-
-        connection = URL(endpoint).openConnection() as HttpURLConnection
-        connection.requestMethod = "GET"
-        connection.connectTimeout = CONNECT_TIMEOUT_MS
-        connection.readTimeout = READ_TIMEOUT_MS
-        connection.setRequestProperty("Accept", "application/json")
-        if (cookieValue.isNotEmpty()) {
-          connection.setRequestProperty("Cookie", cookieValue)
+      if (contextGeneration.get() != generation) break
+      val probe = probeNeteaseLevel(baseUrl, cookieValue, songId, requestLevel)
+      if (probe.hadBusinessResponse) hadBusinessResponse = true
+      val url = probe.url
+      when {
+        url == null -> Unit
+        url == expiredUrl -> sawExpiredUrl = true
+        probe.isTrial -> if (trialUrl == null) trialUrl = url
+        else -> {
+          resolvedUrl = url
+          resolvedLevel = requestLevel
+          resolvedActualLevel = probe.actualLevel
+          break
         }
-        connection.connect()
-
-        val httpCode = connection.responseCode
-        if (httpCode != HttpURLConnection.HTTP_OK) {
-          Log.w(TAG, "resolveSync songId=$songId level=$requestLevel http=$httpCode body=${readErrorSnippet(connection)}")
-        } else {
-          hadBusinessResponse = true
-          val body = readBody(connection)
-          val root = JSONObject(body)
-          val data = root.optJSONArray("data")
-          if (data != null && data.length() > 0) {
-            val first = data.optJSONObject(0)
-            if (first != null) {
-              val url = normalizeMediaUrl(first.optString("url", ""))
-              if (url != null && url.isNotEmpty() && "null" != url) {
-                if (url == expiredUrl) {
-                  sawExpiredUrl = true
-                  continue
-                }
-                if (!first.isNull("freeTrialInfo")) {
-                  // trial 捕获后留给链尾决策，不缓存也不视为失败
-                  if (trialUrl == null) trialUrl = url
-                  continue
-                }
-                resolvedUrl = url
-                resolvedLevel = requestLevel
-                break
-              }
-            }
-          }
-        }
-      } catch (e: Exception) {
-        Log.w(TAG, "resolveSync failed songId=$songId level=$requestLevel", e)
-      } finally {
-        connection?.disconnect()
       }
     }
+
+    if (contextGeneration.get() != generation) return ResolveOutcome(null, null)
 
     if (resolvedUrl != null) {
-      synchronized(cacheLock) {
-        cache[originalCacheKey] = resolvedUrl
-        cache[cacheKey] = resolvedUrl
-        cache["$songId:$resolvedLevel"] = resolvedUrl
-        negativeCache.remove(originalCacheKey)
-        negativeCache.remove(cacheKey)
-        negativeCache.remove("$songId:$resolvedLevel")
+      val isFallback =
+        resolvedLevel != level ||
+          (resolvedActualLevel.isNotEmpty() && resolvedActualLevel != level)
+      // 仅非降档正式直链写入所请求档位缓存，避免降档污染高档缓存键与歌曲落盘缓存
+      if (!isFallback) {
+        synchronized(cacheLock) {
+          if (contextGeneration.get() == generation) {
+            cache[originalCacheKey] = resolvedUrl
+            negativeCache.remove(originalCacheKey)
+          }
+        }
       }
-      return ResolveOutcome(resolvedUrl, null)
+      return ResolveOutcome(resolvedUrl, null, isFallback)
     }
-    if (hadBusinessResponse && trialUrl == null && !sawExpiredUrl) {
+    val hasDefinitiveEmpty = requestLevels.isEmpty() || hadBusinessResponse
+    if (hasDefinitiveEmpty && trialUrl == null && !sawExpiredUrl) {
       synchronized(cacheLock) {
-        negativeCache[originalCacheKey] = System.currentTimeMillis()
-        negativeCache[cacheKey] = System.currentTimeMillis()
+        if (contextGeneration.get() == generation) {
+          negativeCache[originalCacheKey] = System.currentTimeMillis()
+        }
       }
     }
     return ResolveOutcome(null, trialUrl)
@@ -824,14 +1088,17 @@ class PlaybackUrlResolver(
       inFlight[key] = flag!!
     }
     val flagRef = flag!!
+    val gen = contextGeneration.get()
+    val levelSnapshot = songLevelRaw
     executor.submit {
       try {
         val url = resolveTrack(track)
-        if (url != null) {
+        if (url != null && contextGeneration.get() == gen) {
           track.url = url
-          queue?.updateTrackUrl(track, url)
+          track.resolvedSongLevelRaw = levelSnapshot
+          queue?.updateTrackUrl(track, url, levelSnapshot)
+          onResolved?.run()
         }
-        onResolved?.run()
       } finally {
         synchronized(inFlight) {
           flagRef.set(false)

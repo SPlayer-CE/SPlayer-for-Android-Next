@@ -16,6 +16,13 @@ vi.mock("@/stores/settings", () => ({
 
 vi.mock("@/stores/media", () => ({
   useMediaStore: () => ({
+    decodedQuality: {
+      codec: "flac",
+      sampleRate: 44100,
+      bitsPerSample: 16,
+      bitRate: 900000,
+      channels: 2,
+    },
     track: {
       title: "Song",
       source: "netease",

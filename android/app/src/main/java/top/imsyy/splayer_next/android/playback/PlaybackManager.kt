@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.AssetFileDescriptor
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -36,14 +37,18 @@ import androidx.core.graphics.drawable.IconCompat
 import androidx.media.app.NotificationCompat as MediaNotificationCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.cache.ContentMetadata
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -69,9 +74,11 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.util.Collections
@@ -103,6 +110,54 @@ class PlaybackManager private constructor(
   private val resolveTokenCounter = AtomicLong()
   private val artworkTokenCounter = AtomicLong()
 
+  /** 单调递增播放代际：每次装载新媒体项递增，绑定 MediaItem.tag 与 JS 事件以防跨曲/预载串台。 */
+  private val playbackGenerationCounter = AtomicLong(0L)
+  private var currentPlaybackGeneration: Long = 0L
+  private val analyticsTimelineWindow = Timeline.Window()
+
+  /** 音频输入格式防串台校验上下文。 */
+  internal data class AudioInputFormatGuard(
+    val eventMediaPeriodId: Any?,
+    val currentMediaPeriodId: Any?,
+    val windowIndexMatches: Boolean,
+    val eventMediaItemTag: Any?,
+    val currentMediaItemTag: Any?,
+  )
+
+  /** 队列推进解析策略（用于 resolveAndPlayAsync 与上下文失效后的续跑）。 */
+  private data class AdvancePolicy(
+    val source: String,
+    val forward: Boolean,
+    val remainAttempts: Int,
+    val recoveryGen: Long? = null,
+  )
+
+  /** 在途异步解析任务状态（仅播放线程访问）：供实时 play/pause 意图改写与上下文失效续跑。 */
+  private sealed class PendingResolveTarget {
+    abstract val token: Long
+    abstract val queueIndex: Int
+    abstract val trackKey: String
+    abstract var preloadOnly: Boolean
+
+    class PlayIndex(
+      override val token: Long,
+      override val queueIndex: Int,
+      override val trackKey: String,
+      val positionMs: Long,
+      override var preloadOnly: Boolean,
+    ) : PendingResolveTarget()
+
+    class Advance(
+      override val token: Long,
+      override val queueIndex: Int,
+      override val trackKey: String,
+      val policy: AdvancePolicy,
+      override var preloadOnly: Boolean = false,
+    ) : PendingResolveTarget()
+  }
+
+  private var pendingResolveTarget: PendingResolveTarget? = null
+
   /**
    * 播放专用线程：ExoPlayer、MediaSession 与 DefaultPreloadManager 的统一 application looper。
    * media3 要求 player 访问线程与 preload looper 一致且禁止主线程，所有引擎交互经
@@ -122,9 +177,10 @@ class PlaybackManager private constructor(
         DefaultPreloadManager.PreloadStatus.specifiedRangeLoaded(0L, PRELOAD_RANGE_US)
     }
 
-  /** 预加载中的下一曲 MediaItem 与其 URL（仅播放线程访问）；URL 是起播复用的命中键。 */
+  /** 预加载中的下一曲 MediaItem、URL 与预分配代际（仅播放线程访问）；URL 是起播复用的命中键。 */
   private var preloadedNextItem: MediaItem? = null
   private var preloadedNextUrl: String? = null
+  private var preloadedNextGeneration: Long = 0L
 
   /** 播放线程之外的线程读取进度/状态时使用的快照（250ms tick 与各 emit 点维持）。 */
   @Volatile
@@ -190,7 +246,7 @@ class PlaybackManager private constructor(
   @Volatile
   private var currentMetadata = TrackMetadata()
 
-  private var nativeRecoverySongId = 0L
+  private var nativeRecoveryTrackKey = ""
   private var nativeRecoveryAttempts = 0
 
   /**
@@ -203,12 +259,13 @@ class PlaybackManager private constructor(
   private var recoveryInFlight: Boolean = false
   private var fallbackReloadDone: Boolean = false
   private var failedOfficialUrl: String? = null
-  private var urlExpireRetriedSongId: Long = 0L
+  private var urlExpireRetriedTrackKey: String = ""
   private var urlExpireRetried: Boolean = false
 
   /** 被暂停打断的过期刷新上下文：后台迟到的新链接可暂存复用，未返回时可在用户恢复播放后续跑同一轮刷新 */
   private class InterruptedExpireRecovery(
-    val songId: Long,
+    val trackKey: String,
+    val track: PlaybackQueue.Track,
     val expiredUrl: String,
     var positionMs: Long,
     val expireCode: Int,
@@ -272,6 +329,9 @@ class PlaybackManager private constructor(
 
   /** 延迟歌曲缓存下载的调度句柄，切歌时取消。 */
   private var pendingSongCacheRunnable: Runnable? = null
+
+  /** 预载但尚未触发落盘缓存的曲目（暂停态切音质 / 冷启动预载），待真正出声后补调 scheduleSongCacheDownload。 */
+  private var pendingSongCacheTrack: PlaybackQueue.Track? = null
 
   @Volatile
   private var songCacheEnabled = false
@@ -580,7 +640,7 @@ class PlaybackManager private constructor(
     )
     clearSecondaryLoadsForRecovery()
     return try {
-      p.setMediaItem(buildMediaItem(source, currentMetadata))
+      p.setMediaItem(buildMediaItem(source, currentMetadata, ensureActivePlaybackGeneration()))
       p.prepare()
       if (positionMs > 0L) {
         p.seekTo(positionMs)
@@ -737,6 +797,85 @@ class PlaybackManager private constructor(
     /** FM 已播去重集合容量。 */
     private const val FM_PLAYED_MAX_SIZE = 16
 
+    /** 校验 onAudioInputFormatChanged 是否属于当前播放代际与活动窗口，防上一首或预载窗口串台。 */
+    internal fun shouldAcceptAudioInputFormat(
+      guard: AudioInputFormatGuard,
+      currentPlaybackGeneration: Long,
+    ): Boolean {
+      if (currentPlaybackGeneration <= 0L) return false
+      if (guard.eventMediaPeriodId == null || guard.eventMediaPeriodId != guard.currentMediaPeriodId) return false
+      if (!guard.windowIndexMatches) return false
+      if (guard.currentMediaItemTag != currentPlaybackGeneration) return false
+      if (guard.eventMediaItemTag != currentPlaybackGeneration) return false
+      return true
+    }
+
+    /**
+     * 私人 FM 下解析 playIndex 目标索引：
+     * 前端换音质重载在 FM 模式下固定传 index=0，若原生 FM 已推进到 currentIndex > 0，
+     * 必须复用当前游标而非硬取队首 0，避免回跳重播第一首 FM 歌；新 FM 队列初始化时 currentIndex 为 0，同样准确。
+     */
+    internal fun resolvePlayIndexTarget(
+      queue: PlaybackQueue,
+      personalFmMode: Boolean,
+      requestedIndex: Int,
+    ): Int {
+      if (personalFmMode && requestedIndex == 0) {
+        val currentIndex = queue.getCurrentIndex()
+        if (currentIndex >= 0 && queue.current() != null) {
+          return currentIndex
+        }
+      }
+      return requestedIndex
+    }
+
+    /** 定位被上下文变更中断的在途加载目标：优先校验原索引 trackKey，队列位移后回退按 trackKey 重定位，缺失返回 -1。 */
+    internal fun findTrackIndexForInterruptedResolve(
+      queue: PlaybackQueue,
+      queueIndex: Int,
+      trackKey: String,
+    ): Int {
+      val direct = queue.trackAt(queueIndex)
+      if (direct != null && (trackKey.isEmpty() || direct.trackKey() == trackKey)) {
+        return queueIndex
+      }
+      return if (trackKey.isNotEmpty()) queue.indexOfTrackKey(trackKey) else -1
+    }
+
+    /** 读取 content:// URI 对应音频文件字节大小；未知或非正长度返回 -1L。 */
+    internal fun resolveContentLength(
+      context: Context,
+      uri: Uri,
+    ): Long = resolveContentLength { context.contentResolver.openAssetFileDescriptor(uri, "r") }
+
+    internal fun resolveContentLength(openDescriptor: () -> AssetFileDescriptor?): Long =
+      try {
+        openDescriptor()?.use { afd ->
+          val length = afd.length
+          if (length == AssetFileDescriptor.UNKNOWN_LENGTH || length <= 0L) -1L else length
+        } ?: -1L
+      } catch (_: Throwable) {
+        -1L
+      }
+
+    /** 日志用 URL 脱敏：仅保留 scheme + host + path，剥离带签名的 query / fragment 与用户信息。 */
+    internal fun sanitizeUrlForLog(url: String?): String {
+      if (url.isNullOrBlank()) return ""
+      return try {
+        val parsed = URI(url)
+        val scheme = parsed.scheme
+        val host = parsed.host
+        val path = parsed.rawPath.orEmpty()
+        when {
+          !scheme.isNullOrEmpty() && !host.isNullOrEmpty() -> "$scheme://$host$path"
+          !scheme.isNullOrEmpty() -> "$scheme:$path"
+          else -> url.substringBefore('?').substringBefore('#')
+        }
+      } catch (_: Exception) {
+        url.substringBefore('?').substringBefore('#')
+      }
+    }
+
     @Volatile
     private var instance: PlaybackManager? = null
 
@@ -830,13 +969,23 @@ class PlaybackManager private constructor(
     }
   }
 
+  /** 最近一次经 Media3 解码器实测上报的音质、曲目键与播放代际，用于去重与切回前台补推。 */
+  private var currentDecodedQuality: DecodedAudioQuality? = null
+  private var currentDecodedQualityTrackKey: String = ""
+  private var currentDecodedQualityGeneration: Long = 0L
+
   /** 插件生命周期上报 WebView 前后台；隐藏期间高频事件静默，避免唤醒冻结中的 WebView 渲染。 */
   fun setWebViewVisible(visible: Boolean) {
     webViewVisible = visible
     // 后台隐藏时摘除 FFT 监听避免音频线程空算，前台恢复时按需重新挂载
     updateFftListenerAttachment()
-    // 前台恢复时补推一次状态：隐藏期间的状态事件可能被冻结的 WebView 丢弃
-    if (visible) runOnPlaybackThread { emitPlaybackState(true) }
+    // 前台恢复时补推一次状态与真实解码音质：隐藏期间的事件可能被冻结的 WebView 丢弃
+    if (visible) {
+      runOnPlaybackThread {
+        emitPlaybackState(true)
+        emitCurrentDecodedAudioFormat()
+      }
+    }
   }
 
   fun load(
@@ -851,13 +1000,14 @@ class PlaybackManager private constructor(
     positionMs: Long,
     autoPlay: Boolean,
   ): JSObject {
-    Log.d(TAG, "load: url=$url positionMs=$positionMs autoPlay=$autoPlay")
+    Log.d(TAG, "load: url=${sanitizeUrlForLog(url)} positionMs=$positionMs autoPlay=$autoPlay")
     ensureInitialized()
     ensureServiceRunning()
 
     remoteMode = false
     currentSource = url ?: ""
     currentMetadata.url = currentSource
+    clearDecodedAudioFormat()
 
     cancelPromotion()
     // 切歌即停掉上一首的整曲下载：旧连接会与新播放流抢占，且单线程下载器会被旧任务占住
@@ -883,13 +1033,15 @@ class PlaybackManager private constructor(
 
     clearPendingSeek()
     updateLastKnownPosition(0L)
+    pendingResolveTarget = null
     resolveTokenCounter.incrementAndGet()
     resetRecoveryState()
     pendingHistorySongId = 0L
     cancelSongCacheDownload()
 
     val p = player ?: return buildState()
-    p.setMediaItem(buildMediaItem(currentSource, currentMetadata))
+    currentPlaybackGeneration = playbackGenerationCounter.incrementAndGet()
+    p.setMediaItem(buildMediaItem(currentSource, currentMetadata, currentPlaybackGeneration))
     p.prepare()
     durationCalibratedForSource = ""
     if (positionMs > 0) {
@@ -919,6 +1071,8 @@ class PlaybackManager private constructor(
   @Synchronized
   private fun pauseInternal(): JSObject {
     ensureInitialized()
+    // 异步解析期间用户点暂停：实时改写待落盘解析任务的播放意图，避免解析完成后自动开播
+    pendingResolveTarget?.preloadOnly = true
     player?.pause()
     updateNotification()
     emitPlaybackState(true)
@@ -930,7 +1084,10 @@ class PlaybackManager private constructor(
   @Synchronized
   private fun stopInternal(): JSObject {
     ensureInitialized()
+    pendingResolveTarget = null
+    resolveTokenCounter.incrementAndGet()
     cancelPendingRecovery()
+    cancelSongCacheDownload()
     player?.pause()
     player?.seekTo(0L)
     clearPendingSeek()
@@ -1020,12 +1177,15 @@ class PlaybackManager private constructor(
       p.clearMediaItems()
     }
     currentSource = ""
+    clearDecodedAudioFormat()
     cancelPromotion()
     clearPendingSeek()
     updateLastKnownPosition(0L)
     playbackQueue.replace(null, -1, PlaybackQueue.RepeatMode.OFF, false)
     durationCalibratedForSource = ""
+    pendingResolveTarget = null
     resolveTokenCounter.incrementAndGet()
+    currentPlaybackGeneration = 0L
     resetRecoveryState()
     pendingHistorySongId = 0L
     cancelSongCacheDownload()
@@ -1033,6 +1193,7 @@ class PlaybackManager private constructor(
     preloadedNextItem?.let { preloadManager?.remove(it) }
     preloadedNextItem = null
     preloadedNextUrl = null
+    preloadedNextGeneration = 0L
     preloadManager?.release()
     preloadManager = null
     clearNotification()
@@ -1061,7 +1222,7 @@ class PlaybackManager private constructor(
     if (p != null) {
       if (p.currentMediaItem == null || currentSource.isEmpty() || p.playbackState == Player.STATE_IDLE) {
         val wasPlaying = p.playWhenReady
-        p.setMediaItem(buildMediaItem(currentSource, currentMetadata), safePositionMs)
+        p.setMediaItem(buildMediaItem(currentSource, currentMetadata, ensureActivePlaybackGeneration()), safePositionMs)
         p.prepare()
         p.playWhenReady = wasPlaying
       } else {
@@ -1104,7 +1265,7 @@ class PlaybackManager private constructor(
     val next = metadata ?: TrackMetadata()
     // 仅曲目真正切换时作废歌词时间轴：标题/歌手被前端后补（详情、封面兜底）也会改 identity，
     // 按 identity 清空会让当前曲的原生时间轴凭空消失，锁屏后再也推不回来，歌词就此冻住
-    if (next.songId != currentMetadata.songId) {
+    if (next.trackKey() != currentMetadata.trackKey()) {
       cancelPendingRecovery()
       carLyricState.clear()
     }
@@ -1303,6 +1464,7 @@ class PlaybackManager private constructor(
     playSongDemoState: Boolean,
     songCacheEnabledState: Boolean,
     pluginSourcesState: Map<String, List<String>>,
+    force: Boolean = false,
   ) = onPlaybackThread {
     syncApiContextInternal(
       baseUrl,
@@ -1313,6 +1475,7 @@ class PlaybackManager private constructor(
       playSongDemoState,
       songCacheEnabledState,
       pluginSourcesState,
+      force,
     )
   }
 
@@ -1326,6 +1489,7 @@ class PlaybackManager private constructor(
     playSongDemoState: Boolean,
     songCacheEnabledState: Boolean,
     pluginSourcesState: Map<String, List<String>>,
+    force: Boolean = false,
   ) {
     apiBaseUrl = baseUrl?.trim() ?: ""
     cookie = cookieValue?.trim() ?: ""
@@ -1335,17 +1499,73 @@ class PlaybackManager private constructor(
     if (!level.isNullOrEmpty()) {
       songLevel = level
     }
-    urlResolver.updateContext(
-      apiBaseUrl,
-      cookie,
-      songLevel,
-      rawLevel,
-      disableAiAudio,
-      playSongDemo,
-      songCacheEnabledState,
-      pluginSourcesState,
-    )
+    val invalidated =
+      urlResolver.updateContext(
+        apiBaseUrl,
+        cookie,
+        songLevel,
+        rawLevel,
+        disableAiAudio,
+        playSongDemo,
+        songCacheEnabledState,
+        pluginSourcesState,
+        force,
+      )
+    if (invalidated) {
+      // 快照被上下文变更中断的在途解析，确保按新上下文续跑或显式收口，避免前端永久卡在 trackLoading=true
+      val interruptedResolve = pendingResolveTarget
+      pendingResolveTarget = null
+      // 音质/账号/插件/缓存上下文失效时，清掉队列已绑定的旧 URL 与预载，避免切音质后继续播旧流与污染缓存
+      resolveTokenCounter.incrementAndGet()
+      playbackQueue.clearResolvedUrls()
+      releaseNextTrackPreload()
+      AudioCacheProvider.cancelAllPrefetch()
+      cancelSongCacheDownload()
+      if (interruptedResolve != null) {
+        resumeInterruptedResolveAfterContextChange(interruptedResolve)
+      } else if (recoveryInFlight) {
+        cancelPendingRecovery()
+        emitPlaybackState(true)
+      }
+    }
     prefetchUpcomingUrls()
+  }
+
+  private fun resumeInterruptedResolveAfterContextChange(interrupted: PendingResolveTarget) {
+    val matchedIndex = findTrackIndexForInterruptedResolve(playbackQueue, interrupted.queueIndex, interrupted.trackKey)
+    when (interrupted) {
+      is PendingResolveTarget.PlayIndex -> {
+        if (matchedIndex >= 0) {
+          Log.i(TAG, "resume interrupted playIndex after context change: index=$matchedIndex preload=${interrupted.preloadOnly}")
+          playIndexAtInternal(matchedIndex, interrupted.positionMs, interrupted.preloadOnly)
+        } else {
+          Log.w(TAG, "interrupted playIndex target missing after context change: index=${interrupted.queueIndex}")
+          emitPlaybackState(true)
+          emitError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "resolve cancelled: queue changed")
+          updateNotification()
+        }
+      }
+      is PendingResolveTarget.Advance -> {
+        val policy = interrupted.policy
+        if (policy.recoveryGen != null && !canContinueAdvance(policy.recoveryGen)) {
+          recoveryInFlight = false
+          emitPlaybackState(true)
+          return
+        }
+        val track = if (matchedIndex >= 0) playbackQueue.trackAt(matchedIndex) else null
+        if (track != null) {
+          playbackQueue.setCurrentIndex(matchedIndex)
+          Log.i(TAG, "resume interrupted advance after context change: source=${policy.source} preload=${interrupted.preloadOnly}")
+          resolveAndPlayAsync(track, policy, interrupted.preloadOnly)
+        } else {
+          Log.w(TAG, "interrupted advance target missing after context change: source=${policy.source}")
+          if (policy.recoveryGen != null) recoveryInFlight = false
+          emitPlaybackState(true)
+          emitError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "resolve cancelled: queue changed")
+          updateNotification()
+        }
+      }
+    }
   }
 
   fun syncRemoteState(
@@ -1497,6 +1717,7 @@ class PlaybackManager private constructor(
     state.put("songId", currentMetadata.songId)
     state.put("paused", !recovering && (p == null || !p.playWhenReady || !p.isPlaying))
     state.put("ready", p != null && p.playbackState == Player.STATE_READY)
+    state.put("playWhenReady", p?.playWhenReady == true)
     state.put("playing", p?.isPlaying == true)
     state.put("buffering", recovering || (p != null && p.playbackState == Player.STATE_BUFFERING))
     state.put("durationMs", getDurationMs())
@@ -1624,7 +1845,14 @@ class PlaybackManager private constructor(
           emitCustomAction(if (playing) "pause" else "play", null, null, null, null, true, null)
         } else {
           val p = player ?: return
-          if (p.isPlaying || (recoveryInFlight && p.playWhenReady)) pauseInternal() else playInternal()
+          val pending = pendingResolveTarget
+          val effectivelyActive =
+            if (pending != null) {
+              !pending.preloadOnly
+            } else {
+              p.isPlaying || (recoveryInFlight && p.playWhenReady)
+            }
+          if (effectivelyActive) pauseInternal() else playInternal()
         }
       }
       PlaybackConstants.ACTION_NEXT -> {
@@ -1818,6 +2046,7 @@ class PlaybackManager private constructor(
             // 预载遇到失效直链或异常时摘除失败的 MediaSource，保留 preloadedNextUrl 避免同一旧链接被反复重新入队
             preloadManager?.remove(exception.mediaItem)
             preloadedNextItem = null
+            preloadedNextGeneration = 0L
           }
         }
       },
@@ -1840,6 +2069,31 @@ class PlaybackManager private constructor(
 
     newPlayer.addAnalyticsListener(
       object : AnalyticsListener {
+        override fun onAudioInputFormatChanged(
+          eventTime: AnalyticsListener.EventTime,
+          format: Format,
+          decoderReuseEvaluation: DecoderReuseEvaluation?,
+        ) {
+          val currentPlayer = player ?: return
+          val eventMediaItemTag =
+            if (!eventTime.timeline.isEmpty && eventTime.windowIndex in 0 until eventTime.timeline.windowCount) {
+              val window = eventTime.timeline.getWindow(eventTime.windowIndex, analyticsTimelineWindow)
+              window.mediaItem.localConfiguration?.tag
+            } else {
+              null
+            }
+          val guard =
+            AudioInputFormatGuard(
+              eventMediaPeriodId = eventTime.mediaPeriodId,
+              currentMediaPeriodId = eventTime.currentMediaPeriodId,
+              windowIndexMatches = eventTime.windowIndex == currentPlayer.currentMediaItemIndex,
+              eventMediaItemTag = eventMediaItemTag,
+              currentMediaItemTag = currentPlayer.currentMediaItem?.localConfiguration?.tag,
+            )
+          if (!shouldAcceptAudioInputFormat(guard, currentPlaybackGeneration)) return
+          handleDecodedAudioFormat(format, currentPlaybackGeneration)
+        }
+
         override fun onAudioTrackInitialized(
           eventTime: AnalyticsListener.EventTime,
           audioTrackConfig: AudioSink.AudioTrackConfig,
@@ -1888,6 +2142,13 @@ class PlaybackManager private constructor(
             if (playbackState == Player.STATE_READY) {
               cancelBufferingWatchdog()
               calibrateDurationFromPlayer()
+              val activePlayer = player
+              if (activePlayer != null &&
+                currentPlaybackGeneration > 0L &&
+                activePlayer.currentMediaItem?.localConfiguration?.tag == currentPlaybackGeneration
+              ) {
+                activePlayer.audioFormat?.let { handleDecodedAudioFormat(it, currentPlaybackGeneration) }
+              }
               // seek 收敛期间摘下的下一曲预载在缓冲补齐后重建（内部按 URL 判重，无变化即返回）
               scheduleNextTrackPreload()
             } else {
@@ -1919,6 +2180,16 @@ class PlaybackManager private constructor(
             if (pendingSongId > 0L) {
               pendingHistorySongId = 0L
               emitCustomAction("trackPlayed", pendingSongId, null, null, null, true, null)
+            }
+            // 暂停态切音质 / 冷启动预载曲目真正开播后补调落盘缓存
+            val pendingCacheTrack = pendingSongCacheTrack
+            if (pendingCacheTrack != null) {
+              pendingSongCacheTrack = null
+              if (pendingCacheTrack.url == currentSource &&
+                pendingCacheTrack.trackKey() == currentMetadata.trackKey()
+              ) {
+                scheduleSongCacheDownload(pendingCacheTrack)
+              }
             }
           }
           refreshCurrentMediaItemMetadata()
@@ -2015,10 +2286,13 @@ class PlaybackManager private constructor(
             emitCustomAction("pause", null, null, null, null, true, null)
             return
           }
+          pendingResolveTarget?.preloadOnly = true
           super.pause()
         }
 
         override fun stop() {
+          pendingResolveTarget = null
+          resolveTokenCounter.incrementAndGet()
           cancelPendingRecovery()
           super.stop()
         }
@@ -2126,7 +2400,12 @@ class PlaybackManager private constructor(
     ContextCompat.startForegroundService(appContext, intent)
   }
 
-  private fun buildMediaItem(url: String?): MediaItem = buildMediaItem(url, currentMetadata)
+  private fun ensureActivePlaybackGeneration(): Long {
+    if (currentPlaybackGeneration <= 0L) {
+      currentPlaybackGeneration = playbackGenerationCounter.incrementAndGet()
+    }
+    return currentPlaybackGeneration
+  }
 
   /**
    * 纯函数构造 MediaItem：与 currentMetadata/player 状态解耦。
@@ -2135,6 +2414,7 @@ class PlaybackManager private constructor(
   private fun buildMediaItem(
     url: String?,
     metadata: TrackMetadata,
+    tag: Any? = null,
   ): MediaItem {
     val builder = MediaItem.Builder()
     if (!url.isNullOrEmpty()) {
@@ -2143,6 +2423,9 @@ class PlaybackManager private constructor(
       if ("content" == uri.scheme) {
         resolveContentMimeType(uri)?.let { builder.setMimeType(it) }
       }
+    }
+    if (tag != null) {
+      builder.setTag(tag)
     }
     builder.setMediaMetadata(buildMediaMetadata(metadata))
     return builder.build()
@@ -2254,8 +2537,19 @@ class PlaybackManager private constructor(
     forward: Boolean,
     remainAttempts: Int,
     recoveryGen: Long? = null,
+  ) = resolveAndPlayAsync(next, AdvancePolicy(source, forward, remainAttempts, recoveryGen), preloadOnly = false)
+
+  private fun resolveAndPlayAsync(
+    next: PlaybackQueue.Track?,
+    policy: AdvancePolicy,
+    preloadOnly: Boolean = false,
   ) {
+    val source = policy.source
+    val forward = policy.forward
+    val remainAttempts = policy.remainAttempts
+    val recoveryGen = policy.recoveryGen
     if (next == null) {
+      pendingResolveTarget = null
       if (forward && personalFmMode) {
         requestFmRefill(source, recoveryGen)
       } else if (recoveryGen != null) {
@@ -2270,41 +2564,68 @@ class PlaybackManager private constructor(
     }
     // 失败兜底绕回原曲时直接终止，避免单曲队列反复装载同一失效地址
     if (recoveryGen != null && isFailedTrack(next)) {
+      pendingResolveTarget = null
       stopAndEmitResolveFailure()
       return
     }
     if (next.playable()) {
-      playFromQueue(next, source)
+      if (preloadOnly) {
+        preloadFromQueue(next, source, 0L)
+      } else {
+        playFromQueue(next, source)
+      }
       prefetchUpcomingUrls()
       return
     }
     if (remainAttempts <= 0) {
+      pendingResolveTarget = null
       stopAndEmitResolveFailure()
       return
     }
 
     val target = next
     val myToken = resolveTokenCounter.incrementAndGet()
+    val levelSnapshot = urlResolver.currentSongLevelRaw()
+    val pending =
+      PendingResolveTarget.Advance(
+        token = myToken,
+        queueIndex = playbackQueue.getCurrentIndex(),
+        trackKey = target.trackKey(),
+        policy = policy,
+        preloadOnly = preloadOnly,
+      )
+    pendingResolveTarget = pending
     urlResolver.submitResolve(target) { url ->
       playbackHandler.post {
         if (myToken != resolveTokenCounter.get()) return@post
+        val livePreloadOnly = pending.preloadOnly
+        if (pendingResolveTarget === pending) pendingResolveTarget = null
         if (recoveryGen != null && !canContinueAdvance(recoveryGen)) {
           recoveryInFlight = false
           return@post
         }
         if (url != null) {
           target.url = url
-          playbackQueue.updateTrackUrl(target, url)
-          playFromQueue(target, source)
+          target.resolvedSongLevelRaw = levelSnapshot
+          playbackQueue.updateTrackUrl(target, url, levelSnapshot)
+          if (livePreloadOnly) {
+            preloadFromQueue(target, source, 0L)
+          } else {
+            playFromQueue(target, source)
+          }
           prefetchUpcomingUrls()
+        } else if (livePreloadOnly) {
+          Log.w(TAG, "resolveAndPlayAsync failed while paused, stop auto skip: source=$source")
+          emitError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "resolve failed while paused: $source")
+          updateNotification()
         } else if (forward) {
           Log.w(TAG, "resolveAndPlayAsync failed, skip forward")
           val again = playbackQueue.advanceRaw(false)
-          resolveAndPlayAsync(again, source, true, remainAttempts - 1, recoveryGen)
+          resolveAndPlayAsync(again, policy.copy(forward = true, remainAttempts = remainAttempts - 1))
         } else {
           Log.w(TAG, "resolveAndPlayAsync failed, skip backward")
           val again = playbackQueue.backRaw()
-          resolveAndPlayAsync(again, source, false, remainAttempts - 1, recoveryGen)
+          resolveAndPlayAsync(again, policy.copy(forward = false, remainAttempts = remainAttempts - 1))
         }
       }
     }
@@ -2355,9 +2676,12 @@ class PlaybackManager private constructor(
     preloadedNextItem?.let { manager.remove(it) }
     preloadedNextItem = null
     preloadedNextUrl = nextUrl
+    preloadedNextGeneration = 0L
     if (next != null && !nextUrl.isNullOrEmpty()) {
-      val item = buildMediaItem(nextUrl, trackToMetadata(next))
+      val preloadGen = playbackGenerationCounter.incrementAndGet()
+      val item = buildMediaItem(nextUrl, trackToMetadata(next), preloadGen)
       preloadedNextItem = item
+      preloadedNextGeneration = preloadGen
       manager.add(item, 0)
       manager.invalidate()
     }
@@ -2369,6 +2693,7 @@ class PlaybackManager private constructor(
     preloadManager?.remove(item)
     preloadedNextItem = null
     preloadedNextUrl = null
+    preloadedNextGeneration = 0L
   }
 
   /**
@@ -2383,6 +2708,7 @@ class PlaybackManager private constructor(
     positionMs: Long,
   ) {
     if (track == null || !track.playable()) return
+    pendingResolveTarget = null
     resolveTokenCounter.incrementAndGet()
     fmRefillGuard = false
     bufferingRecoveries = 0
@@ -2391,11 +2717,12 @@ class PlaybackManager private constructor(
     cancelBufferingWatchdog()
     stuckRebuildDone = false
     resetRecoveryState()
+    cancelSongCacheDownload()
     pendingHistorySongId = track.songId
 
     val metadata = trackToMetadata(track)
-    startTrackFromState(track.url, metadata, track.liked, true, autoPlay = false)
-    if (positionMs > 0) restoreSeekAfterStart(positionMs)
+    startTrackFromState(track.url, metadata, track.liked, autoPlay = false, startPositionMs = positionMs)
+    pendingSongCacheTrack = track.copy()
 
     plugin?.let {
       val payload = JSObject()
@@ -2403,6 +2730,7 @@ class PlaybackManager private constructor(
       payload.put("success", true)
       // 标记为预载：曲目并未真正播放，前端据此不计入播放历史
       payload.put("preload", true)
+      payload.put("playbackGeneration", currentPlaybackGeneration)
       payload.put("songId", track.songId)
       payload.put("playListIndex", track.playListIndex)
       payload.put("source", source)
@@ -2420,8 +2748,10 @@ class PlaybackManager private constructor(
   private fun playFromQueue(
     track: PlaybackQueue.Track?,
     source: String,
+    startPositionMs: Long = 0L,
   ) {
     if (track == null || !track.playable()) return
+    pendingResolveTarget = null
     resolveTokenCounter.incrementAndGet()
     fmRefillGuard = false
     // 新曲开播：旧缓冲计数与僵死自救标记作废，看门狗由后续 READY/BUFFERING 状态重建
@@ -2437,7 +2767,7 @@ class PlaybackManager private constructor(
     carLyricState.clear()
 
     val metadata = trackToMetadata(track)
-    startTrackFromState(track.url, metadata, track.liked, true)
+    startTrackFromState(track.url, metadata, track.liked, autoPlay = true, startPositionMs = startPositionMs)
 
     if (personalFmMode && track.songId > 0) {
       markFmPlayed(track.songId)
@@ -2448,6 +2778,7 @@ class PlaybackManager private constructor(
       val payload = JSObject()
       payload.put("action", "trackChanged")
       payload.put("success", true)
+      payload.put("playbackGeneration", currentPlaybackGeneration)
       payload.put("songId", track.songId)
       payload.put("playListIndex", track.playListIndex)
       payload.put("source", source)
@@ -2483,42 +2814,56 @@ class PlaybackManager private constructor(
     ensureInitialized()
     ensureServiceRunning()
     cancelPendingRecovery()
-    Log.d(TAG, "playIndexAt index=$index positionMs=$positionMs fm=$personalFmMode preload=$preloadOnly")
-    val track = playbackQueue.trackAt(index)
+    val targetIndex = resolvePlayIndexTarget(playbackQueue, personalFmMode, index)
+    Log.d(TAG, "playIndexAt index=$index target=$targetIndex positionMs=$positionMs fm=$personalFmMode preload=$preloadOnly")
+    val track = playbackQueue.trackAt(targetIndex)
     if (track == null) {
+      pendingResolveTarget = null
+      resolveTokenCounter.incrementAndGet()
       // 越界必须上抛 error：插件调用仍会正常 resolve，JS 只能靠该事件复位 trackLoading
-      Log.w(TAG, "playIndexAt out of bounds: index=$index size=${playbackQueue.size()}")
-      emitError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "playIndex out of bounds: $index")
+      Log.w(TAG, "playIndexAt out of bounds: index=$targetIndex size=${playbackQueue.size()}")
+      emitError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "playIndex out of bounds: $targetIndex")
       return
     }
-    // 锚定游标到点击曲目：否则解析失败跳曲、后续 next/prev、预取 upcoming 都仍以旧曲目为基准
-    if (!personalFmMode) playbackQueue.setCurrentIndex(index)
+    // 锚定游标到目标曲目（FM 重载时 targetIndex 已是对齐后的当前游标，新 FM 队列则锚定 0）
+    playbackQueue.setCurrentIndex(targetIndex)
     if (track.playable()) {
       if (preloadOnly) {
         preloadFromQueue(track, "index", positionMs)
       } else {
-        playFromQueue(track, "index")
-        restoreSeekAfterStart(positionMs)
+        playFromQueue(track, "index", positionMs)
       }
       prefetchUpcomingUrls()
       return
     }
     val myToken = resolveTokenCounter.incrementAndGet()
+    val levelSnapshot = urlResolver.currentSongLevelRaw()
+    val pending =
+      PendingResolveTarget.PlayIndex(
+        token = myToken,
+        queueIndex = targetIndex,
+        trackKey = track.trackKey(),
+        positionMs = positionMs,
+        preloadOnly = preloadOnly,
+      )
+    pendingResolveTarget = pending
     urlResolver.submitResolve(track) { url ->
       playbackHandler.post {
         if (myToken != resolveTokenCounter.get()) return@post
+        val livePreloadOnly = pending.preloadOnly
+        if (pendingResolveTarget === pending) pendingResolveTarget = null
         if (url == null) {
           // 预载解析失败不跳曲：跳曲链路会直接开播，违背用户关闭自动播放的意图；
           // 保持空播放器并上抛 error 让前端回 idle，用户主动点播放时再走正常点播兜底
-          if (preloadOnly) {
-            Log.w(TAG, "preload resolve failed, keep player empty: index=$index")
-            emitError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "preload resolve failed: index=$index")
+          if (livePreloadOnly) {
+            Log.w(TAG, "preload resolve failed, keep player empty: index=$targetIndex")
+            emitError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "preload resolve failed: index=$targetIndex")
             return@post
           }
           // 房间歌曲不可播放时暂停并提示，不自动向对方切歌
           if (togetherRoomMode) {
-            Log.w(TAG, "room track resolve failed: index=$index")
-            emitError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "room track resolve failed: index=$index")
+            Log.w(TAG, "room track resolve failed: index=$targetIndex")
+            emitError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "room track resolve failed: index=$targetIndex")
             return@post
           }
           // 点击曲目解析失败：跳下一首（复用既有跳曲链路，重试 4 次）
@@ -2527,23 +2872,16 @@ class PlaybackManager private constructor(
           return@post
         }
         track.url = url
-        playbackQueue.updateTrackUrl(track, url)
-        if (preloadOnly) {
+        track.resolvedSongLevelRaw = levelSnapshot
+        playbackQueue.updateTrackUrl(track, url, levelSnapshot)
+        if (livePreloadOnly) {
           preloadFromQueue(track, "index", positionMs)
         } else {
-          playFromQueue(track, "index")
-          restoreSeekAfterStart(positionMs)
+          playFromQueue(track, "index", positionMs)
         }
         prefetchUpcomingUrls()
       }
     }
-  }
-
-  /** 开播后恢复进度（ExoPlayer 会把 seek 排队到 prepare 之后生效）。 */
-  private fun restoreSeekAfterStart(positionMs: Long) {
-    if (positionMs <= 0) return
-    player?.seekTo(positionMs)
-    beginPendingSeek(positionMs)
   }
 
   /**
@@ -2612,17 +2950,17 @@ class PlaybackManager private constructor(
   private fun scheduleSongCacheDownload(track: PlaybackQueue.Track) {
     cancelSongCacheDownload()
     val url = track.url ?: return
-    if (!songCacheEnabled || track.songId <= 0) return
+    if (!songCacheEnabled) return
     if (!url.startsWith("http")) return
-    val cacheKey = urlResolver.songCacheKeyFor(track) ?: return
-    val songId = track.songId
+    val cacheKey = urlResolver.songCacheWriteKeyFor(track, url) ?: return
+    val trackKey = track.trackKey()
     val r =
       Runnable {
         if (player?.playbackState == Player.STATE_BUFFERING) {
-          Log.d(TAG, "song cache download skipped (buffering) songId=$songId")
+          Log.d(TAG, "song cache download skipped (buffering) trackKey=$trackKey")
           return@Runnable
         }
-        Log.d(TAG, "song cache download start songId=$songId")
+        Log.d(TAG, "song cache download start trackKey=$trackKey")
         songCacheExecutor.execute {
           SongCacheFetcher.download(appContext, cacheKey, url)
         }
@@ -2637,6 +2975,7 @@ class PlaybackManager private constructor(
       playbackHandler.removeCallbacks(r)
       pendingSongCacheRunnable = null
     }
+    pendingSongCacheTrack = null
   }
 
   /**
@@ -2655,10 +2994,10 @@ class PlaybackManager private constructor(
     recoveryInFlight = false
     fallbackReloadDone = false
     failedOfficialUrl = null
-    nativeRecoverySongId = 0L
+    nativeRecoveryTrackKey = ""
     nativeRecoveryAttempts = 0
     urlExpireRetried = false
-    urlExpireRetriedSongId = 0L
+    urlExpireRetriedTrackKey = ""
     inFlightExpireRecovery = null
     pausedExpireRecovery = null
   }
@@ -2666,7 +3005,7 @@ class PlaybackManager private constructor(
   private fun cancelPendingRecovery(fromPause: Boolean = false) {
     if (fromPause && recoveryInFlight) {
       inFlightExpireRecovery?.let { ctx ->
-        if (ctx.songId == currentMetadata.songId && ctx.expiredUrl == currentSource) {
+        if (ctx.trackKey == currentMetadata.trackKey() && ctx.expiredUrl == currentSource) {
           ctx.positionMs = max(0L, getPositionMs())
           pausedExpireRecovery = ctx
         }
@@ -2681,26 +3020,30 @@ class PlaybackManager private constructor(
 
   /** 恢复播放入口：优先接续被暂停打断的过期刷新，避免在 STATE_IDLE 上裸调 play() 空转。 */
   private fun resumePlaybackInternal() {
+    // 异步解析期间用户点播放：实时取消 preloadOnly，避免解析完成后被旧闭包反杀成暂停
+    pendingResolveTarget?.preloadOnly = false
     val p = player ?: return
     val interrupted = pausedExpireRecovery
     if (interrupted != null &&
-      interrupted.songId == currentMetadata.songId &&
+      interrupted.trackKey == currentMetadata.trackKey() &&
       interrupted.expiredUrl == currentSource &&
-      !remoteMode && !togetherRoomMode
+      !remoteMode &&
+      !togetherRoomMode
     ) {
       pausedExpireRecovery = null
       // STATE_IDLE 下 play() 不会出声，仅先把 playWhenReady 置 true 以满足恢复回调的播放意图判定
       p.play()
       val heldUrl = interrupted.freshUrl
       if (!heldUrl.isNullOrEmpty()) {
-        Log.i(TAG, "resume interrupted expire recovery with held url songId=${interrupted.songId}")
+        Log.i(TAG, "resume interrupted expire recovery with held url track=${interrupted.trackKey}")
         if (!applyRecoveredUrl(heldUrl, interrupted.positionMs)) {
           handlePlaybackFailure(interrupted.errorCode, interrupted.errorMessage)
         }
       } else {
-        Log.i(TAG, "restart interrupted expire recovery songId=${interrupted.songId}")
+        Log.i(TAG, "restart interrupted expire recovery track=${interrupted.trackKey}")
         startUrlExpireRefresh(
-          interrupted.songId,
+          interrupted.trackKey,
+          interrupted.track,
           interrupted.expiredUrl,
           interrupted.expireCode,
           interrupted.positionMs,
@@ -2713,7 +3056,7 @@ class PlaybackManager private constructor(
     if (p.playbackState == Player.STATE_IDLE && currentSource.isNotEmpty()) {
       // 其它原因取消恢复后停留在 STATE_IDLE：ExoPlayer 必须重新 prepare 才能起播
       try {
-        p.setMediaItem(buildMediaItem(currentSource, currentMetadata), max(0L, p.currentPosition))
+        p.setMediaItem(buildMediaItem(currentSource, currentMetadata, ensureActivePlaybackGeneration()), max(0L, p.currentPosition))
         p.prepare()
       } catch (e: Exception) {
         Log.w(TAG, "rebuild idle player on resume failed", e)
@@ -2734,17 +3077,28 @@ class PlaybackManager private constructor(
   private fun canContinueAdvance(generation: Long): Boolean =
     generation == recoveryGeneration && !remoteMode && !togetherRoomMode && player?.playWhenReady == true
 
-  private fun isFailedTrack(track: PlaybackQueue.Track): Boolean =
-    track.songId == currentMetadata.songId && (track.songId > 0 || track.url == currentSource)
+  private fun isFailedTrack(track: PlaybackQueue.Track): Boolean {
+    val currentKey = currentMetadata.trackKey()
+    if (currentKey.isNotEmpty()) return track.trackKey() == currentKey
+    return track.songId == currentMetadata.songId && (track.songId > 0 || track.url == currentSource)
+  }
 
   private fun currentTrackForFallback(): PlaybackQueue.Track? {
-    playbackQueue.current()?.takeIf { it.songId == currentMetadata.songId }?.let { return it.copy() }
+    val currentKey = currentMetadata.trackKey()
+    playbackQueue
+      .current()
+      ?.takeIf {
+        if (currentKey.isNotEmpty()) it.trackKey() == currentKey else it.songId == currentMetadata.songId
+      }?.let { return it.copy() }
     val meta = currentMetadata
-    if (meta.songId <= 0) return null
+    if (meta.songId <= 0 && meta.sourceId.isEmpty()) return null
     return PlaybackQueue.Track().apply {
       songId = meta.songId
       source = meta.source.ifEmpty { "netease" }
-      sourceId = meta.songId.toString()
+      sourceId = meta.sourceId.ifEmpty { if (meta.songId > 0) meta.songId.toString() else "" }
+      extId = meta.extId
+      mediaId = meta.mediaId
+      albumId = meta.albumId
       title = meta.title
       artist = meta.artist
       album = meta.album
@@ -2778,11 +3132,12 @@ class PlaybackManager private constructor(
       recoveryInFlight = true
       val tokenSnapshot = resolveTokenCounter.get()
       val positionMs = max(0L, getPositionMs())
+      val trackKey = track.trackKey()
       track.url = null
       emitPlaybackState(true)
       urlResolver.submitResolve(track, expiredUrl = failedOfficialUrl) { url ->
         playbackHandler.post {
-          if (!canContinueRecovery(generation, tokenSnapshot) || togetherRoomMode || track.songId != currentMetadata.songId) {
+          if (!canContinueRecovery(generation, tokenSnapshot) || togetherRoomMode || trackKey != currentMetadata.trackKey()) {
             return@post
           }
           recoveryInFlight = false
@@ -2808,23 +3163,26 @@ class PlaybackManager private constructor(
 
   /**
    * URL 过期自愈：当 cause 链含 InvalidResponseCodeException 且 code 为 403/401/410 时，
-   * 经 urlResolver 走一遍下载 → 播放回退链取新鲜 URL（每次装载最多一次，拒用原失效直链）。
+   * 经 urlResolver 刷新对应平台直链（每次装载最多一次，拒用原失效直链）。
    */
   @Synchronized
   private fun tryHandleUrlExpireRetry(error: PlaybackException): Boolean {
     val expireCode = extractUrlExpireResponseCode(error) ?: return false
-    val songId = currentMetadata.songId
-    if (songId <= 0 || currentSource.isEmpty()) return false
-    if (urlExpireRetried && urlExpireRetriedSongId == songId) {
+    val track = currentTrackForFallback() ?: return false
+    val trackKey = track.trackKey()
+    if (trackKey.isEmpty() || currentSource.isEmpty()) return false
+    if (track.source != "netease" && track.source != "qqmusic" && track.source != "kugou") return false
+    if (urlExpireRetried && urlExpireRetriedTrackKey == trackKey) {
       // 刷新得到的新链接再次被拒绝时不再落入普通网络重试，直接走失败兜底
       failedOfficialUrl = currentSource
       handlePlaybackFailure(error.errorCode, error.message)
       return true
     }
-    urlExpireRetriedSongId = songId
+    urlExpireRetriedTrackKey = trackKey
     urlExpireRetried = true
     startUrlExpireRefresh(
-      songId,
+      trackKey,
+      track,
       currentSource,
       expireCode,
       max(0L, getPositionMs()),
@@ -2835,7 +3193,8 @@ class PlaybackManager private constructor(
   }
 
   private fun startUrlExpireRefresh(
-    songId: Long,
+    trackKey: String,
+    track: PlaybackQueue.Track,
     expiredUrl: String,
     expireCode: Int,
     positionMs: Long,
@@ -2845,56 +3204,57 @@ class PlaybackManager private constructor(
     recoveryInFlight = true
     val generation = ++recoveryGeneration
     val tokenSnapshot = resolveTokenCounter.get()
-    val ctx = InterruptedExpireRecovery(songId, expiredUrl, positionMs, expireCode, errorCode, errorMessage)
+    val ctx = InterruptedExpireRecovery(trackKey, track, expiredUrl, positionMs, expireCode, errorCode, errorMessage)
     inFlightExpireRecovery = ctx
     val expiredHost = sanitizeHostForLog(expiredUrl)
-    emitDiagnosticLog("DIAG-UrlExpireRetry", "songId=$songId host=$expiredHost code=$expireCode gen=$generation retry=1")
-    Log.w(TAG, "url expired $expireCode songId=$songId host=$expiredHost gen=$generation, fetch fresh url")
+    emitDiagnosticLog("DIAG-UrlExpireRetry", "track=$trackKey host=$expiredHost code=$expireCode gen=$generation retry=1")
+    Log.w(TAG, "url expired $expireCode track=$trackKey host=$expiredHost gen=$generation, fetch fresh url")
     emitPlaybackState(true)
     networkExecutor.execute {
       val freshUrl =
         try {
-          urlResolver.refreshExpiredUrl(songId, expiredUrl)
+          urlResolver.refreshExpiredUrl(track, expiredUrl)
         } catch (e: Exception) {
-          Log.w(TAG, "url expire retry failed songId=$songId", e)
+          Log.w(TAG, "url expire retry failed track=$trackKey", e)
           null
         }
       playbackHandler.post {
-        if (!canContinueRecovery(generation, tokenSnapshot) || currentMetadata.songId != songId) {
+        if (!canContinueRecovery(generation, tokenSnapshot) || currentMetadata.trackKey() != trackKey) {
           // 被暂停打断后迟到的结果：仍匹配当前失效链接则暂存供用户恢复播放时复用，绝不自动起播
           if (!freshUrl.isNullOrEmpty() && pausedExpireRecovery === ctx && currentSource == expiredUrl) {
             ctx.freshUrl = freshUrl
-            Log.i(TAG, "url expire retry cached fresh url after pause songId=$songId")
+            Log.i(TAG, "url expire retry cached fresh url after pause track=$trackKey")
           }
           return@post
         }
         if (inFlightExpireRecovery === ctx) inFlightExpireRecovery = null
         recoveryInFlight = false
         if (freshUrl.isNullOrEmpty()) {
-          Log.w(TAG, "url expire retry no fresh url songId=$songId gen=$generation")
+          Log.w(TAG, "url expire retry no fresh url track=$trackKey gen=$generation")
           failedOfficialUrl = expiredUrl
           handlePlaybackFailure(errorCode, errorMessage ?: "url expired $expireCode, no fresh url")
           return@post
         }
         val freshHost = sanitizeHostForLog(freshUrl)
-        emitDiagnosticLog("DIAG-UrlExpireRetry", "songId=$songId freshHost=$freshHost gen=$generation apply")
-        Log.i(TAG, "url expire retry apply fresh host=$freshHost songId=$songId gen=$generation")
+        emitDiagnosticLog("DIAG-UrlExpireRetry", "track=$trackKey freshHost=$freshHost gen=$generation apply")
+        Log.i(TAG, "url expire retry apply fresh host=$freshHost track=$trackKey gen=$generation")
         if (!applyRecoveredUrl(freshUrl, positionMs)) {
           handlePlaybackFailure(errorCode, errorMessage)
           return@post
         }
-        nativeRecoverySongId = 0L
+        nativeRecoveryTrackKey = ""
         nativeRecoveryAttempts = 0
       }
     }
   }
 
   private fun recoverCurrentTrackAfterError(error: PlaybackException): Boolean {
-    val songId = currentMetadata.songId
-    if (songId <= 0 || !currentMetadata.canLike) return false
-    if (currentSource.isEmpty() || !isRecoverablePlaybackError(error)) return false
-    if (nativeRecoverySongId != songId) {
-      nativeRecoverySongId = songId
+    val track = currentTrackForFallback() ?: return false
+    val trackKey = track.trackKey()
+    if (trackKey.isEmpty() || currentSource.isEmpty() || !isRecoverablePlaybackError(error)) return false
+    if (track.source != "netease" && track.source != "qqmusic" && track.source != "kugou") return false
+    if (nativeRecoveryTrackKey != trackKey) {
+      nativeRecoveryTrackKey = trackKey
       nativeRecoveryAttempts = 0
     }
     if (nativeRecoveryAttempts >= NATIVE_ERROR_RECOVERY_MAX_ATTEMPTS) return false
@@ -2903,12 +3263,13 @@ class PlaybackManager private constructor(
     val generation = ++recoveryGeneration
     val tokenSnapshot = resolveTokenCounter.get()
     val positionMs = max(0L, getPositionMs())
-    Log.w(TAG, "native recover playback error code=${error.errorCode} songId=$songId")
+    Log.w(TAG, "native recover playback error code=${error.errorCode} track=$trackKey")
     emitPlaybackState(true)
-    urlResolver.clear(songId)
-    urlResolver.submitResolve(songId) { url ->
+    urlResolver.clear(track)
+    track.url = null
+    urlResolver.submitResolve(track) { url ->
       playbackHandler.post {
-        if (!canContinueRecovery(generation, tokenSnapshot) || currentMetadata.songId != songId) return@post
+        if (!canContinueRecovery(generation, tokenSnapshot) || currentMetadata.trackKey() != trackKey) return@post
         recoveryInFlight = false
         if (url.isNullOrEmpty() || !applyRecoveredUrl(url, positionMs)) {
           handlePlaybackFailure(error.errorCode, error.message)
@@ -2928,7 +3289,7 @@ class PlaybackManager private constructor(
     try {
       clearPendingSeek()
       durationCalibratedForSource = ""
-      p.setMediaItem(buildMediaItem(url, metadata), positionMs)
+      p.setMediaItem(buildMediaItem(url, metadata, ensureActivePlaybackGeneration()), positionMs)
       p.prepare()
       if (positionMs > 0) beginPendingSeek(positionMs)
     } catch (e: Exception) {
@@ -2937,7 +3298,17 @@ class PlaybackManager private constructor(
     }
     currentSource = url
     currentMetadata = metadata
-    playbackQueue.updateTrackUrl(metadata.songId, url)
+    clearDecodedAudioFormat()
+    val levelSnapshot = urlResolver.currentSongLevelRaw()
+    val trackKey = metadata.trackKey()
+    val currentTrack = playbackQueue.current()
+    if (currentTrack != null && trackKey.isNotEmpty() && currentTrack.trackKey() == trackKey) {
+      currentTrack.url = url
+      currentTrack.resolvedSongLevelRaw = levelSnapshot
+      playbackQueue.updateTrackUrl(currentTrack, url, levelSnapshot)
+    } else if (trackKey.isNotEmpty()) {
+      playbackQueue.updateTrackUrlByKey(trackKey, url, levelSnapshot)
+    }
     failedOfficialUrl = null
     updateNotification()
     emitPlaybackState(true)
@@ -2994,7 +3365,7 @@ class PlaybackManager private constructor(
     cancelSongCacheDownload()
     releaseNextTrackPreload()
     try {
-      p.setMediaItem(buildMediaItem(currentSource, currentMetadata))
+      p.setMediaItem(buildMediaItem(currentSource, currentMetadata, ensureActivePlaybackGeneration()))
       p.prepare()
       if (positionMs > 0) {
         p.seekTo(positionMs)
@@ -3014,6 +3385,10 @@ class PlaybackManager private constructor(
   private fun trackToMetadata(track: PlaybackQueue.Track): TrackMetadata {
     val m = TrackMetadata()
     m.songId = track.songId
+    m.sourceId = track.sourceId
+    m.extId = track.extId
+    m.mediaId = track.mediaId
+    m.albumId = track.albumId
     m.durationMs = track.durationMs
     m.canLike = track.canLike
     m.liked = track.liked
@@ -3042,45 +3417,156 @@ class PlaybackManager private constructor(
     source: String?,
     metadata: TrackMetadata?,
     likedState: Boolean,
-    emitProgressImmediately: Boolean,
     autoPlay: Boolean = true,
+    startPositionMs: Long = 0L,
   ) {
     if (player == null) return
+    val safeStartPositionMs = max(0L, startPositionMs)
     currentSource = source ?: ""
     currentMetadata = metadata?.copy() ?: TrackMetadata()
+    clearDecodedAudioFormat()
     liked = likedState
     clearPendingSeek()
-    updateLastKnownPosition(0L)
+    updateLastKnownPosition(safeStartPositionMs)
     durationCalibratedForSource = ""
     player?.let {
-      val item = buildMediaItem(source, metadata ?: TrackMetadata())
-      // 下一曲已在 DefaultPreloadManager 预加载：按 URL 命中预载项并直接复用其 PreloadMediaSource。
+      // 换源会继承旧的 playWhenReady，预载必须在 setMediaSource / prepare 前暂停。
+      if (!autoPlay) it.pause()
+      // 下一曲已在 DefaultPreloadManager 预加载：仅从头起播且代际严格递增时按 URL 复用 PreloadMediaSource。
       // 不按 MediaItem.equals 匹配——封面字节在预载与起播之间可能已被 loadCoverBitmapAsync 更新
       val preloadedItem = preloadedNextItem
+      val matchesFreshPreload =
+        preloadedItem != null &&
+          source == preloadedNextUrl &&
+          preloadedNextGeneration > currentPlaybackGeneration
       val preloaded =
-        if (preloadedItem != null && source == preloadedNextUrl) preloadManager?.getMediaSource(preloadedItem) else null
+        if (safeStartPositionMs <= 0L && matchesFreshPreload) {
+          preloadedItem?.let { item -> preloadManager?.getMediaSource(item) }
+        } else {
+          null
+        }
       if (preloaded != null && preloadedItem != null) {
-        player?.setMediaSource(preloaded)
+        currentPlaybackGeneration = preloadedNextGeneration
+        it.setMediaSource(preloaded)
         // 起播后移出预载管理器避免条目累积；isUsedByPlayer 守卫保证只清理预载侧资源
         preloadManager?.remove(preloadedItem)
         preloadedNextItem = null
         preloadedNextUrl = null
+        preloadedNextGeneration = 0L
       } else {
-        player?.setMediaItem(item)
+        currentPlaybackGeneration = playbackGenerationCounter.incrementAndGet()
+        val item = buildMediaItem(source, metadata ?: TrackMetadata(), currentPlaybackGeneration)
+        // 断点续播 / 切音质重载直接以 startPositionMs 装载，避免先闪 0:00 及从 0 字节无效拉流
+        if (safeStartPositionMs > 0L) {
+          it.setMediaItem(item, safeStartPositionMs)
+        } else {
+          it.setMediaItem(item)
+        }
       }
-      player?.prepare()
-      player?.seekTo(0L)
+      it.prepare()
+      if (safeStartPositionMs > 0L) {
+        beginPendingSeek(safeStartPositionMs)
+      }
       // 预载场景（冷启动恢复且未开自动播放）只装载不发声
-      if (autoPlay) player?.play()
+      if (autoPlay) it.play()
     }
     loadCoverBitmapAsync(currentMetadata.coverUrl)
     requestCarLyricTimeline(currentMetadata)
     updateMediaSessionButtons()
     updateNotification()
     emitPlaybackState(true)
-    if (emitProgressImmediately) {
-      emitProgressChanged()
+    emitProgressChanged()
+  }
+
+  private fun clearDecodedAudioFormat() {
+    currentDecodedQuality = null
+    currentDecodedQualityTrackKey = ""
+    currentDecodedQualityGeneration = 0L
+  }
+
+  private fun handleDecodedAudioFormat(
+    format: Format,
+    generation: Long,
+  ) {
+    if (remoteMode || currentSource.isEmpty()) return
+    if (generation <= 0L || generation != currentPlaybackGeneration) return
+    val trackKey = currentMetadata.trackKey().ifEmpty { playbackQueue.current()?.trackKey().orEmpty() }
+    val fallbackBitRate =
+      if (format.averageBitrate <= 0 && format.peakBitrate <= 0 && format.bitrate <= 0) {
+        estimateFallbackBitRate(currentSource, resolveEffectiveDurationMs())
+      } else {
+        0
+      }
+    val quality = AudioFormatQualityMapper.fromFormat(format, fallbackBitRate) ?: return
+    if (
+      quality == currentDecodedQuality &&
+      trackKey == currentDecodedQualityTrackKey &&
+      generation == currentDecodedQualityGeneration
+    ) {
+      return
     }
+    currentDecodedQuality = quality
+    currentDecodedQualityTrackKey = trackKey
+    currentDecodedQualityGeneration = generation
+    emitDecodedAudioFormat(quality, trackKey, generation)
+  }
+
+  private fun emitCurrentDecodedAudioFormat() {
+    val quality = currentDecodedQuality ?: return
+    val generation = currentDecodedQualityGeneration
+    if (generation <= 0L || generation != currentPlaybackGeneration) return
+    emitDecodedAudioFormat(quality, currentDecodedQualityTrackKey, generation)
+  }
+
+  private fun emitDecodedAudioFormat(
+    quality: DecodedAudioQuality,
+    trackKey: String,
+    playbackGeneration: Long,
+  ) {
+    val payload = JSObject()
+    payload.put("codec", quality.codec)
+    payload.put("sampleRate", quality.sampleRate)
+    payload.put("bitsPerSample", quality.bitsPerSample)
+    payload.put("bitRate", quality.bitRate)
+    payload.put("channels", quality.channels)
+    payload.put("playbackGeneration", playbackGeneration)
+    if (trackKey.isNotEmpty()) {
+      payload.put("trackKey", trackKey)
+    }
+    plugin?.emitEvent("audioFormatChanged", payload, true)
+  }
+
+  private fun resolveEffectiveDurationMs(): Long {
+    val playerDur = player?.duration ?: C.TIME_UNSET
+    if (playerDur != C.TIME_UNSET && playerDur > 0L) return playerDur
+    if (currentMetadata.durationMs > 0L) return currentMetadata.durationMs
+    return playbackQueue.current()?.durationMs ?: 0L
+  }
+
+  private fun estimateFallbackBitRate(
+    source: String,
+    durationMs: Long,
+  ): Int {
+    if (source.isEmpty() || durationMs <= 0L) return 0
+    val contentLength =
+      try {
+        if (source.startsWith("http://") || source.startsWith("https://")) {
+          val cache = AudioCacheProvider.peekSimpleCache()
+          val cacheKey = AudioCacheProvider.resolveCacheKey(Uri.parse(source))
+          cache?.getContentMetadata(cacheKey)?.let { ContentMetadata.getContentLength(it) } ?: -1L
+        } else if (source.startsWith("content://")) {
+          resolveContentLength(appContext, Uri.parse(source))
+        } else if (source.startsWith("file://")) {
+          Uri.parse(source).path?.let { File(it).length() } ?: -1L
+        } else if (source.startsWith("/")) {
+          File(source).length()
+        } else {
+          -1L
+        }
+      } catch (_: Throwable) {
+        -1L
+      }
+    return AudioFormatQualityMapper.estimateBitRate(contentLength, durationMs)
   }
 
   private fun buildAvailableSessionCommands(): SessionCommands {
@@ -3419,8 +3905,8 @@ class PlaybackManager private constructor(
   }
 
   private fun emitProgressChanged() {
-    // 250ms tick 只在播放中执行，顺带校准播放状态缓存，保证线程外插值时钟及时生效
-    cachedIsPlaying = true
+    // preloadOnly / 暂停态起播也会立即上报一次进度，必须以真实播放态为准，防止暂停时歌词时钟误插值
+    cachedIsPlaying = player?.isPlaying == true
     emitProgressChanged(getPositionMs(), true, false)
   }
 
@@ -3998,6 +4484,10 @@ class PlaybackManager private constructor(
 
   class TrackMetadata {
     var songId: Long = 0
+    var sourceId: String = ""
+    var extId: String? = null
+    var mediaId: String? = null
+    var albumId: String? = null
     var durationMs: Long = 0
     var canLike: Boolean = false
     var liked: Boolean = false
@@ -4007,12 +4497,24 @@ class PlaybackManager private constructor(
     var coverUrl: String = ""
     var url: String = ""
 
-    /** 音源平台标识（netease / qqmusic / kugou 等），原生补词时按平台取源 */
+    /** 音源平台标识（netease / qqmusic / kugou 等），原生补词与直链解析按平台取源 */
     var source: String = ""
+
+    /** 跨平台曲目身份键（NCM / QM / KG 均唯一标识） */
+    fun trackKey(): String =
+      when {
+        source.isNotEmpty() && sourceId.isNotEmpty() -> "$source:$sourceId"
+        songId > 0L -> "netease:$songId"
+        else -> ""
+      }
 
     fun copy(): TrackMetadata {
       val copy = TrackMetadata()
       copy.songId = songId
+      copy.sourceId = sourceId
+      copy.extId = extId
+      copy.mediaId = mediaId
+      copy.albumId = albumId
       copy.durationMs = durationMs
       copy.canLike = canLike
       copy.liked = liked

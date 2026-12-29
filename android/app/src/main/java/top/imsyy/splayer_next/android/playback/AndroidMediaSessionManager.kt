@@ -61,7 +61,8 @@ class AndroidMediaSessionManager(
     val songCacheEnabled = payload.optBoolean("songCacheEnabled", false)
     val pluginSources = readPluginSources(payload)
     val key = "$apiBaseUrl|$cookie|$songLevel|$rawLevel|$disableAiAudio|$playSongDemo|$songCacheEnabled|$pluginSources"
-    if (!payload.optBoolean("force", false) && key == lastApiContextKey) return
+    val force = payload.optBoolean("force", false)
+    if (!force && key == lastApiContextKey) return
     lastApiContextKey = key
     playbackManager().syncApiContext(
       apiBaseUrl,
@@ -72,6 +73,7 @@ class AndroidMediaSessionManager(
       playSongDemo,
       songCacheEnabled,
       pluginSources,
+      force,
     )
   }
 
@@ -91,6 +93,10 @@ class AndroidMediaSessionManager(
 
     val metadata = PlaybackManager.TrackMetadata()
     metadata.songId = payload.optLong("songId", 0L)
+    metadata.sourceId = safeOptString(payload, "sourceId")
+    metadata.extId = readNullableString(payload, "extId")
+    metadata.mediaId = readNullableString(payload, "mediaId")
+    metadata.albumId = readNullableString(payload, "albumId")
     metadata.title = safeOptString(payload, "title")
     metadata.artist = safeOptString(payload, "artist")
     metadata.album = safeOptString(payload, "album")
@@ -107,7 +113,12 @@ class AndroidMediaSessionManager(
     liked: Boolean,
   ): PlaybackManager.TrackMetadata {
     val metadata = PlaybackManager.TrackMetadata()
-    metadata.songId = toNativeSongId(safeOptString(track, "id"))
+    val rawId = safeOptString(track, "id")
+    metadata.songId = toNativeSongId(rawId)
+    metadata.sourceId = rawId
+    metadata.extId = readNullableString(track, "extId")
+    metadata.mediaId = readNullableString(track, "mediaId")
+    metadata.albumId = readNullableString(track.optJSONObject("album"), "id")
     metadata.title = safeOptString(track, "title")
     metadata.artist = readArtists(track.optJSONArray("artists"))
     metadata.album = readAlbumName(track.optJSONObject("album"))
@@ -140,6 +151,8 @@ class AndroidMediaSessionManager(
       val track = PlaybackQueue.Track()
       track.source = safeOptString(obj, "source", safeOptString(rawTrack, "source"))
       track.sourceId = safeOptString(obj, "sourceId", safeOptString(rawTrack, "id"))
+      track.extId = readNullableString(obj, "extId") ?: readNullableString(rawTrack, "extId")
+      track.mediaId = readNullableString(obj, "mediaId") ?: readNullableString(rawTrack, "mediaId")
       track.path = readNullableString(obj, "path") ?: readNullableString(rawTrack, "path")
       track.serverId = readNullableString(obj, "serverId") ?: readNullableString(rawTrack, "serverId")
       track.originalId = readNullableString(obj, "originalId") ?: readNullableString(rawTrack, "originalId")
@@ -162,6 +175,8 @@ class AndroidMediaSessionManager(
     val track = PlaybackQueue.Track()
     track.source = safeOptString(obj, "source")
     track.sourceId = safeOptString(obj, "sourceId", safeOptString(obj, "songId"))
+    track.extId = readNullableString(obj, "extId")
+    track.mediaId = readNullableString(obj, "mediaId")
     track.path = readNullableString(obj, "path")
     track.serverId = readNullableString(obj, "serverId")
     track.originalId = readNullableString(obj, "originalId")
@@ -262,7 +277,8 @@ class AndroidMediaSessionManager(
     }
   }
 
-  private fun isLikableSource(source: String): Boolean = source.isNotEmpty() && source != "local" && source != "streaming"
+  /** 原生通知栏红心仅支持网易云接口收藏，QM / KG 曲目不展示伪红心 */
+  private fun isLikableSource(source: String): Boolean = source == "netease"
 
   private fun normalizeSongLevel(level: String): String =
     when (level) {

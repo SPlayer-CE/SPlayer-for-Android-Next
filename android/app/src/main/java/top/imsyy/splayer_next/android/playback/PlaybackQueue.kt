@@ -45,6 +45,8 @@ class PlaybackQueue {
     var songId: Long = 0
     var source: String = ""
     var sourceId: String = ""
+    var extId: String? = null
+    var mediaId: String? = null
     var path: String? = null
     var serverId: String? = null
     var originalId: String? = null
@@ -59,6 +61,9 @@ class PlaybackQueue {
 
     /** 已解析的播放 URL；null 表示尚未解析（Java 端会按需通过 UrlResolver 补齐）。 */
     var url: String? = null
+
+    /** 解析 [url] 时对应的原始音质档位（lq/sq/hq/lossless/hi-res），用于防跨档位缓存污染。 */
+    var resolvedSongLevelRaw: String? = null
 
     /** 该曲目在 JS 端 playList 中的实际索引，回调时让 JS 直接定位 */
     var playListIndex: Int = -1
@@ -79,6 +84,8 @@ class PlaybackQueue {
       c.songId = songId
       c.source = source
       c.sourceId = sourceId
+      c.extId = extId
+      c.mediaId = mediaId
       c.path = path
       c.serverId = serverId
       c.originalId = originalId
@@ -91,10 +98,19 @@ class PlaybackQueue {
       c.album = album
       c.coverUrl = coverUrl
       c.url = url
+      c.resolvedSongLevelRaw = resolvedSongLevelRaw
       c.playListIndex = playListIndex
       c.skipSong = skipSong
       return c
     }
+
+    /** 跨平台曲目身份键（NCM / QM / KG 均唯一标识） */
+    fun trackKey(): String =
+      when {
+        source.isNotEmpty() && sourceId.isNotEmpty() -> "$source:$sourceId"
+        songId > 0L -> "netease:$songId"
+        else -> ""
+      }
 
     fun playable(): Boolean = !url.isNullOrEmpty()
   }
@@ -286,11 +302,12 @@ class PlaybackQueue {
     return out
   }
 
-  /** 用 songId 在队列里查找 Track 的当前 URL；找不到 / 未解析返 null。 */
+  /** 用 songId 在队列里查找网易云 Track 的当前 URL；找不到 / 未解析 / 非正 ID 返 null。 */
   @Synchronized
   fun findUrlBySongId(songId: Long): String? {
+    if (songId <= 0L) return null
     for (t in tracks) {
-      if (t.songId == songId) {
+      if (t.songId == songId && t.source == "netease") {
         return t.url
       }
     }
@@ -299,25 +316,62 @@ class PlaybackQueue {
 
   @Synchronized
   fun findUrlForTrack(track: Track): String? {
-    if (track.playListIndex >= 0) {
+    val key = track.trackKey()
+    if (track.playListIndex >= 0 && key.isNotEmpty()) {
       for (t in tracks) {
-        if (t.playListIndex == track.playListIndex) return t.url
+        if (t.playListIndex == track.playListIndex && t.trackKey() == key) return t.url
       }
     }
-    if (track.songId > 0) return findUrlBySongId(track.songId)
+    if (key.isNotEmpty()) {
+      for (t in tracks) {
+        if (t.trackKey() == key) return t.url
+      }
+    }
+    if (track.source == "netease" && track.songId > 0L) return findUrlBySongId(track.songId)
     return null
   }
 
-  /** 用 songId 在队列里查找 Track 并就地写回 url（UrlResolver 解析完成回调用）。 */
+  /** 清空队列中所有在线平台曲目的已解析 URL（跳过 local 与 streaming，避免误清本地或 WebDAV/Subsonic 地址）。 */
+  @Synchronized
+  fun clearResolvedUrls() {
+    for (t in tracks) {
+      if (t.source != "local" && t.source != "streaming") {
+        t.url = null
+        t.resolvedSongLevelRaw = null
+      }
+    }
+  }
+
+  /** 用 songId 在队列里查找网易云 Track 并就地写回 url（UrlResolver 解析完成回调用）。 */
   @Synchronized
   fun updateTrackUrl(
     songId: Long,
     url: String?,
+    songLevelRaw: String? = null,
   ): Boolean {
-    if (url.isNullOrEmpty()) return false
+    if (songId <= 0L || url.isNullOrEmpty()) return false
     for (t in tracks) {
-      if (t.songId == songId) {
+      if (t.songId == songId && t.source == "netease") {
         t.url = url
+        t.resolvedSongLevelRaw = songLevelRaw
+        return true
+      }
+    }
+    return false
+  }
+
+  /** 用跨平台 trackKey 查找轨道并更新 URL（用于恢复直链回写，避免 songId==0L 串写非网易云曲目）。 */
+  @Synchronized
+  fun updateTrackUrlByKey(
+    trackKey: String,
+    url: String?,
+    songLevelRaw: String? = null,
+  ): Boolean {
+    if (trackKey.isEmpty() || url.isNullOrEmpty()) return false
+    for (t in tracks) {
+      if (t.trackKey() == trackKey) {
+        t.url = url
+        t.resolvedSongLevelRaw = songLevelRaw
         return true
       }
     }
@@ -328,18 +382,42 @@ class PlaybackQueue {
   fun updateTrackUrl(
     track: Track,
     url: String?,
+    songLevelRaw: String? = null,
   ): Boolean {
     if (url.isNullOrEmpty()) return false
-    if (track.playListIndex >= 0) {
+    val key = track.trackKey()
+    if (track.playListIndex >= 0 && key.isNotEmpty()) {
       for (t in tracks) {
-        if (t.playListIndex == track.playListIndex) {
+        if (t.playListIndex == track.playListIndex && t.trackKey() == key) {
           t.url = url
+          t.resolvedSongLevelRaw = songLevelRaw
           return true
         }
       }
     }
-    if (track.songId > 0) return updateTrackUrl(track.songId, url)
+    if (key.isNotEmpty()) {
+      for (t in tracks) {
+        if (t.trackKey() == key) {
+          t.url = url
+          t.resolvedSongLevelRaw = songLevelRaw
+          return true
+        }
+      }
+    }
+    if (track.source == "netease" && track.songId > 0L) {
+      return updateTrackUrl(track.songId, url, songLevelRaw)
+    }
     return false
+  }
+
+  /** 按 trackKey 查找当前队列中的首个匹配索引，找不到返回 -1。 */
+  @Synchronized
+  fun indexOfTrackKey(trackKey: String): Int {
+    if (trackKey.isEmpty()) return -1
+    for (i in tracks.indices) {
+      if (tracks[i].trackKey() == trackKey) return i
+    }
+    return -1
   }
 
   @Synchronized
@@ -349,6 +427,7 @@ class PlaybackQueue {
   fun getRepeatMode(): RepeatMode = repeatMode
 
   /** 当前播放索引；队列为空时为 -1 */
+  @Synchronized
   fun getCurrentIndex(): Int = currentIndex
 
   @Synchronized
