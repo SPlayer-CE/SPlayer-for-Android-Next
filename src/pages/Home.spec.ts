@@ -7,16 +7,7 @@ const { layoutState } = vi.hoisted(() => ({
   layoutState: { useMobileLayout: true, isAndroid: true, mobileUiStyle: "classic" as string },
 }));
 
-vi.mock("@/components/home/RepeatDeck.vue", () => ({
-  default: { template: "<div />" },
-}));
-vi.mock("@/components/home/PlaylistVinylShelf.vue", () => ({
-  default: { template: "<div />" },
-}));
-vi.mock("@/components/home/ArtistRing.vue", () => ({
-  default: { template: "<div />" },
-}));
-vi.mock("@/components/home/AlbumStack.vue", () => ({
+vi.mock("@/components/am/AmHomeContent.vue", () => ({
   default: { template: "<div />" },
 }));
 
@@ -109,10 +100,7 @@ const mountHome = () =>
         IconLucidePlay: true,
         IconLucidePlus: true,
         IconLucideHeadphones: true,
-        RepeatDeck: true,
-        PlaylistVinylShelf: true,
-        ArtistRing: true,
-        AlbumStack: true,
+        AmHomeContent: true,
         CoverList: true,
       },
     },
@@ -149,45 +137,6 @@ describe("首页每日推荐卡片标题溢出约束", () => {
         "text-center",
       ]),
     );
-    expect(h2.classes()).toEqual(expect.arrayContaining(["w-full", "max-w-full", "truncate"]));
-    expect(subtitle.classes()).toEqual(
-      expect.arrayContaining(["w-full", "max-w-full", "truncate"]),
-    );
-  });
-
-  it("移动端现代布局（modernHome = true）下横排容器类互斥、左对齐且标题与副标题均受约束", () => {
-    layoutState.useMobileLayout = true;
-    layoutState.isAndroid = true;
-    layoutState.mobileUiStyle = "modern";
-
-    const wrapper = mountHome();
-    const card = wrapper.get(".home-hero");
-    const containerClasses = Array.from(card.element.firstElementChild!.classList);
-    const h2 = card.get("h2");
-    const subtitle = card.get("p");
-    const infoColClasses = Array.from(h2.element.parentElement!.classList);
-
-    expect(card.classes()).toContain("min-w-0");
-    expect(card.classes()).not.toContain("min-h-40");
-    expect(containerClasses).toEqual(
-      expect.arrayContaining(["flex", "min-w-0", "flex-row", "items-center", "gap-3", "p-3"]),
-    );
-    expect(containerClasses).not.toContain("flex-col");
-    expect(containerClasses).not.toContain("items-stretch");
-    expect(containerClasses).not.toContain("gap-4");
-    expect(containerClasses).not.toContain("p-4");
-
-    expect(infoColClasses).toEqual(
-      expect.arrayContaining([
-        "w-full",
-        "max-w-full",
-        "min-w-0",
-        "flex-1",
-        "items-start",
-        "text-left",
-      ]),
-    );
-    expect(infoColClasses).not.toContain("items-center");
     expect(h2.classes()).toEqual(expect.arrayContaining(["w-full", "max-w-full", "truncate"]));
     expect(subtitle.classes()).toEqual(
       expect.arrayContaining(["w-full", "max-w-full", "truncate"]),

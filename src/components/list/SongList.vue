@@ -298,7 +298,10 @@ const batch = useMultiSelect(sortedItems, {
 });
 const { deleteConfirmOpen, deleteDialogTitle, deleteDialogContent } = batch;
 
-/** 触发歌曲行的播放入口 */
+/** 是否使用紧凑列表样式 */
+const isCompactList = computed(() => settings.appearance.songListStyle === "compact");
+
+/** 触发歌曲行的行首播放入口 */
 const activateTrack = (item: Track, index: number): void => {
   if (batch.active.value) {
     batch.toggle(item.id);
@@ -308,7 +311,39 @@ const activateTrack = (item: Track, index: number): void => {
     player.togglePlay();
     return;
   }
+  if (settings.player.songListPlayBehavior === "current") {
+    void player.playNow(item, props.playbackContext);
+    return;
+  }
   player.playFrom(sortedItems.value, index, props.playbackContext);
+};
+
+/** 计算歌曲行容器样式（默认样式保持原有视觉与间距不变） */
+const trackRowClass = (item: Track): string[] => {
+  if (isCompactList.value) {
+    const state = batch.active.value
+      ? batch.selectedIds.value.has(item.id)
+        ? "bg-primary/10"
+        : "hover:bg-on-surface/5"
+      : playingId.value === item.id
+        ? "bg-primary/14"
+        : "hover:bg-on-surface/6 active:bg-on-surface/10";
+    return [
+      "group flex items-center gap-2.5 pl-3 pr-3 h-14 rounded-lg cursor-pointer transition-colors duration-150",
+      state,
+    ];
+  }
+  return [
+    "song-list-track-row group flex items-center rounded-xl cursor-pointer border-2 border-solid transition-[background-color,border-color] duration-200",
+    useMobileLayout.value ? "gap-2 pl-2 pr-2 h-17" : "gap-3 pl-3 pr-6 h-19",
+    batch.active.value
+      ? batch.selectedIds.value.has(item.id)
+        ? "bg-primary/10 border-primary/30"
+        : "bg-surface-panel border-primary/12 hover:border-primary/20 hover:bg-on-surface/5"
+      : playingId.value === item.id
+        ? "bg-primary/16 border-primary/40"
+        : "bg-surface-panel border-primary/12 hover:border-primary/30 hover:bg-on-surface/8 active:bg-on-surface/12",
+  ];
 };
 
 /** 添加到歌单相关 */
@@ -413,7 +448,7 @@ defineExpose({
       <SVirtualList
         ref="virtualListRef"
         :items="sortedItems"
-        :item-height="useMobileLayout ? 76 : 88"
+        :item-height="isCompactList ? 56 : useMobileLayout ? 76 : 88"
         :padding-bottom="listPaddingBottom"
         :get-item-key="(item: Track) => item.id"
         :scroll-key="scrollKey"
@@ -627,20 +662,18 @@ defineExpose({
         </template>
         <!-- 列表项 -->
         <template #default="{ item, index }: { item: Track; index: number }">
-          <div :class="useMobileLayout ? 'song-list-mobile-item-wrap pb-2' : 'px-3 pb-3'">
+          <div
+            :class="
+              isCompactList
+                ? 'px-3'
+                : useMobileLayout
+                  ? 'song-list-mobile-item-wrap pb-2'
+                  : 'px-3 pb-3'
+            "
+          >
             <div
               data-song-item
-              class="group flex items-center rounded-xl cursor-pointer border-2 border-solid transition-[background-color,border-color] duration-200"
-              :class="[
-                useMobileLayout ? 'gap-2 pl-2 pr-2 h-17' : 'gap-3 pl-3 pr-6 h-19',
-                batch.active.value
-                  ? batch.selectedIds.value.has(item.id)
-                    ? 'bg-primary/10 border-primary/30'
-                    : 'bg-surface-panel border-primary/12 hover:border-primary/20 hover:bg-on-surface/5'
-                  : playingId === item.id
-                    ? 'bg-primary/16 border-primary/40'
-                    : 'bg-surface-panel border-primary/12 hover:border-primary/30 hover:bg-on-surface/8 active:bg-on-surface/12',
-              ]"
+              :class="trackRowClass(item)"
               @click="batch.active.value ? batch.toggle(item.id) : undefined"
               @dblclick="onTrackDblClick(item, index)"
               @contextmenu="contextTrack = item"
@@ -705,7 +738,9 @@ defineExpose({
                     :src="item.cover"
                     cache-type="list-covers"
                     class="rounded-lg shrink-0"
-                    :class="useMobileLayout ? 'size-10' : 'size-12'"
+                    :class="
+                      isCompactList ? 'size-9 rounded-md' : useMobileLayout ? 'size-10' : 'size-12'
+                    "
                   />
                   <div
                     v-if="useMobileLayout && showIndex"
@@ -766,9 +801,13 @@ defineExpose({
                     </span>
                   </div>
                   <div
-                    class="mt-1 truncate flex items-center gap-1"
+                    class="truncate flex items-center gap-1"
                     :class="[
-                      useMobileLayout ? 'text-xs' : 'text-sm',
+                      isCompactList
+                        ? 'mt-0.5 text-xs'
+                        : useMobileLayout
+                          ? 'mt-1 text-xs'
+                          : 'mt-1 text-sm',
                       playingId === item.id ? 'text-primary/70' : 'text-on-surface-variant',
                     ]"
                   >

@@ -38,15 +38,9 @@ const props = withDefaults(
 const emit = defineEmits<{ "update:open": [open: boolean] }>();
 const SEARCH_EXPANDED_WIDTH = "23rem";
 const SEARCH_EXPANDED_RIGHT = "-1.5rem";
-const MOBILE_SEARCH_EXPANDED_WIDTH =
-  "calc(var(--page-zoom-100vw, 100vw) - var(--modern-rail-width, 0px) - 24px)";
-// 横屏搜索从返回键右侧展开，不覆盖右侧导航和屏幕开孔。
+// 非横屏展开宽度跟随外层容器（外层 flex-1 min-w-0），避免带前置按钮时按 100vw 展开溢出右边界
 const mobileSearchWidth = computed(() =>
-  props.landscape
-    ? props.keyword !== undefined
-      ? "100cqw"
-      : "calc(100cqw - 44px)"
-    : MOBILE_SEARCH_EXPANDED_WIDTH,
+  props.landscape ? (props.keyword !== undefined ? "100cqw" : "calc(100cqw - 44px)") : "100%",
 );
 const SEARCH_PANEL_COLLAPSE_MS = 250;
 const SEARCH_INPUT_TRANSITION_MS = 250;
@@ -387,7 +381,8 @@ watch(trimmedQuery, (kw) => {
 watch(panelOpen, (open) => {
   emit("update:open", open);
   if (open) {
-    searchQuery.value = props.keyword ?? "";
+    // 保留上次输入便于继续编辑；搜索页传入 keyword 时同步当前生效关键词
+    searchQuery.value = props.keyword ?? searchQuery.value;
     loadHot();
     nextTick(() => document.addEventListener("pointerdown", onDocumentClick, true));
   } else {
@@ -414,14 +409,22 @@ onUnmounted(() => {
     ref="wrapperRef"
     class="app-no-drag relative"
     :class="[
-      props.wide && useMobileLayout ? 'flex-1 min-w-0' : 'shrink-0',
+      (props.wide && useMobileLayout) || (!props.landscape && searchLayerActive)
+        ? 'flex-1 min-w-0'
+        : 'shrink-0',
       searchLayerActive ? 'z-[999]' : '',
     ]"
   >
     <!-- 触发器 / 展开态输入框 -->
     <div
       class="relative cursor-pointer"
-      :class="useMobileLayout ? (props.wide ? 'h-11 w-full' : 'h-11 w-11') : 'h-10 w-60'"
+      :class="
+        useMobileLayout
+          ? props.wide || searchLayerActive
+            ? 'h-11 w-full'
+            : 'h-11 w-11'
+          : 'h-10 w-60'
+      "
       @click="onTriggerClick"
     >
       <SInput
@@ -627,7 +630,7 @@ onUnmounted(() => {
   </div>
   <!-- 听歌识曲（桌面用原生 audio-capture，Android 用 WebView 麦克风采集） -->
   <SButton
-    v-if="keyword === undefined"
+    v-if="keyword === undefined && !inputExpanded"
     class="app-no-drag shrink-0"
     variant="tertiary"
     circle

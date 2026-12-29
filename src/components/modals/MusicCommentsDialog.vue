@@ -2,11 +2,32 @@
 import type { CommentSource, CommentTab, MusicCommentPage } from "@shared/types/comment";
 import { useStatusStore } from "@/stores/status";
 import { toast } from "@/composables/useToast";
+import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
+import { isAndroid } from "@/services/bridge";
 import { formatDate } from "@/utils/time";
 import IconLucideThumbsUp from "~icons/lucide/thumbs-up";
 
 const { t } = useI18n();
 const status = useStatusStore();
+const { isPhoneLandscape, isAndroidTablet, isLandscape } = useResponsiveLayout();
+const SAFE_DIALOG_MAX_WIDTH =
+  "calc(var(--android-visual-width, 100vw) - 2 * max(16px, var(--safe-area-left, 0px), var(--safe-area-right, 0px)))";
+const dialogMaxWidth = SAFE_DIALOG_MAX_WIDTH;
+const dialogWidth = computed(() => {
+  if (isPhoneLandscape.value) return SAFE_DIALOG_MAX_WIDTH;
+  return isLandscape.value
+    ? "min(860px, calc(var(--android-visual-width, 100vw) - 32px))"
+    : "min(860px, 92vw)";
+});
+const dialogHeight = computed(() => {
+  if (isPhoneLandscape.value) {
+    return "calc(var(--android-visual-height, 100dvh) - max(12px, var(--safe-area-top, 0px)) - max(12px, var(--safe-area-bottom, 0px)))";
+  }
+  if (isAndroidTablet.value) {
+    return "min(720px, calc(var(--android-visual-height, 100dvh) - max(24px, var(--safe-area-top, 0px)) - max(24px, var(--safe-area-bottom, 0px))))";
+  }
+  return "min(720px, calc(var(--android-visual-height, 100dvh) * 0.84), calc(var(--android-visual-height, 100dvh) - max(16px, var(--safe-area-top, 0px)) - max(16px, var(--safe-area-bottom, 0px))))";
+});
 
 const sources = shallowRef<CommentSource[]>([]);
 const sourceId = ref("");
@@ -158,21 +179,32 @@ watch(activeTab, async (next, prev) => {
         ? t('comments.title', { name: status.commentsTrack.title })
         : t('comments.name')
     "
-    width="min(860px, 92vw)"
-    height="min(720px, 84vh)"
+    :width="dialogWidth"
+    :max-width="dialogMaxWidth"
+    :height="dialogHeight"
+    :prevent-open-auto-focus="isAndroid"
+    content-class="music-comments-dialog"
     destroy-on-close
   >
     <div class="flex h-full min-h-0 flex-col gap-3 px-5 pb-4">
-      <div class="flex shrink-0 items-center gap-3">
-        <div class="min-w-0 flex-1">
+      <div class="comments-toolbar shrink-0">
+        <div class="comments-tabs">
           <STabs v-model="activeTab" :tabs="tabs" type="bar" size="medium" />
         </div>
-        <SButton variant="ghost" circle size="small" :loading="loading" @click="refresh">
-          <template #icon><IconLucideRefreshCw /></template>
-        </SButton>
-        <div class="w-28 shrink-0">
+        <div class="comments-tools">
+          <SButton
+            variant="ghost"
+            circle
+            size="small"
+            :loading="loading"
+            :aria-label="t('common.refresh')"
+            @click="refresh"
+          >
+            <template #icon><IconLucideRefreshCw /></template>
+          </SButton>
           <SSelect
             v-model="sourceId"
+            class="comments-source"
             :options="sourceOptions"
             :disabled="sources.length === 0 || loading"
           />
@@ -306,3 +338,75 @@ watch(activeTab, async (next, prev) => {
     </div>
   </SDialog>
 </template>
+
+<style scoped>
+/* 标签保持内容宽度，窄屏将刷新和来源放到下一行，禁止覆盖文字。 */
+.comments-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.comments-tabs {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.comments-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.comments-tools {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+
+.comments-source {
+  width: 124px;
+  flex-shrink: 0;
+}
+</style>
+
+<style>
+/* SDialog 挂在 body 下：长歌名最多两行截断，避免标题区挤压评论列表。 */
+[role="dialog"].music-comments-dialog .s-dialog-header h2 {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+/* 仅 Android 手机横屏压缩标题栏高度，并同步收拢关闭按钮位置避免压盖下方 .comments-source。 */
+@media (orientation: landscape) {
+  :root[data-device="phone"] [role="dialog"].music-comments-dialog .s-dialog-header {
+    min-height: 44px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+
+  :root[data-device="phone"] [role="dialog"].music-comments-dialog .s-dialog-header h2 {
+    display: block;
+    font-size: 15px;
+    line-height: 24px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    -webkit-line-clamp: unset;
+    line-clamp: unset;
+  }
+
+  :root[data-device="phone"] [role="dialog"].music-comments-dialog > .s-button {
+    top: 6px;
+  }
+}
+</style>

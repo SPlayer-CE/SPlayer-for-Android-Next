@@ -28,6 +28,21 @@ const router = createRouter({
           component: () => import("@/pages/Library.vue"),
         },
         {
+          path: "discover",
+          name: "discover",
+          component: () => import("@/pages/am/AmDiscoverPage.vue"),
+        },
+        {
+          path: "radio",
+          name: "radio",
+          component: () => import("@/pages/am/AmRadioPage.vue"),
+        },
+        {
+          path: "music-library",
+          name: "amLibrary",
+          component: () => import("@/pages/am/AmLibraryPage.vue"),
+        },
+        {
           path: "liked",
           name: "liked",
           component: () => import("@/pages/Liked.vue"),

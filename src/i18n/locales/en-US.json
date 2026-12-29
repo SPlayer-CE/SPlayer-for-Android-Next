@@ -511,6 +511,25 @@
       "title": "Lyric Offset",
       "hint": "Positive values advance lyrics, in milliseconds"
     },
+    "lyricMatch": {
+      "title": "Match Lyrics",
+      "searchPlaceholder": "Enter a song or artist name",
+      "search": "Search",
+      "searchFailed": "Search failed. Please try again later",
+      "saveFailed": "Could not save. Please try again later",
+      "noResults": "No candidates found",
+      "noLyric": "This song has no available lyrics",
+      "previewHint": "Select a candidate to preview its lyrics",
+      "current": "Current",
+      "tagBest": "Best match",
+      "tagName": "Title match",
+      "tagArtist": "Artist match",
+      "tagDuration": "Similar length",
+      "currentPick": "Manually selected: {name} ({platform})",
+      "restoreAuto": "Restore auto match",
+      "preferenceIgnored": "Lyrics manually selected",
+      "apply": "Use these lyrics"
+    },
     "lyricCredit": "Lyrics by",
     "copyLyric": {
       "title": "Copy Lyrics",
@@ -952,6 +971,12 @@
       "description": "Playback strategy when double-clicking a track on the search page",
       "current": "Play Current Track Only",
       "all": "Play All Results"
+    },
+    "songListPlayBehavior": {
+      "label": "Row Play Button Behavior",
+      "description": "Configure the play button at the start of each song row",
+      "current": "Play Current Track Only",
+      "all": "Play Whole List"
     },
     "showLyricInBar": {
       "label": "Show Lyric While Playing",
@@ -1828,6 +1853,12 @@
       "sidebarFull": "Immersive Sidebar",
       "floating": "Dynamic Floating"
     },
+    "songListStyle": {
+      "label": "Song List Style",
+      "description": "Display density of song lists",
+      "comfortable": "Comfortable",
+      "compact": "Compact"
+    },
     "routeTransition": {
       "label": "Page Transition",
       "description": "Animation effect when switching pages",
@@ -1854,9 +1885,9 @@
     },
     "mobileUiStyle": {
       "label": "Mobile UI Style",
-      "description": "Choose the navigation and page shell style for phones and tablets; the modern interface is tuned for touch and tablet layouts while the player interface stays unchanged",
+      "description": "Choose the navigation and page shell style for phones and tablets; AM mode applies an Apple Music-inspired large-title shell, floating tab bar, pages and player",
       "classic": "Classic",
-      "modern": "Modern"
+      "am": "AM Interface"
     },
     "wavyProgressBar": {
       "label": "Wavy Progress Bar",
@@ -2867,6 +2898,93 @@
       "unsupported-invitation": "This invite cannot be ignored here",
       "disabled": "Friend messages are turned off",
       "social-unavailable": "Friend messages are not available in this environment"
+    }
+  },
+  "am": {
+    "nav": {
+      "home": "Home",
+      "discover": "New",
+      "radio": "Radio",
+      "library": "Library",
+      "search": "Search"
+    },
+    "headerMenu": {
+      "theme": "Switch Theme",
+      "settings": "Settings",
+      "zoom": "UI Zoom"
+    },
+    "home": {
+      "featured": "Featured Picks",
+      "featuredTag": "Made for You",
+      "recent": "Recently Played",
+      "radar": "Radar Playlists",
+      "artists": "Top Artists",
+      "emptyRecent": "No recent plays"
+    },
+    "discover": {
+      "newAlbums": "New Releases",
+      "newAlbumsSub": "Fresh albums and new music",
+      "playlists": "Made for You",
+      "playlistsSub": "Handpicked for your taste",
+      "radar": "Radar Playlists",
+      "radarSub": "Discover tracks tuned to your taste"
+    },
+    "radio": {
+      "fm": "Personal FM",
+      "fmDesc": "Endless recommendations based on your taste",
+      "daily": "Daily Mix",
+      "dailyDesc": "A fresh selection picked for you every day",
+      "radar": "Private Radar",
+      "radarDesc": "Turn on your personal music radar",
+      "recent": "New & Recent",
+      "playlists": "Recommended Playlists"
+    },
+    "library": {
+      "newPlaylist": "New Playlist",
+      "playlists": "Playlists",
+      "artists": "Artists",
+      "albums": "Albums",
+      "songs": "Songs",
+      "local": "Local Music",
+      "recentAdded": "Recently Added"
+    },
+    "search": {
+      "placeholder": "Artists, Songs, Lyrics & More",
+      "categories": "Browse Categories",
+      "history": "Recently Searched",
+      "clear": "Clear",
+      "cats": {
+        "mandopop": "Mandopop",
+        "pop": "Pop",
+        "kpop": "K-Pop",
+        "hiphop": "Hip-Hop",
+        "dance": "Dance",
+        "rock": "Rock",
+        "jpop": "J-Pop",
+        "chill": "Chill"
+      }
+    },
+    "collection": {
+      "play": "Play",
+      "lossless": "Lossless",
+      "songCountMinutes": "{count} songs, {minutes} min",
+      "share": "Share",
+      "shuffle": "Shuffle",
+      "batch": "Batch Manage",
+      "subscribe": "Favorite Playlist"
+    },
+    "player": {
+      "lyrics": "Lyrics",
+      "queue": "Queue",
+      "more": "More",
+      "repeat": "Repeat",
+      "playbackControls": "Playback Controls",
+      "translation": "Translation",
+      "cover": "Cover",
+      "volumeDown": "Volume down",
+      "volumeUp": "Volume up",
+      "like": "Favorite",
+      "playPause": "Play / Pause"
     }
   }
 }
