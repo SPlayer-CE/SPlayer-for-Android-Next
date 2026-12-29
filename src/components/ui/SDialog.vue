@@ -33,6 +33,8 @@ export interface SDialogProps {
   lazy?: boolean;
   /** 关闭后销毁内容 */
   destroyOnClose?: boolean;
+  /** 弹窗内容框附加 class */
+  contentClass?: string;
   /** 自定义固定层级 */
   zIndex?: number;
   /** 打开时阻止 Dialog 自动把焦点移到首个可聚焦元素 */
@@ -160,7 +162,7 @@ useBackClosable(isOpen, {
         :style="[containerStyle, { zIndex: activeZIndex }]"
         :class="[
           'fixed left-1/2 -translate-x-1/2',
-          top ? '' : 'top-1/2 -translate-y-1/2',
+          top ? '' : 'top-1/2 -translate-y-1/2 s-dialog-centered',
           !top && height === 'auto' && 's-dialog-auto',
           'rounded-xl shadow-xl overflow-hidden',
           'flex flex-col',
@@ -168,6 +170,7 @@ useBackClosable(isOpen, {
             ? 'data-[state=open]:animate-dialog-in-top data-[state=closed]:animate-dialog-out-top'
             : 'data-[state=open]:animate-dialog-in data-[state=closed]:animate-dialog-out',
           'focus:outline-none',
+          contentClass,
           cover
             ? 'bg-black/55 backdrop-blur-xl backdrop-saturate-160 border border-solid border-white/10 text-cover'
             : liquidGlassEnabled
@@ -233,26 +236,35 @@ useBackClosable(isOpen, {
 
 <style>
 /* DialogPortal 挂在 body 下，按可视区域居中，不跟随 #app 的缩放。 */
-:root[data-platform="android"] .s-dialog-auto {
+:root[data-platform="android"] .s-dialog-centered {
   --dialog-inset-top: max(12px, var(--safe-area-top));
   --dialog-inset-bottom: max(12px, var(--safe-area-bottom));
   --dialog-space: calc(
     var(--android-visual-height, 100vh) - var(--dialog-inset-top) - var(--dialog-inset-bottom)
   );
-  --dialog-max-height: min(75vmax, var(--dialog-space));
   top: calc(var(--android-visual-top, 0px) + var(--dialog-inset-top) + var(--dialog-space) / 2);
 }
 
+:root[data-platform="android"] .s-dialog-auto {
+  --dialog-max-height: min(75vmax, var(--dialog-space));
+}
+
 @media (orientation: landscape) {
-  :root[data-device="phone"] .s-dialog-auto {
-    --dialog-max-width: calc(100vw - 2 * max(16px, var(--safe-area-left), var(--safe-area-right)));
+  :root[data-device="phone"] .s-dialog-centered {
+    --dialog-max-width: calc(
+      var(--android-visual-width, 100vw) - 2 *
+        max(16px, var(--safe-area-left), var(--safe-area-right))
+    );
   }
 }
 
 /* 横屏输入时给表单至少留出一行，极小窗口允许整层滚动。 */
-:root[data-short-viewport] .s-dialog-auto {
+:root[data-short-viewport] .s-dialog-centered {
   --dialog-inset-top: max(4px, var(--safe-area-top));
   --dialog-inset-bottom: max(4px, env(safe-area-inset-bottom));
+}
+
+:root[data-short-viewport] .s-dialog-auto {
   overflow-y: auto;
 }
 
