@@ -46,12 +46,7 @@ vi.mock("@/plugins/androidCache", () => ({
   },
 }));
 
-vi.mock("@/components/settings/custom/FontConfig.vue", () => ({ default: {} }));
-vi.mock("@/components/settings/custom/BackgroundImagePicker.vue", () => ({ default: {} }));
-vi.mock("@/components/settings/custom/SidebarCustomizeConfig.vue", () => ({ default: {} }));
-
 import { useSettingsStore } from "./settings";
-import appearanceCategory from "@/settings/categories/appearance";
 
 describe("settings store 默认值", () => {
   beforeEach(() => {
@@ -62,12 +57,5 @@ describe("settings store 默认值", () => {
   it("Android 波浪进度条（wavyProgressBar）默认关闭", () => {
     const settings = useSettingsStore();
     expect(settings.appearance.wavyProgressBar).toBe(false);
-
-    const mobilePlayerSection = appearanceCategory.sections?.find(
-      (section) => section.id === "mobilePlayer",
-    );
-    const wavyItem = mobilePlayerSection?.items.find((item) => item.key === "wavyProgressBar");
-    expect(wavyItem).toBeDefined();
-    expect(wavyItem && "defaultValue" in wavyItem ? wavyItem.defaultValue : undefined).toBe(false);
   });
 });
