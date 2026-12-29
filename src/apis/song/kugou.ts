@@ -1,38 +1,37 @@
 import type { Track } from "@shared/types/player";
+import type { KGSongUrlResponse } from "@shared/types/platform/kugou";
 import { ErrorCode } from "@shared/types/errors";
-import { getQualityLevel, type QualityLevel } from "@/utils/quality";
+import type { QualityLevel } from "@/utils/quality";
 import { kugouCall } from "@/apis/kugou";
 
 export type KugouPlayUrlResult =
-  { available: true; url: string; isTrial: boolean } | { available: false; errorCode: ErrorCode };
-
-interface SongUrlResponse {
-  code: number;
-  data?: { url?: string };
-}
-
-const QUALITY_ORDER: QualityLevel[] = ["lq", "sq", "hq", "lossless", "hi-res"];
-
-const clampQuality = (requested: QualityLevel, track: Track): QualityLevel => {
-  const available = getQualityLevel(track.quality);
-  return QUALITY_ORDER[
-    Math.min(QUALITY_ORDER.indexOf(requested), QUALITY_ORDER.indexOf(available))
-  ];
-};
+  | { available: true; url: string; isTrial: boolean; isFallback: boolean }
+  | { available: false; errorCode: ErrorCode };
 
 export const resolveKugouUrl = async (
   track: Track,
   level: QualityLevel,
 ): Promise<KugouPlayUrlResult> => {
   try {
-    const result = await kugouCall<SongUrlResponse>("song_url", {
+    const result = await kugouCall<KGSongUrlResponse>("song_url", {
       hash: track.id,
       audioId: track.extId,
       albumId: track.album?.id,
-      level: clampQuality(level, track),
+      // 搜索结果可能缺少音质信息，交由 KG 接口按可用版本逐档回退。
+      level,
+      durationMs: track.duration,
     });
     if (result.code === 200 && result.data?.url) {
-      return { available: true, url: result.data.url, isTrial: false };
+      const isFallback =
+        typeof result.data.isFallback === "boolean"
+          ? result.data.isFallback
+          : Boolean(result.data.level && result.data.level !== level);
+      return {
+        available: true,
+        url: result.data.url,
+        isTrial: Boolean(result.data.isTrial),
+        isFallback,
+      };
     }
   } catch (error) {
     console.warn("[kugou] resolve URL failed:", error);

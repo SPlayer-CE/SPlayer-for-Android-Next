@@ -138,6 +138,26 @@ export const handleEvent = async (event: PlayerEvent): Promise<void> => {
         playback.setLowFreq(undefined);
       }
       break;
+    case "audioFormatChanged": {
+      const media = useMediaStore();
+      const { quality, trackKey, playbackGeneration } = event.data;
+      const hasGen = typeof playbackGeneration === "number" && Number.isFinite(playbackGeneration);
+      const currentGen = media.playbackGeneration;
+      if (hasGen && currentGen !== undefined && playbackGeneration < currentGen) break;
+      const current = media.track;
+      const currentKey = current ? `${current.source}:${current.id}` : null;
+      if (current && (!trackKey || currentKey === trackKey)) {
+        media.setDecodedQuality(quality, hasGen ? playbackGeneration : undefined);
+      } else if (trackKey) {
+        if (hasGen && currentGen !== undefined && playbackGeneration <= currentGen) break;
+        media.setPendingDecodedQuality({
+          trackKey,
+          quality,
+          playbackGeneration: hasGen ? playbackGeneration : undefined,
+        });
+      }
+      break;
+    }
     case "ended": {
       if (endedGuard) return;
       endedGuard = true;

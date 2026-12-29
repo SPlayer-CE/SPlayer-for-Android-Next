@@ -4,7 +4,8 @@ import type { SSelectOption } from "@/components/ui/SSelect.vue";
 import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
-import { getQualityLabel, getQualityLevel } from "@/utils/quality";
+import { usePlaybackQuality } from "@/components/player/usePlaybackQuality";
+import { getQualityLevel } from "@/utils/quality";
 import {
   canNavigateToResource,
   navigateToResource,
@@ -101,15 +102,8 @@ const sourceLabel = computed(() => {
   return source.toUpperCase();
 });
 
-/** 音质等级标签 */
-const quality = computed(() => media.detail?.quality ?? displayTrack.value?.quality);
-const qualityLabel = computed(() => getQualityLabel(quality.value));
-
-/** 是否为无损级别（显示图标） */
-const showLosslessIcon = computed(() => {
-  const level = getQualityLevel(quality.value);
-  return level === "hi-res" || level === "lossless";
-});
+const { quality, qualityLabel, isLossless: showLosslessIcon } = usePlaybackQuality(displayTrack);
+const hasValidQuality = computed(() => getQualityLevel(quality.value) !== undefined);
 
 /** 歌词格式标签 */
 const lyricLabel = computed(() => media.activeLyric?.format.toUpperCase() ?? "NO-LRC");
@@ -157,7 +151,7 @@ const alignItems = computed(() => {
         {{ displayTrack.title }}
       </SMarquee>
       <span
-        v-if="compact === 'cover' && qualityLabel"
+        v-if="compact === 'cover' && hasValidQuality && qualityLabel"
         data-player-quality
         class="shrink-0 text-[10px] leading-none px-1.5 py-0.75 rounded border border-solid border-cover/30 text-cover/65"
       >
@@ -238,6 +232,7 @@ const alignItems = computed(() => {
         {{ sourceLabel }}
       </span>
       <span
+        v-if="hasValidQuality"
         class="inline-flex items-center gap-1 leading-none px-1.5 py-1.2 rounded-md border border-solid border-cover/30"
       >
         <IconSpLossless v-if="showLosslessIcon" class="text-[1.4em] -my-[0.4em]" />

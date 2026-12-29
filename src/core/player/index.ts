@@ -2,6 +2,7 @@ import type { PlaybackContext, Track } from "@shared/types/player";
 import type { TagEditRequest, TagWriteOutcome } from "@shared/types/tagEditor";
 import type { PersonalFmOptions } from "@/types/netease";
 import { handleEvent } from "./events";
+import { androidReloadArgs } from "@/services/androidPlayback";
 import type { RepeatMode, ShuffleMode } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
 import { useSettingsStore } from "@/stores/settings";
@@ -30,7 +31,6 @@ import { mediaSessionManager } from "./MediaSessionManager";
 import { extractColorFromUrl } from "@/utils/color";
 import { handleError, isSkippableError } from "@/utils/errors";
 import { ErrorCode } from "@shared/types/errors";
-import { withNeteasePlaybackQuality } from "@/utils/quality";
 import { shouldSkipDjTrack } from "@/utils/preset/djMode";
 import { toast } from "@/composables/useToast";
 import i18n from "@/i18n";
@@ -74,6 +74,8 @@ interface LoadRuntimeOptions {
   suppressErrorToast?: boolean;
   /** 本次播放的来源上下文 */
   context?: PlaybackContext;
+  /** 同曲重载（切音质/URL 刷新）：保留当前歌词、封面与 AB 循环，跳过重复加载 */
+  isReload?: boolean;
 }
 
 /** 单次音源兜底过程的重试状?*/
@@ -160,19 +162,20 @@ export const load = async (
 ): Promise<LoadOutcome> => {
   const status = useStatusStore();
   const token = ++loadToken;
-  // 切歌即清?AB 循环（per-song 状态）
-  abLoop.reset();
-  // 清除上一?seek 残留
+  const isReload = options.isReload === true;
+  // 切歌即清空 AB 循环（per-song 状态）；同曲重载保留
+  if (!isReload) abLoop.reset();
+  // 清除上一首 seek 残留
   clearLocalSeek();
   resetForLoad(meta?.duration ?? 0);
-  // 非本地并行歌词与取色
+  // 非本地并行歌词与取色；同曲重载不重复拉取歌词与封面
   const isOnline = meta?.source !== "local";
-  if (isOnline) {
+  if (isOnline && !isReload) {
     void lyricLoader.loadForTrack(null);
     extractColorFromUrl(meta?.cover ?? meta?.coverOriginal ?? null);
     if (meta) void coverLoader.loadCoverForTrack(meta);
   }
-  // Android：在 load 前推送元数据，让通知栏首次显示即有正确歌曲信?
+  // Android：在 load 前推送元数据，让通知栏首次显示即有正确歌曲信息
   if (isAndroid) void mediaSessionManager.updateMetadata();
   try {
     const result = await bridge.player.load(source, {
@@ -185,10 +188,10 @@ export const load = async (
     if (result.success && result.data) {
       const { detail, mediaInfo } = result.data;
       consecutiveFailures = 0;
-      // 首次播放时请求通知权限（Android 13+）?
+      // 首次播放时请求通知权限（Android 13+）
       void ensureNotificationPermission();
       const media = useMediaStore();
-      // 把引擎提取的 mediaInfo 与已?Track 合并；身份字段保?
+      // 把引擎提取的 mediaInfo 与已有 Track 合并；身份字段保留
       media.enrichTrack(mediaInfo, detail);
       const enriched = media.track;
       // 更新队列中的 Track 元数据
@@ -196,7 +199,7 @@ export const load = async (
         queue.updateQueueTracks([enriched]);
       }
       // 避免重复请求
-      if (!isOnline) {
+      if (!isOnline && !isReload) {
         lyricLoader.loadForTrack(detail);
         extractColorFromUrl(enriched?.cover ?? null);
         if (enriched) void coverLoader.loadCoverForTrack(enriched);
@@ -207,7 +210,7 @@ export const load = async (
       status.currentSource = source;
       playback.setDuration(dur);
       playback.setPlaying(autoPlay);
-      // Android：推送元数据 + 队列窗口到原?MediaSession
+      // Android：推送元数据 + 队列窗口到原生 MediaSession
       if (isAndroid) {
         void mediaSessionManager.updateMetadata();
         void mediaSessionManager.syncAndroidPlaybackContext();
@@ -215,13 +218,13 @@ export const load = async (
       return { ok: true, track: enriched };
     }
     status.state = "idle";
-    lyricLoader.loadForTrack(null);
+    if (!isReload) lyricLoader.loadForTrack(null);
     if (result.error && !options.suppressErrorToast) handleError(result.error);
     return { ok: false, error: result.error };
   } catch (_error) {
     if (token !== loadToken) return { ok: false };
     status.state = "idle";
-    lyricLoader.loadForTrack(null);
+    if (!isReload) lyricLoader.loadForTrack(null);
     const code =
       source.startsWith("http://") || source.startsWith("https://")
         ? ErrorCode.NETWORK_ERROR
@@ -274,17 +277,6 @@ const markRetryableSourceFailure = (
 };
 
 /**
- * 将解析到的实际音质回填到 Track（仅网易云），用于 UI 展示与历史记录
- * @param track - 原始 Track
- * @param resolved - 音源解析结果
- * @returns 回填音质后的 Track；无变化时原样返回
- */
-const withResolvedQuality = (track: Track, resolved: ResolvedTrackSource): Track =>
-  resolved.playbackQuality && track.source === "netease"
-    ? { ...track, quality: resolved.playbackQuality }
-    : track;
-
-/**
  * 解析并加载 Track，遇到可兜底的音源失败时继续尝试下一个来源
  * @param track - 要加载的 Track
  * @param context - 本次播放的来源上下文
@@ -299,6 +291,7 @@ const loadTrackSourceWithFallback = async (
   shouldContinue: () => boolean,
   retryOnAnyFailure = false,
   initialResolved?: ResolvedTrackSource | null,
+  isReload = false,
 ): Promise<LoadSourceResult> => {
   const retry = createSourceRetryState();
   let firstTry = initialResolved ?? null;
@@ -315,12 +308,10 @@ const loadTrackSourceWithFallback = async (
     if (!shouldContinue()) return { status: "cancelled" };
     // 没有可用插件不代表原音源失败原因，优先保留实际加载错误
     if (!resolved) return lastFailure ?? { status: "unresolved", error: resolutionError };
-    // 实际音质与请求档位不同时先回填，保证引擎元数据与 UI 一致
-    const playbackTrack = withResolvedQuality(track, resolved);
-    if (playbackTrack !== track) useMediaStore().setTrack(playbackTrack);
-    const result = await load(resolved.source, autoPlay, playbackTrack, {
+    const result = await load(resolved.source, autoPlay, track, {
       suppressErrorToast: true,
       context,
+      isReload,
     });
     if (!shouldContinue()) return { status: "cancelled" };
     if (!result.ok) lastFailure = { status: "loaded", result, resolved };
@@ -367,14 +358,13 @@ const loadTrack = async (track: Track | null, context?: PlaybackContext): Promis
   const status = useStatusStore();
   // 乐观更新
   const media = useMediaStore();
-  media.setTrack(
-    isAndroidNative ? withNeteasePlaybackQuality(track, settings.player.songLevel) : track,
-  );
+  media.setTrack(track);
   media.setPlaybackContext(context);
   lyricLoader.beginLoad();
   resetForLoad(track.duration ?? 0);
   // Android：播放权威在原生。推全量队列上下文后由原生解析并开播，JS 不做音源解析
   if (isAndroidNative) {
+    mediaSessionManager.clearPendingReloadTrack();
     const isOnline = track.source !== "local";
     if (isOnline) {
       void lyricLoader.loadForTrack(null);
@@ -402,6 +392,7 @@ const loadTrack = async (track: Track | null, context?: PlaybackContext): Promis
         console.warn("[player] android native load timed out, reset loading state");
         status.trackLoading = false;
         status.state = "idle";
+        playback.setPlaying(false);
       }
     }, NATIVE_LOAD_TIMEOUT_MS);
     return;
@@ -441,7 +432,7 @@ const loadTrack = async (track: Track | null, context?: PlaybackContext): Promis
         shouldSkip = true;
       } else if (result.ok) {
         // 用户主动触发的成功播放记入历史；initPlayer 的恢复路径走 load() 不经此处
-        void useHistoryStore().record(withResolvedQuality(track, resolved));
+        void useHistoryStore().record(track);
         if (resolved.cacheRequest) {
           cacheScheduler.schedule(track.id, resolved.cacheRequest);
         }
@@ -472,24 +463,43 @@ export const reloadCurrentTrack = async (forcePlay?: boolean): Promise<boolean> 
   const track = media.track;
   if (!track || track.source === "local") return false;
   const status = useStatusStore();
-  const shouldPlay = forcePlay ?? status.isPlaying;
+  const shouldPlay = forcePlay ?? (status.state === "playing" || status.state === "loading");
   const resumePosition = Math.round(playback.getCurrentTime());
   // 抢占加载令牌，与 loadTrack 互相取消
   const myToken = ++trackToken;
   loadToken++;
   // resolveTrackSource 联网解析较慢，先置加载态，让播放键立即给出反馈
   status.trackLoading = true;
-  // Android：原生重载——刷新 API 上下文清空解析缓存后按索引重播并恢复进度
+  // 重载前主动清空旧解码音质，避免新流尚在解析期间继续展示旧档位
+  media.setDecodedQuality(undefined);
+  // Android：原生重载——先清旧 URL 快照与解析缓存，再按索引重播并恢复进度
   if (isAndroidNative) {
+    status.currentSource = null;
+    mediaSessionManager.markPendingReloadTrack(track);
     try {
       await mediaSessionManager.syncAndroidApiContext(true);
       if (myToken !== trackToken) return true;
-      await bridge.android.playIndex(status.fmMode ? 0 : status.playIndex, resumePosition);
-      if (!shouldPlay) await pause();
+      await bridge.android.playIndex(...androidReloadArgs(status, resumePosition, forcePlay));
+      if (myToken !== trackToken) return true;
+      // playIndex 只代表"已受理"，重载终局由原生 trackChanged / error 给出；
+      // 事件迟迟不到时起表兜底复位加载态，避免 UI 永久转圈
+      window.setTimeout(() => {
+        if (myToken === trackToken && status.trackLoading) {
+          console.warn("[player] android native reload timed out, reset loading state");
+          mediaSessionManager.clearPendingReloadTrack();
+          status.trackLoading = false;
+          status.state = "idle";
+          playback.setPlaying(false);
+        }
+      }, NATIVE_LOAD_TIMEOUT_MS);
       return true;
     } catch (error) {
       console.warn("[player] android native reload failed", error);
-      status.trackLoading = false;
+      if (myToken === trackToken) {
+        mediaSessionManager.clearPendingReloadTrack();
+        status.trackLoading = false;
+        playback.setPlaying(false);
+      }
       return false;
     }
   }
@@ -500,6 +510,8 @@ export const reloadCurrentTrack = async (forcePlay?: boolean): Promise<boolean> 
     false,
     () => myToken === trackToken,
     true,
+    null,
+    true,
   );
   // 被更新的加载接管：由它负责结果，不算本次失败
   if (myToken !== trackToken) return true;
@@ -508,10 +520,12 @@ export const reloadCurrentTrack = async (forcePlay?: boolean): Promise<boolean> 
     // 保留实际解析失败原因，避免只剩一句泛化的“无可用音源”
     if (loaded.error) handleError(loaded.error);
     status.trackLoading = false;
+    playback.setPlaying(false);
     return false;
   }
   if (!loaded.result.ok) {
     if (loaded.result.error) handleError(loaded.result.error);
+    playback.setPlaying(false);
     return false;
   }
   if (resumePosition > 0) await seek(resumePosition);

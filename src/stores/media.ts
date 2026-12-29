@@ -1,4 +1,10 @@
-import type { MediaInfo, PlaybackContext, Track, TrackDetail } from "@shared/types/player";
+import type {
+  AudioQuality,
+  MediaInfo,
+  PlaybackContext,
+  Track,
+  TrackDetail,
+} from "@shared/types/player";
 import type { LyricData, LyricFormat, LyricInput, LyricLine } from "@shared/types/lyrics";
 import { findLyricIndex } from "@shared/utils/lyric";
 import { useSettingsStore } from "@/stores/settings";
@@ -13,6 +19,25 @@ import { applyLyricExclude } from "@/utils/lyric/lyricStripper";
 import { applyProfanityUncensor } from "@/utils/preset/profanity";
 import { applyLyricCjkTransform } from "@/utils/lyric/cjkTransform";
 import { isAndroid, pushDynamicIslandData, pushDynamicIslandSongInfo } from "@/services/bridge";
+
+export interface PendingDecodedQuality {
+  trackKey: string;
+  quality: AudioQuality;
+  playbackGeneration?: number;
+}
+
+export interface SetTrackOptions {
+  detail?: TrackDetail;
+  playbackGeneration?: number;
+}
+
+const getTrackKey = (t: Pick<Track, "source" | "id">): string => `${t.source}:${t.id}`;
+
+const isValidGeneration = (gen: unknown): gen is number =>
+  typeof gen === "number" && Number.isFinite(gen);
+
+const isTrackDetail = (value: TrackDetail | SetTrackOptions | undefined): value is TrackDetail =>
+  Boolean(value && "quality" in value && "externalLyrics" in value);
 
 export const useMediaStore = defineStore("media", () => {
   watchLyricPreference();
@@ -32,6 +57,15 @@ export const useMediaStore = defineStore("media", () => {
 
   /** 当前歌曲轻量信息 */
   const track = shallowRef<Track | null>(null);
+
+  /** 本次播放的解码格式，与搜索结果标注的最高音质分开保存。 */
+  const decodedQuality = shallowRef<AudioQuality>();
+
+  /** 当前轨道对应的原生播放代次，用于拦截滞后的解码音质事件。 */
+  const playbackGeneration = ref<number | undefined>(undefined);
+
+  /** 早于 trackChanged 到达的单条解码音质暂存，待目标曲目切换完成时消费。 */
+  const pendingDecodedQuality = shallowRef<PendingDecodedQuality | null>(null);
 
   /** 当前播放的来源上下文 */
   const playbackContext = shallowRef<PlaybackContext>();
@@ -116,13 +150,106 @@ export const useMediaStore = defineStore("media", () => {
   };
 
   /**
+   * 写入当前播放的真实解码音质；传 undefined 时同时清空当前与暂存音质。
+   * 携带播放代次且早于当前代次时忽略，防止旧流滞后事件覆盖新流。
+   */
+  const setDecodedQuality = (quality: AudioQuality | undefined, generation?: number): void => {
+    const hasGen = isValidGeneration(generation);
+    if (quality === undefined) {
+      decodedQuality.value = undefined;
+      pendingDecodedQuality.value = null;
+      if (
+        hasGen &&
+        (playbackGeneration.value === undefined || generation > playbackGeneration.value)
+      ) {
+        playbackGeneration.value = generation;
+      }
+      return;
+    }
+    if (hasGen && playbackGeneration.value !== undefined && generation < playbackGeneration.value) {
+      return;
+    }
+    decodedQuality.value = quality;
+    if (hasGen) playbackGeneration.value = generation;
+    pendingDecodedQuality.value = null;
+  };
+
+  /** 暂存尚未切换到的目标曲目解码音质，避免 audioFormatChanged 先于 trackChanged 到达时被丢弃。 */
+  const setPendingDecodedQuality = (pending: PendingDecodedQuality | null): void => {
+    if (!pending) {
+      pendingDecodedQuality.value = null;
+      return;
+    }
+    const prev = pendingDecodedQuality.value;
+    if (
+      prev &&
+      isValidGeneration(prev.playbackGeneration) &&
+      isValidGeneration(pending.playbackGeneration) &&
+      pending.playbackGeneration < prev.playbackGeneration
+    ) {
+      return;
+    }
+    pendingDecodedQuality.value = pending;
+  };
+
+  /**
    * 更新 track
    * @param newTrack - 新的歌曲信息
-   * @param newDetail - 新的歌曲详细信息；省略则保留现有 detail
+   * @param detailOrOptions - 新的歌曲详细信息或切歌选项（可携带 playbackGeneration）；换歌且省略 detail 时清空旧 detail
    */
-  const setTrack = (newTrack: Track, newDetail?: TrackDetail): void => {
+  const setTrack = (newTrack: Track, detailOrOptions?: TrackDetail | SetTrackOptions): void => {
+    const newDetail = isTrackDetail(detailOrOptions) ? detailOrOptions : detailOrOptions?.detail;
+    const incomingGen = isTrackDetail(detailOrOptions)
+      ? undefined
+      : isValidGeneration(detailOrOptions?.playbackGeneration)
+        ? detailOrOptions.playbackGeneration
+        : undefined;
+
+    const isDifferentTrack =
+      track.value?.id !== newTrack.id || track.value?.source !== newTrack.source;
+    const currentGen = playbackGeneration.value;
+    const isOlderGen =
+      incomingGen !== undefined && currentGen !== undefined && incomingGen < currentGen;
+    const isNewerGen =
+      incomingGen !== undefined && (currentGen === undefined || incomingGen > currentGen);
+
+    if (incomingGen !== undefined && !isOlderGen) {
+      playbackGeneration.value = incomingGen;
+    }
+
+    const nextKey = getTrackKey(newTrack);
+    const pending = pendingDecodedQuality.value;
+    const pendingMatchesTrack = pending !== null && pending.trackKey === nextKey;
+    const pendingMatchesGen =
+      pending !== null &&
+      (pending.playbackGeneration === undefined ||
+        (incomingGen === undefined
+          ? currentGen === undefined || pending.playbackGeneration >= currentGen
+          : pending.playbackGeneration >= incomingGen));
+
+    if (pendingMatchesTrack && pendingMatchesGen && !isOlderGen) {
+      decodedQuality.value = pending.quality;
+      if (
+        pending.playbackGeneration !== undefined &&
+        (playbackGeneration.value === undefined ||
+          pending.playbackGeneration > playbackGeneration.value)
+      ) {
+        playbackGeneration.value = pending.playbackGeneration;
+      }
+    } else if (isDifferentTrack || isNewerGen) {
+      decodedQuality.value = undefined;
+    }
+
+    if (pendingMatchesTrack || isDifferentTrack || isNewerGen) {
+      pendingDecodedQuality.value = null;
+    }
+
     track.value = newTrack;
-    if (newDetail) detail.value = newDetail;
+    if (newDetail) {
+      detail.value = newDetail;
+    } else if (isDifferentTrack) {
+      detail.value = null;
+    }
   };
 
   /**
@@ -160,7 +287,11 @@ export const useMediaStore = defineStore("media", () => {
       cover: isStreaming ? track.value.cover : (track.value.cover ?? info.cover),
       quality: info.quality ?? track.value.quality,
     };
-    if (newDetail) detail.value = newDetail;
+    if (newDetail) {
+      detail.value = newDetail;
+    } else if (info.quality && detail.value) {
+      detail.value = { ...detail.value, quality: info.quality };
+    }
   };
 
   /**
@@ -273,6 +404,9 @@ export const useMediaStore = defineStore("media", () => {
 
   /** 清空所有状态 */
   const clear = (): void => {
+    decodedQuality.value = undefined;
+    playbackGeneration.value = undefined;
+    pendingDecodedQuality.value = null;
     track.value = null;
     playbackContext.value = undefined;
     detail.value = null;
@@ -287,6 +421,9 @@ export const useMediaStore = defineStore("media", () => {
 
   return {
     track,
+    decodedQuality,
+    playbackGeneration,
+    pendingDecodedQuality,
     playbackContext,
     detail,
     activeLyric,
@@ -297,6 +434,8 @@ export const useMediaStore = defineStore("media", () => {
     lyricLoading,
     lyricIndex,
     setTrack,
+    setDecodedQuality,
+    setPendingDecodedQuality,
     setPlaybackContext,
     enrichTrack,
     patchCover,

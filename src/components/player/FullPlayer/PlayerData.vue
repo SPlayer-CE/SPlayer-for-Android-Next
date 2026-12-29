@@ -4,7 +4,8 @@ import type { SSelectOption } from "@/components/ui/SSelect.vue";
 import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
-import { getQualityLabel, getQualityLevel } from "@/utils/quality";
+import { usePlaybackQuality } from "@/components/player/usePlaybackQuality";
+import { getQualityLevel } from "@/utils/quality";
 import {
   canNavigateToResource,
   navigateToResource,
@@ -87,15 +88,8 @@ const sourceLabel = computed(() => {
   return source.toUpperCase();
 });
 
-/** 音质等级标签 */
-const quality = computed(() => media.detail?.quality ?? displayTrack.value?.quality);
-const qualityLabel = computed(() => getQualityLabel(quality.value));
-
-/** 是否为无损级别（显示图标） */
-const showLosslessIcon = computed(() => {
-  const level = getQualityLevel(quality.value);
-  return level === "hi-res" || level === "lossless";
-});
+const { quality, qualityLabel, isLossless: showLosslessIcon } = usePlaybackQuality(displayTrack);
+const hasQualityDetails = computed(() => getQualityLevel(quality.value) !== undefined);
 
 /** 声道描述 */
 const channelText = computed(() => {
@@ -184,7 +178,7 @@ defineExpose({ getHeroTitleRect, getHeroArtistRect });
       >
         {{ sourceLabel }}
       </span>
-      <SPopover side="top" :side-offset="8" cover trigger="hover">
+      <SPopover v-if="hasQualityDetails" side="top" :side-offset="8" cover trigger="hover">
         <template #trigger>
           <span
             class="inline-flex items-center gap-1 leading-none px-1.5 py-1.2 rounded-md border border-solid border-cover/30 cursor-pointer transition-colors hover:border-cover/60"
@@ -200,7 +194,7 @@ defineExpose({ getHeroTitleRect, getHeroArtistRect });
               <span class="text-cover/40">{{ t("quality.codec") }}</span>
               <span>{{ quality.codec.toUpperCase() }}</span>
             </div>
-            <div class="flex justify-between">
+            <div v-if="quality.sampleRate > 0" class="flex justify-between">
               <span class="text-cover/40">{{ t("quality.sampleRate") }}</span>
               <span>{{ (quality.sampleRate / 1000).toFixed(1) }} kHz</span>
             </div>
@@ -208,17 +202,23 @@ defineExpose({ getHeroTitleRect, getHeroArtistRect });
               <span class="text-cover/40">{{ t("quality.bitDepth") }}</span>
               <span>{{ quality.bitsPerSample }} bit</span>
             </div>
-            <div class="flex justify-between">
+            <div v-if="quality.bitRate > 0" class="flex justify-between">
               <span class="text-cover/40">{{ t("quality.bitRate") }}</span>
               <span>{{ Math.round(quality.bitRate / 1000) }} kbps</span>
             </div>
-            <div class="flex justify-between">
+            <div v-if="quality.channels > 0" class="flex justify-between">
               <span class="text-cover/40">{{ t("quality.channels") }}</span>
               <span>{{ channelText }} · {{ quality.channels }}</span>
             </div>
           </div>
         </div>
       </SPopover>
+      <span
+        v-else
+        class="inline-flex items-center gap-1 leading-none px-1.5 py-1.2 rounded-md border border-solid border-cover/30"
+      >
+        {{ qualityLabel }}
+      </span>
       <SPopselect
         v-model="settings.lyric.lyricSourcePreference"
         :options="lyricSourceOptions"
