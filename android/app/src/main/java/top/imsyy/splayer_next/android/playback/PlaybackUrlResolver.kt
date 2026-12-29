@@ -786,7 +786,8 @@ class PlaybackUrlResolver(
       connection.readTimeout = PLATFORM_OFFICIAL_READ_TIMEOUT_MS
       connection.setRequestProperty("Accept", "application/json")
       connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-      // HttpURLConnection 在部分环境下会剥离 Origin，附带原生标识头供本机回环鉴权
+      // /api/apis/call 仅放行本机回环 Origin（KotlinApiServer 代理透传该头到内嵌 Node 鉴权）
+      connection.setRequestProperty("Origin", "http://127.0.0.1")
       connection.setRequestProperty("X-Requested-With", "SPlayer-Android-Native")
       connection.doOutput = true
       connection.setFixedLengthStreamingMode(payload.size)

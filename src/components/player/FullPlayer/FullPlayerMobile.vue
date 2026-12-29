@@ -14,7 +14,7 @@ import { usePlaylistPicker } from "@/composables/usePlaylistPicker";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import * as player from "@/core/player";
 import { formatTime } from "@/utils/time";
-import { getQualityLabel } from "@/utils/quality";
+import { usePlaybackQuality } from "@/components/player/usePlaybackQuality";
 import { getValidArtists } from "@shared/utils/track";
 import { isAndroid, isAndroidNative, isAndroidPreview, resolveCoverUrl } from "@/services/bridge";
 
@@ -45,6 +45,7 @@ import IconLucideTextQuote from "~icons/lucide/text-quote";
 import IconLucideUser from "~icons/lucide/user";
 import IconLucideDisc3 from "~icons/lucide/disc-3";
 import IconLucideListMusic from "~icons/lucide/list-music";
+import IconLucideMessageCircle from "~icons/lucide/message-circle";
 import IconLucideVolume1 from "~icons/lucide/volume-1";
 import IconLucideVolume2 from "~icons/lucide/volume-2";
 import IconLucideVolumeX from "~icons/lucide/volume-x";
@@ -138,7 +139,9 @@ const isPadPortrait = computed(() => isAndroidTablet.value && isPortrait.value);
 const enableWordBlockSegmentation = computed(() => isAndroidPhone.value && isPortrait.value);
 /** 歌词底部排除区高度：与 .lyric-floating-controls 使用同一尺寸，避免底栏区域和歌词预留高度脱节。 */
 const lyricBottomExclusionPx = computed(() => Math.max(260, Math.min(320, height.value * 0.3)));
-const qualityLabel = computed(() => getQualityLabel(media.detail?.quality ?? media.track?.quality));
+const { qualityLabel, currentLevel: qualityLevel } = usePlaybackQuality(
+  computed(() => media.track),
+);
 const hasTrack = computed(() => Boolean(media.track));
 const volumePercent = computed(() => Math.round(status.volume * 100));
 const landscapeQueueBadgeText = computed(() =>
@@ -1189,6 +1192,11 @@ const releaseLyricControlsWakeBlock = (): void => {
   lyricControlsWakeBlocking.value = false;
 };
 
+const showComments = (): void => {
+  if (!media.track) return;
+  status.showComments(media.track);
+};
+
 const onLyricControlsInteract = (): void => {
   armLyricControlsAutoHide();
 };
@@ -1577,8 +1585,8 @@ watch(
             :unlock-fps-limit="settings.system.androidLyric.unlockFpsLimit"
             :render-mode="androidLyricRenderMode"
             :bottom-exclusion-height-px="0"
-            :visible="lyricRendererVisible && !pickerOpen"
-            :interactive="lyricRendererInteractive"
+            :visible="lyricRendererVisible && !pickerOpen && !status.commentsOpen"
+            :interactive="lyricRendererInteractive && !status.commentsOpen"
             @seek="player.seek($event)"
           />
           <div
@@ -1897,8 +1905,8 @@ watch(
             :unlock-fps-limit="settings.system.androidLyric.unlockFpsLimit"
             :render-mode="androidLyricRenderMode"
             :bottom-exclusion-height-px="kotlinBottomExclusionPx"
-            :visible="lyricRendererVisible && !pickerOpen"
-            :interactive="lyricRendererInteractive"
+            :visible="lyricRendererVisible && !pickerOpen && !status.commentsOpen"
+            :interactive="lyricRendererInteractive && !status.commentsOpen"
             :touch-exclusion-selector="quickActionsOpen ? QUICK_ACTIONS_PANEL_SELECTOR : undefined"
             :kotlin-align-offset="0.1"
             @seek="player.seek($event)"
@@ -2002,6 +2010,18 @@ watch(
             </template>
           </SButton>
           <SButton
+            type="cover"
+            variant="ghost"
+            circle
+            :size="40"
+            :disabled="!hasTrack"
+            :aria-label="t('comments.name')"
+            class="portrait-comments-button"
+            @click.stop="showComments"
+          >
+            <template #icon><IconLucideMessageCircle :size="22" /></template>
+          </SButton>
+          <SButton
             v-if="media.track?.source === 'local' || media.track?.source === 'netease'"
             type="cover"
             variant="ghost"
@@ -2068,7 +2088,7 @@ watch(
           />
           <div class="lyric-floating-time-row">
             <span>{{ formatTime(position) }}</span>
-            <span class="lyric-floating-quality">{{ qualityLabel }}</span>
+            <span v-if="qualityLevel" class="lyric-floating-quality">{{ qualityLabel }}</span>
             <span>-{{ formatTime(Math.max(duration - position, 0)) }}</span>
           </div>
         </div>
