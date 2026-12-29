@@ -162,7 +162,7 @@ useBackClosable(isOpen, {
         :style="[containerStyle, { zIndex: activeZIndex }]"
         :class="[
           'fixed left-1/2 -translate-x-1/2',
-          top ? '' : 'top-1/2 -translate-y-1/2 s-dialog-centered',
+          top ? '' : 'top-1/2 -translate-y-1/2',
           !top && height === 'auto' && 's-dialog-auto',
           'rounded-xl shadow-xl overflow-hidden',
           'flex flex-col',
@@ -236,35 +236,26 @@ useBackClosable(isOpen, {
 
 <style>
 /* DialogPortal 挂在 body 下，按可视区域居中，不跟随 #app 的缩放。 */
-:root[data-platform="android"] .s-dialog-centered {
+:root[data-platform="android"] .s-dialog-auto {
   --dialog-inset-top: max(12px, var(--safe-area-top));
   --dialog-inset-bottom: max(12px, var(--safe-area-bottom));
   --dialog-space: calc(
     var(--android-visual-height, 100vh) - var(--dialog-inset-top) - var(--dialog-inset-bottom)
   );
+  --dialog-max-height: min(75vmax, var(--dialog-space));
   top: calc(var(--android-visual-top, 0px) + var(--dialog-inset-top) + var(--dialog-space) / 2);
 }
 
-:root[data-platform="android"] .s-dialog-auto {
-  --dialog-max-height: min(75vmax, var(--dialog-space));
-}
-
 @media (orientation: landscape) {
-  :root[data-device="phone"] .s-dialog-centered {
-    --dialog-max-width: calc(
-      var(--android-visual-width, 100vw) - 2 *
-        max(16px, var(--safe-area-left), var(--safe-area-right))
-    );
+  :root[data-device="phone"] .s-dialog-auto {
+    --dialog-max-width: calc(100vw - 2 * max(16px, var(--safe-area-left), var(--safe-area-right)));
   }
 }
 
 /* 横屏输入时给表单至少留出一行，极小窗口允许整层滚动。 */
-:root[data-short-viewport] .s-dialog-centered {
+:root[data-short-viewport] .s-dialog-auto {
   --dialog-inset-top: max(4px, var(--safe-area-top));
   --dialog-inset-bottom: max(4px, env(safe-area-inset-bottom));
-}
-
-:root[data-short-viewport] .s-dialog-auto {
   overflow-y: auto;
 }
 
