@@ -52,6 +52,7 @@ vi.mock("@/services/lyric/resolve", () => ({
   resolveLocalRepoLyric: vi.fn(async () => null),
   resolvePluginLyric: vi.fn(async () => null),
   resolveStreamingByPreference: vi.fn(async () => null),
+  resolveUserLyric: vi.fn(async () => null),
 }));
 vi.mock("@/services/lyric/request", () => ({
   isNumericSongId: (id?: string) => /^\d+$/.test(id ?? ""),

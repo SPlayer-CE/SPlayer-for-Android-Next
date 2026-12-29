@@ -1,0 +1,75 @@
+/* AM（仿 Apple Music）界面全局视觉变量与列表覆盖 */
+html[data-mobile-ui="am"] {
+  /* 悬浮胶囊毛玻璃底色：深色接近 AM 炭灰胶囊，浅色接近白色半透明 */
+  --am-capsule-bg: rgb(255 255 255 / 0.86);
+}
+
+html.dark[data-mobile-ui="am"] {
+  --am-capsule-bg: rgb(40 40 44 / 0.88);
+}
+
+/* AM 界面背景干净扁平，不叠加经典现代壳层的径向渐变 */
+html[data-mobile-ui="am"] .am-shell {
+  background-image: none;
+}
+
+/* AM 手机竖屏 main 不加底部 padding：由 .am-flow-page 或 SongList 自带 listPaddingBottom 统一留白 */
+
+/* AM 专属页面内部自带底部留白：有播放条时由 --am-bottom-space 控制（MainLayout 写入），横屏/平板回落普通留白 */
+.am-flow-page {
+  padding-bottom: calc(var(--safe-area-bottom, 0px) + var(--am-bottom-space, 32px));
+}
+
+/* AM 大标题页统一的无边框横滑轨道（隐藏横向滚动条） */
+.am-h-scroll {
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.am-h-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* AM 界面下通用歌曲列表（歌单详情、收藏、历史、搜索结果等）去卡片硬边框与色块，改细分隔线 */
+html[data-mobile-ui="am"] .song-list-track-row {
+  border-color: transparent !important;
+  border-radius: 12px;
+  background-color: transparent !important;
+  box-shadow: none !important;
+}
+
+html[data-mobile-ui="am"] .song-list-track-row:hover {
+  background-color: rgb(var(--s-on-surface) / 0.05) !important;
+}
+
+/* AM 详情页专用列表：保持虚拟列表 76px 步进与行高不变，分隔线画在 item wrapper 底缘 */
+.am-collection-list .song-list-mobile-item-wrap {
+  border-bottom: 1px solid rgb(var(--s-on-surface) / 0.09);
+}
+
+html[data-mobile-ui="am"] .am-collection-list .song-list-track-row {
+  border-color: transparent !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+}
+
+html[data-mobile-ui="am"] .am-collection-list .song-list-track-row[class*="bg-primary"] {
+  background-color: rgb(var(--s-primary) / 0.1) !important;
+  border-radius: 12px !important;
+}
+
+/* AM 搜索与表单输入框：胶囊浅填充底，去硬边框 */
+html[data-mobile-ui="am"] .am-topbar-search.s-input,
+html[data-mobile-ui="am"] .am-big-search.s-input {
+  border-color: transparent !important;
+  background-color: rgb(var(--s-on-surface) / 0.08) !important;
+  box-shadow: none !important;
+}
+
+html.dark[data-mobile-ui="am"] .am-topbar-search.s-input,
+html.dark[data-mobile-ui="am"] .am-big-search.s-input {
+  background-color: rgb(255 255 255 / 0.1) !important;
+}

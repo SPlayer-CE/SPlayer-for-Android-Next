@@ -12,10 +12,7 @@ import { useFloatingPlayerBar } from "@/composables/useFloatingPlayerBar";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import { navigateToPlaylist, navigateToArtist, navigateToAlbum } from "@/utils/navigate";
 import * as player from "@/core/player";
-import RepeatDeck from "@/components/home/RepeatDeck.vue";
-import PlaylistVinylShelf from "@/components/home/PlaylistVinylShelf.vue";
-import ArtistRing from "@/components/home/ArtistRing.vue";
-import AlbumStack from "@/components/home/AlbumStack.vue";
+import AmHomeContent from "@/components/am/AmHomeContent.vue";
 import { isAndroid } from "@/services/bridge";
 import { useSettingsStore } from "@/stores/settings";
 
@@ -24,8 +21,8 @@ const { isFloatingBar } = useFloatingPlayerBar();
 const { useMobileLayout } = useResponsiveLayout();
 const settings = useSettingsStore();
 
-/** 当前是否为安卓新版移动端界面 */
-const modernHome = computed(() => isAndroid && settings.appearance.mobileUiStyle === "modern");
+/** 当前是否为 AM（仿 Apple Music）界面 */
+const amHome = computed(() => isAndroid && settings.appearance.mobileUiStyle === "am");
 
 /** 头部 */
 const { greetingTitle, greetingSub, headerStats, load: loadHeader } = useHomeHeader();
@@ -60,6 +57,7 @@ const {
 } = useHomeDiscover();
 
 onMounted(() => {
+  if (amHome.value) return;
   void loadHeader();
   void loadHero();
   void loadContinue();
@@ -86,15 +84,11 @@ const openArtist = (item: CoverItem): void => {
 const openAlbum = (item: CoverItem): void => {
   navigateToAlbum(item.title, { source: "netease", albumId: item.id });
 };
-
-/** 播放反复聆听曲目 */
-const playTrack = (track: Track): void => {
-  player.playNow(track);
-};
 </script>
 
 <template>
-  <div class="h-full">
+  <AmHomeContent v-if="amHome" />
+  <div v-else class="h-full">
     <div
       class="mx-auto flex max-w-[1400px] flex-col gap-6 pt-6"
       :class="[isFloatingBar ? 'pb-28' : 'pb-4', useMobileLayout ? 'px-4 gap-4 pt-4' : 'px-6']"
@@ -130,23 +124,16 @@ const playTrack = (track: Track): void => {
           v-if="heroLoading || hero"
           radius="xl"
           flush
-          class="home-hero"
-          :class="modernHome ? '' : 'min-h-40 -mb-3'"
+          class="home-hero min-h-40 -mb-3 min-w-0"
         >
           <div
-            class="flex items-stretch gap-4 p-4"
-            :class="
-              useMobileLayout
-                ? modernHome
-                  ? 'flex-row items-center gap-3 p-3'
-                  : 'flex-col items-center p-3 gap-3'
-                : ''
-            "
+            class="flex min-w-0"
+            :class="useMobileLayout ? 'flex-col items-center gap-3 p-3' : 'items-stretch gap-4 p-4'"
           >
             <!-- 封面 -->
             <div
               class="home-hero-cover shrink-0 self-center overflow-hidden rounded-xl"
-              :class="useMobileLayout ? (modernHome ? 'size-20' : 'size-24') : 'size-32'"
+              :class="useMobileLayout ? 'size-24' : 'size-32'"
             >
               <SImg
                 :src="hero?.cover"
@@ -157,34 +144,30 @@ const playTrack = (track: Track): void => {
             </div>
             <!-- 信息 -->
             <div
-              class="flex min-w-0 flex-1 flex-col justify-center gap-1.5"
-              :class="
-                useMobileLayout
-                  ? modernHome
-                    ? 'items-start text-left'
-                    : 'items-center text-center'
-                  : ''
-              "
+              class="flex w-full max-w-full min-w-0 flex-1 flex-col justify-center gap-1.5"
+              :class="useMobileLayout ? 'items-center text-center' : ''"
             >
               <STag
                 v-if="hero"
                 type="default"
                 round
                 size="small"
-                :class="useMobileLayout && !modernHome ? 'self-center' : 'self-start'"
+                :class="useMobileLayout ? 'self-center' : 'self-start'"
               >
                 {{ hero.tag }}
               </STag>
               <h2
-                class="truncate font-bold text-on-surface"
+                class="w-full max-w-full truncate font-bold text-on-surface"
                 :class="useMobileLayout ? 'text-lg' : 'text-xl'"
               >
                 {{ hero?.title }}
               </h2>
-              <p class="truncate text-sm text-on-surface-variant/70">{{ hero?.subtitle }}</p>
+              <p class="w-full max-w-full truncate text-sm text-on-surface-variant/70">
+                {{ hero?.subtitle }}
+              </p>
               <div
                 class="mt-0.5 flex items-center gap-2"
-                :class="useMobileLayout && !modernHome ? 'flex-wrap justify-center' : ''"
+                :class="useMobileLayout ? 'flex-wrap justify-center' : ''"
               >
                 <SButton
                   type="primary"
@@ -230,22 +213,7 @@ const playTrack = (track: Track): void => {
           </div>
         </SCard>
         <!-- 快捷入口 -->
-        <section v-if="modernHome" class="home-top__quick home-quick">
-          <button
-            v-for="action in quickActions"
-            :key="action.title"
-            type="button"
-            class="home-quick__item"
-            :title="action.desc"
-            @click="action.run()"
-          >
-            <span class="home-quick__icon">
-              <component :is="action.icon" class="size-5" />
-            </span>
-            <span class="home-quick__label">{{ action.title }}</span>
-          </button>
-        </section>
-        <section v-else class="home-top__quick grid grid-cols-2 md:grid-cols-4 gap-3">
+        <section class="home-top__quick grid grid-cols-2 md:grid-cols-4 gap-3">
           <SCard
             v-for="action in quickActions"
             :key="action.title"
@@ -269,9 +237,7 @@ const playTrack = (track: Track): void => {
       <!-- 继续聆听 / 反复聆听 -->
       <section
         class="home-section flex flex-col gap-3"
-        :style="
-          modernHome ? undefined : 'content-visibility: auto; contain-intrinsic-size: 0 300px'
-        "
+        style="content-visibility: auto; contain-intrinsic-size: 0 300px"
       >
         <div>
           <h3 class="text-lg font-semibold text-on-surface">{{ continueTitle }}</h3>
@@ -279,13 +245,8 @@ const playTrack = (track: Track): void => {
             {{ continueSubtitle }}
           </p>
         </div>
-        <RepeatDeck
-          v-if="modernHome && continueItems.length > 0"
-          :items="continueItems"
-          @play="playTrack"
-        />
         <div
-          v-else-if="continueItems.length > 0"
+          v-if="continueItems.length > 0"
           class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"
         >
           <SCard
@@ -338,30 +299,19 @@ const playTrack = (track: Track): void => {
       <section
         v-if="recommendPlaylists.length > 0"
         class="home-section flex flex-col gap-3"
-        :style="
-          modernHome ? undefined : 'content-visibility: auto; contain-intrinsic-size: 0 500px'
-        "
+        style="content-visibility: auto; contain-intrinsic-size: 0 500px"
       >
         <div>
           <h3 class="text-lg font-semibold text-on-surface">{{ recommendTitle }}</h3>
           <p class="mt-0.5 text-xs text-on-surface-variant/50">{{ recommendSubtitle }}</p>
         </div>
-        <PlaylistVinylShelf v-if="modernHome" :items="recommendPlaylists" @select="openPlaylist" />
-        <CoverList
-          v-else
-          :items="recommendPlaylists"
-          :virtual="false"
-          :gap="16"
-          @click="openPlaylist"
-        />
+        <CoverList :items="recommendPlaylists" :virtual="false" :gap="16" @click="openPlaylist" />
       </section>
       <!-- 雷达歌单 -->
       <section
         v-if="radarPlaylists.length > 0"
         class="home-section home-section--radar flex flex-col gap-3"
-        :style="
-          modernHome ? undefined : 'content-visibility: auto; contain-intrinsic-size: 0 500px'
-        "
+        style="content-visibility: auto; contain-intrinsic-size: 0 500px"
       >
         <div>
           <h3 class="text-lg font-semibold text-on-surface">{{ t("home.radar.title") }}</h3>
@@ -373,17 +323,13 @@ const playTrack = (track: Track): void => {
       <section
         v-if="artists.length > 0"
         class="home-section flex flex-col gap-3"
-        :style="
-          modernHome ? undefined : 'content-visibility: auto; contain-intrinsic-size: 0 400px'
-        "
+        style="content-visibility: auto; contain-intrinsic-size: 0 400px"
       >
         <div>
           <h3 class="text-lg font-semibold text-on-surface">{{ t("home.artists.title") }}</h3>
           <p class="mt-0.5 text-xs text-on-surface-variant/50">{{ t("home.artists.subtitle") }}</p>
         </div>
-        <ArtistRing v-if="modernHome" :items="artists" @select="openArtist" />
         <CoverList
-          v-else
           :items="artists"
           type="artist"
           :min-size="120"
@@ -396,16 +342,13 @@ const playTrack = (track: Track): void => {
       <section
         v-if="newAlbums.length > 0"
         class="home-section flex flex-col gap-3"
-        :style="
-          modernHome ? undefined : 'content-visibility: auto; contain-intrinsic-size: 0 500px'
-        "
+        style="content-visibility: auto; contain-intrinsic-size: 0 500px"
       >
         <div>
           <h3 class="text-lg font-semibold text-on-surface">{{ t("home.albums.title") }}</h3>
           <p class="mt-0.5 text-xs text-on-surface-variant/50">{{ t("home.albums.subtitle") }}</p>
         </div>
-        <AlbumStack v-if="modernHome" :items="newAlbums" @select="openAlbum" />
-        <CoverList v-else :items="newAlbums" :virtual="false" :gap="16" @click="openAlbum" />
+        <CoverList :items="newAlbums" :virtual="false" :gap="16" @click="openAlbum" />
       </section>
     </div>
   </div>

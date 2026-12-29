@@ -115,6 +115,7 @@ export const useSettingsStore = defineStore(
     /** 外观 */
     const appearance = reactive<AppearanceSettings>({
       layoutMode: "default",
+      songListStyle: "comfortable",
       mobileUiStyle: "classic",
       routeTransition: "fade",
       seamlessTransition: false,
@@ -135,7 +136,7 @@ export const useSettingsStore = defineStore(
       rememberCloseChoice: false,
       fontFamily: "",
       showPerformanceMonitor: false,
-      wavyProgressBar: true,
+      wavyProgressBar: isAndroid ? false : true,
       advancedEffects: false,
       pageZoom: 100,
       androidDeviceModeOverride: "auto",
@@ -188,6 +189,7 @@ export const useSettingsStore = defineStore(
       togetherAvatarsInFullPlayer: true,
       preloadNextTrack: false,
       searchPlayBehavior: "current",
+      songListPlayBehavior: "all",
     });
 
     /** 强迫症设置 */
@@ -508,6 +510,10 @@ export const useSettingsStore = defineStore(
         const renderMode = value === "kotlin" ? "kotlin" : "legacy";
         setSystem("androidLyric.renderMode", renderMode).catch(() => {});
       }
+      // 切换到 AM 界面时默认启用 AM 播放器布局，用户仍可在播放器顶栏切换其它布局
+      if (path === "appearance.mobileUiStyle" && value === "am") {
+        player.layout = "apple";
+      }
     };
 
     return {
@@ -559,6 +565,8 @@ export const useSettingsStore = defineStore(
         appearance.sidebarNavGroups = reconcileNavGroups(appearance.sidebarNavGroups ?? []);
         appearance.sidebarHiddenKeys = reconcileHiddenKeys(appearance.sidebarHiddenKeys ?? []);
         appearance.sidebarPlaylistOrder = reconcilePlaylistOrder(appearance.sidebarPlaylistOrder);
+        // 旧「现代界面」已移除并替换为 AM 界面，历史存档迁移到 am
+        if ((appearance.mobileUiStyle as string) === "modern") appearance.mobileUiStyle = "am";
         // 桌面端无 kotlin 原生歌词引擎，回退物理引擎
         if (!isAndroid && lyric.engine === "kotlin") lyric.engine = "physics";
         lyric.landscapeCoverOffsetX ??= 52;

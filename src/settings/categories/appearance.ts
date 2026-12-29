@@ -1,4 +1,5 @@
 import type { SettingCategory } from "@/types/settings-schema";
+import { isAndroid } from "@/services/bridge";
 import { useSettingsStore } from "@/stores/settings";
 import { useThemeStore } from "@/stores/theme";
 import { useUserStore } from "@/stores/user";
@@ -136,7 +137,7 @@ const appearanceCategory: SettingCategory = {
           binding: { store: "settings", path: "appearance.mobileUiStyle" },
           options: [
             { value: "classic", labelKey: "settings.mobileUiStyle.classic" },
-            { value: "modern", labelKey: "settings.mobileUiStyle.modern" },
+            { value: "am", labelKey: "settings.mobileUiStyle.am" },
           ],
           defaultValue: "classic",
         },
@@ -150,7 +151,7 @@ const appearanceCategory: SettingCategory = {
           key: "wavyProgressBar",
           type: "switch",
           binding: { store: "settings", path: "appearance.wavyProgressBar" },
-          defaultValue: true,
+          defaultValue: isAndroid ? false : true,
         },
         {
           key: "advancedEffects",
@@ -193,6 +194,16 @@ const appearanceCategory: SettingCategory = {
             { value: "floating", labelKey: "settings.layoutMode.floating" },
           ],
           defaultValue: "default",
+        },
+        {
+          key: "songListStyle",
+          type: "select",
+          binding: { store: "settings", path: "appearance.songListStyle" },
+          options: [
+            { value: "comfortable", labelKey: "settings.songListStyle.comfortable" },
+            { value: "compact", labelKey: "settings.songListStyle.compact" },
+          ],
+          defaultValue: "comfortable",
         },
         {
           key: "routeTransition",
