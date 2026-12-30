@@ -8,6 +8,7 @@ import type {
 import type { LyricData, LyricFormat, LyricInput, LyricLine } from "@shared/types/lyrics";
 import { findLyricIndex } from "@shared/utils/lyric";
 import { useSettingsStore } from "@/stores/settings";
+import { useStatusStore } from "@/stores/status";
 import { watchLyricPreference } from "@/services/lyric/loader";
 import {
   applyLyricLanguages,
@@ -245,6 +246,7 @@ export const useMediaStore = defineStore("media", () => {
       pendingDecodedQuality.value = null;
     }
 
+    if (isDifferentTrack) useStatusStore().resetABLoop();
     track.value = newTrack;
     if (newDetail) {
       detail.value = newDetail;
@@ -413,6 +415,7 @@ export const useMediaStore = defineStore("media", () => {
 
   /** 清空所有状态 */
   const clear = (): void => {
+    useStatusStore().resetABLoop();
     decodedQuality.value = undefined;
     playbackGeneration.value = undefined;
     pendingDecodedQuality.value = null;

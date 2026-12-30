@@ -66,10 +66,7 @@ export const setEnabled = (on: boolean): void => {
 
 /** 切歌时调用：清空两点和启用状态 */
 export const reset = (): void => {
-  const { abLoop } = useStatusStore();
-  abLoop.enable = false;
-  abLoop.pointA = null;
-  abLoop.pointB = null;
+  useStatusStore().resetABLoop();
 };
 
 /**
