@@ -213,4 +213,30 @@ describe("user store - 红心列表缓存与防死锁", () => {
     expect(store.likedPlaylistId).toBe("offline-pl-999");
     expect(store.likedPlaylistLoading).toBe(false);
   });
+
+  it("syncLikedSongFromNative 替换 Set 引用并持久化 liked-song-ids 缓存", () => {
+    const store = useUserStore();
+    store.profile = { userId: 12345, nickname: "Tester" } as any;
+    const prevSet = store.likedSongIds;
+
+    store.syncLikedSongFromNative("501", true);
+    expect(store.likedSongIds).not.toBe(prevSet);
+    expect(store.likedSongIds.has("501")).toBe(true);
+    expect(storage.setItem).toHaveBeenCalledWith(
+      "liked-song-ids",
+      expect.objectContaining({ userId: 12345, ids: ["501"] }),
+    );
+
+    // 重复相同状态不重复写缓存
+    storage.setItem.mockClear();
+    store.syncLikedSongFromNative("501", true);
+    expect(storage.setItem).not.toHaveBeenCalled();
+
+    store.syncLikedSongFromNative("501", false);
+    expect(store.likedSongIds.has("501")).toBe(false);
+    expect(storage.setItem).toHaveBeenCalledWith(
+      "liked-song-ids",
+      expect.objectContaining({ userId: 12345, ids: [] }),
+    );
+  });
 });

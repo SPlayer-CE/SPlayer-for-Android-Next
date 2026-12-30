@@ -106,6 +106,8 @@ export const useUserStore = defineStore(
     const playlists = shallowRef<Playlist[]>([]);
     /** 红心歌曲 id 集合 */
     const likedSongIds = shallowRef<Set<string>>(new Set());
+    // 冷启动时，空集合也可能表示账号数据尚未恢复。
+    const likedSongIdsReady = ref(false);
     /** 收藏专辑 */
     const albums = shallowRef<Album[]>([]);
     /** 收藏歌手 */
@@ -189,11 +191,26 @@ export const useUserStore = defineStore(
     };
 
     /**
+     * 同步原生通知栏或锁屏的红心变更（替换 Set 触发响应式并落盘）
+     * @param trackId 歌曲 id
+     * @param liked 是否已收藏
+     */
+    const syncLikedSongFromNative = (trackId: string, liked: boolean): void => {
+      if (liked === likedSongIds.value.has(trackId)) return;
+      const next = new Set(likedSongIds.value);
+      if (liked) next.add(trackId);
+      else next.delete(trackId);
+      likedSongIds.value = next;
+      persistLikedSongIds();
+    };
+
+    /**
      * 应用远端红心 id 列表
      * @param ids 歌曲 id 列表
      */
     const applyLikedSongIds = (ids: Iterable<string>): void => {
       const next = [...ids];
+      likedSongIdsReady.value = true;
       if (hasSameLikedSongIds(next)) return;
       likedSongIds.value = new Set(next);
       persistLikedSongIds();
@@ -207,6 +224,7 @@ export const useUserStore = defineStore(
     const clearContent = (): void => {
       playlists.value = [];
       likedSongIds.value = new Set();
+      likedSongIdsReady.value = false;
       albums.value = [];
       artists.value = [];
       mvs.value = [];
@@ -512,6 +530,7 @@ export const useUserStore = defineStore(
         ]);
         if (cachedIds?.userId === userId) {
           likedSongIds.value = new Set(cachedIds.ids);
+          likedSongIdsReady.value = true;
         }
         if (cachedPlaylists?.userId === userId) {
           playlists.value = cachedPlaylists.playlists;
@@ -878,6 +897,7 @@ export const useUserStore = defineStore(
 
       playlists,
       likedSongIds,
+      likedSongIdsReady,
       albums,
       artists,
       mvs,
@@ -891,6 +911,7 @@ export const useUserStore = defineStore(
       createdPlaylists,
       subscribedPlaylists,
       isLiked,
+      syncLikedSongFromNative,
       loadContent,
       toggleLike,
       ensureLikedPlaylist,
