@@ -7,6 +7,7 @@ import { toast } from "@/composables/useToast";
 import { loadArtist as loadArtistService } from "@/services/artistLoader";
 import { fetchArtistSongs } from "@/apis/artist/netease";
 import { fetchQQMusicArtistSongs } from "@/apis/artist/qqmusic";
+import { getErrorMessage } from "@/utils/errors";
 import { navigateToAlbum } from "@/utils/navigate";
 import SongList from "@/components/list/SongList.vue";
 import { formatTime } from "@/utils/time";
@@ -92,7 +93,7 @@ const loadArtist = async (): Promise<void> => {
     });
   } catch (err) {
     if (myAbort.signal.aborted) return;
-    error.value = err instanceof Error ? err.message : String(err);
+    error.value = getErrorMessage(err, t("errors.UNKNOWN"));
   } finally {
     if (!myAbort.signal.aborted) loading.value = false;
   }
@@ -176,7 +177,7 @@ const handleToggleSubscribe = async (): Promise<void> => {
   try {
     await userStore.toggleArtistSubscribe(current.id, !isArtistSubscribed.value);
   } catch (err) {
-    toast.error(err instanceof Error && err.message ? err.message : t("liked.toast.failed"));
+    toast.error(getErrorMessage(err, t("liked.toast.failed")));
   } finally {
     artistSubBusy.value = false;
   }

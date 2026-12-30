@@ -14,6 +14,7 @@ import { useStatusStore } from "@/stores/status";
 import { useDataStore } from "@/stores/data";
 import { useAmUi } from "@/composables/useAmUi";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
+import { getErrorMessage } from "@/utils/errors";
 import { navigateToAlbum, navigateToArtist, navigateToPlaylist } from "@/utils/navigate";
 
 const { useMobileLayout } = useResponsiveLayout();
@@ -115,7 +116,7 @@ const fetchTab = async (tab: TabKey, append: boolean): Promise<void> => {
     state.hasMore = result.hasMore;
     state.loaded = true;
   } catch (err) {
-    error.value = err instanceof Error ? err.message : String(err);
+    error.value = getErrorMessage(err, t("errors.UNKNOWN"));
   } finally {
     state.loading = false;
     state.loadingMore = false;

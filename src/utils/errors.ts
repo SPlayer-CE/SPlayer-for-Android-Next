@@ -3,6 +3,34 @@ import { toast } from "@/composables/useToast";
 import { dialog } from "@/composables/useDialog";
 import i18n from "@/i18n";
 
+/**
+ * 提取界面可展示的错误消息，避免把接口对象直接转成字符串。
+ * @param error 捕获的错误或接口返回值
+ * @param fallback 本地化兜底提示
+ * @returns 可读消息或兜底提示
+ */
+export const getErrorMessage = (error: unknown, fallback: string): string => {
+  const body = error && typeof error === "object" && "body" in error ? error.body : null;
+  const nested = error && typeof error === "object" && "error" in error ? error.error : null;
+  for (const value of [error, body, nested]) {
+    if (!value) continue;
+    const messages =
+      typeof value === "object"
+        ? [
+            "message" in value && value.message,
+            "msg" in value && value.msg,
+            "error" in value && value.error,
+          ]
+        : [value];
+    for (const message of messages) {
+      if (typeof message === "string" && message.trim() && !message.includes("[object Object]")) {
+        return message.trim();
+      }
+    }
+  }
+  return fallback;
+};
+
 /** 静默错误码（用户主动取消、正常竞态结果等，不需要提示） */
 const SILENT_ERRORS = new Set<string>([
   ErrorCode.FILE_NOT_SELECTED,

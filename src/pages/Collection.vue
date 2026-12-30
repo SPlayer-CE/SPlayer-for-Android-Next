@@ -5,6 +5,7 @@ import type { Collection, CollectionType } from "@/types/collection";
 import type { SongListSortKey } from "@/types/list";
 import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { loadCollection as loadCollectionService } from "@/services/collection";
+import { getErrorMessage } from "@/utils/errors";
 import { getCollectionShareUrl } from "@/utils/format/shareUrl";
 import { useCopyText } from "@/composables/useCopyText";
 import { useStatusStore } from "@/stores/status";
@@ -91,7 +92,7 @@ const loadCollection = async (): Promise<void> => {
     });
   } catch (err) {
     if (myAbort.signal.aborted) return;
-    error.value = err instanceof Error ? err.message : String(err);
+    error.value = getErrorMessage(err, t("errors.UNKNOWN"));
   } finally {
     if (!myAbort.signal.aborted) loading.value = false;
   }

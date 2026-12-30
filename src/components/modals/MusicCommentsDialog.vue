@@ -4,6 +4,7 @@ import { useStatusStore } from "@/stores/status";
 import { toast } from "@/composables/useToast";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import { isAndroid } from "@/services/bridge";
+import { getErrorMessage } from "@/utils/errors";
 import { formatDate } from "@/utils/time";
 import IconLucideThumbsUp from "~icons/lucide/thumbs-up";
 
@@ -113,7 +114,7 @@ const loadPage = async (type: "hot" | "new", pageNo = 1): Promise<void> => {
       limit: pages[type].limit,
       cursor: pageCursors[type][pageNo],
     });
-    if (!result.ok) throw new Error(result.error);
+    if (!result.ok) throw new Error(getErrorMessage(result.error, t("errors.UNKNOWN")));
     if (!status.commentsOpen || requestTokens[type] !== token) return;
     const currentTrack = status.commentsTrack;
     if (!currentTrack || makeContextKey(currentTrack, sourceId.value) !== contextKey) return;
@@ -121,7 +122,7 @@ const loadPage = async (type: "hot" | "new", pageNo = 1): Promise<void> => {
     if (result.data.nextCursor) pageCursors[type][pageNo + 1] = result.data.nextCursor;
   } catch (err) {
     if (!status.commentsOpen || requestTokens[type] !== token) return;
-    error.value = err instanceof Error ? err.message : String(err);
+    error.value = getErrorMessage(err, t("errors.UNKNOWN"));
     toast.error(error.value);
   } finally {
     if (epoch === loadingEpoch) loadingCount.value = Math.max(0, loadingCount.value - 1);
