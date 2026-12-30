@@ -230,7 +230,7 @@ const collapse = (): void => {
 const SWIPE_THRESHOLD = 80;
 let touchStartY = 0;
 let touchStartX = 0;
-/** 歌词和横屏下可滚动的歌曲信息、操作区自行处理手势。 */
+/** 歌词、播放列表和横屏下可滚动的歌曲信息、操作区自行处理手势。 */
 let touchInScrollArea = false;
 
 const onTouchStart = (e: TouchEvent): void => {
@@ -245,7 +245,7 @@ const onTouchStart = (e: TouchEvent): void => {
   touchInScrollArea =
     (!!panel && panel.scrollHeight > panel.clientHeight) ||
     !!target.closest(
-      '[data-player-layout="lyric"], .lp-root, .amll-lyrics-container, .lyric-body, .android-main-lyric-host',
+      '[data-player-queue], [data-player-layout="lyric"], .lp-root, .amll-lyrics-container, .lyric-body, .android-main-lyric-host',
     );
 };
 
