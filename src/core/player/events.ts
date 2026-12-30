@@ -56,12 +56,29 @@ const finishCurrentTrack = async (): Promise<void> => {
   }
 };
 
+/** 清空队列进入空停播态后，在下一首装载前忽略引擎/原生迟到的旧曲生命周期事件 */
+const CLEARED_QUEUE_IGNORED_EVENTS = new Set<PlayerEvent["type"]>([
+  "status",
+  "position",
+  "seek",
+  "ended",
+  "error",
+  "sourceError",
+  "audioFormatChanged",
+]);
+
 /**
  * 处理主进程推送的播放事件
  * @param event - 播放事件
  */
 export const handleEvent = async (event: PlayerEvent): Promise<void> => {
   const status = useStatusStore();
+  if (
+    CLEARED_QUEUE_IGNORED_EVENTS.has(event.type) &&
+    status.state === "stopped" &&
+    !useMediaStore().track
+  )
+    return;
   switch (event.type) {
     case "status":
       // 切歌加载中不更新 UI，保持当前封面/进度/播放状态平滑过渡；

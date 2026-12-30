@@ -317,6 +317,14 @@ class MediaSessionManager {
     }, QUEUE_PUSH_DEBOUNCE_MS);
   }
 
+  /** 清空队列时取消待触发的防抖推送，避免回填已清空的原生队列 */
+  public cancelPendingQueuePush(): void {
+    if (queuePushTimer !== undefined) {
+      window.clearTimeout(queuePushTimer);
+      queuePushTimer = undefined;
+    }
+  }
+
   /** 处理原生 customAction 事件（trackChanged 同步派发，避免与 audioFormatChanged 异步交错） */
   private handleCustomAction = (event: AndroidNativeCustomActionEvent): void => {
     switch (event.action) {
@@ -459,6 +467,7 @@ class MediaSessionManager {
     const queueResult = this.buildAndroidQueueTracks();
     if (!queueResult) return;
 
+    const generation = queueStore.queueGeneration.value;
     try {
       await this.syncAndroidApiContext();
       const isLiked = track.source === "netease" && userStore.likedSongIds.has(track.id);
@@ -473,6 +482,16 @@ class MediaSessionManager {
         togetherRoomMode: ownsTogetherPlayback(),
         ...queueResult,
       };
+      // await 期间队列已清空或切换时丢弃陈旧快照，防止覆盖后续 cleanup / 新队列；
+      // 按 id+source 稳定身份比较，避免同曲 patchCover 替换对象引用误跳过队列同步
+      if (
+        queueStore.queueGeneration.value !== generation ||
+        !media.track ||
+        media.track.id !== track.id ||
+        media.track.source !== track.source
+      ) {
+        return;
+      }
       await Promise.all([
         bridge.android.updateQueueContext(payload as unknown as Record<string, unknown>),
         this.syncNotificationPrefs(),
@@ -665,8 +684,10 @@ class MediaSessionManager {
 
     const status = useStatusStore();
     const media = useMediaStore();
+    const generation = queueStore.queueGeneration.value;
 
     const aligned = await fm.skipTo(event.songId!).catch(() => null);
+    if (queueStore.queueGeneration.value !== generation || !status.fmMode) return;
     let track = aligned ?? null;
     if (!track || track.id !== String(event.songId)) {
       try {
@@ -676,6 +697,7 @@ class MediaSessionManager {
         console.warn("[MediaSession] fetch fm track detail failed:", error);
       }
     }
+    if (queueStore.queueGeneration.value !== generation || !status.fmMode) return;
 
     if (
       typeof event.playbackGeneration === "number" &&

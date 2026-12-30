@@ -87,14 +87,14 @@ export const useQueuePanel = (options: UseQueuePanelOptions) => {
       clearConfirmOpen.value = false;
       return;
     }
-    if (queueLength.value === 0) return;
+    if (queueLength.value === 0 && !statusStore.fmMode && !mediaStore.track) return;
     // 房间队列走房间版本协议，不直接清空本地临时队列
     if (ownsTogetherPlayback()) {
       void editTogetherQueue({ action: "clear" });
       clearConfirmOpen.value = false;
       return;
     }
-    player.stop();
+    player.clearQueuePlayback();
     statusStore.playIndex = -1;
     clearQueue();
     mediaStore.clear();

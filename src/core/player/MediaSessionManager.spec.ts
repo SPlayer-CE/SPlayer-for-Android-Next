@@ -40,6 +40,7 @@ vi.mock("@/stores/queue", () => ({
   get queue() {
     return { value: [track, secondTrack] };
   },
+  queueGeneration: { value: 0 },
 }));
 vi.mock("@/stores/status", () => ({
   useStatusStore: () => ({ playIndex: 0, fmMode: false, repeatMode: "off", currentSource: null }),
