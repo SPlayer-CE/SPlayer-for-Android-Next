@@ -88,6 +88,12 @@ export const useStatusStore = defineStore(
       pointA: null as number | null,
       pointB: null as number | null,
     });
+    /** 清除当前曲目的循环区间。 */
+    const resetABLoop = (): void => {
+      abLoop.enable = false;
+      abLoop.pointA = null;
+      abLoop.pointB = null;
+    };
     /** 当前曲目歌词偏移（ms，正值为歌词提前） */
     const lyricOffsetMs = ref(0);
     /** 搜索页选中的平台 */
@@ -179,6 +185,7 @@ export const useStatusStore = defineStore(
       pitchSync,
       autoClose,
       abLoop,
+      resetABLoop,
       lyricOffsetMs,
       searchPlatform,
       myPlaylistSource,
