@@ -196,12 +196,14 @@ export const useUserStore = defineStore(
      * @param liked 是否已收藏
      */
     const syncLikedSongFromNative = (trackId: string, liked: boolean): void => {
+      if (!profile.value?.userId) return;
       if (liked === likedSongIds.value.has(trackId)) return;
       const next = new Set(likedSongIds.value);
       if (liked) next.add(trackId);
       else next.delete(trackId);
       likedSongIds.value = next;
-      persistLikedSongIds();
+      // 列表尚未恢复完整前只更新内存态，避免用单曲增量覆盖本地全量红心缓存
+      if (likedSongIdsReady.value) persistLikedSongIds();
     };
 
     /**
@@ -528,6 +530,7 @@ export const useUserStore = defineStore(
           cacheDb.getItem<PlaylistsCache>(PLAYLISTS_CACHE_KEY),
           cacheDb.getItem<LikedPlaylistCache>(LIKED_PLAYLIST_CACHE_KEY),
         ]);
+        if (profile.value?.userId !== userId) return;
         if (cachedIds?.userId === userId) {
           likedSongIds.value = new Set(cachedIds.ids);
           likedSongIdsReady.value = true;
@@ -582,6 +585,7 @@ export const useUserStore = defineStore(
       try {
         // 缓存即时上屏，不阻塞后续网络
         await hydrateContentFromCache(uid);
+        if (profile.value?.userId !== uid) return;
         const settled = await Promise.allSettled([
           fetchAndApplyPlaylists(uid),
           fetchLikelist(uid),
@@ -591,6 +595,7 @@ export const useUserStore = defineStore(
           fetchUserDjs(),
           fetchUserLevel(),
         ]);
+        if (profile.value?.userId !== uid) return;
         const [_plRes, likeRes, albumRes, artistRes, mvRes, djRes, levelRes] = settled;
         if (likeRes.status === "fulfilled") {
           applyLikedSongIds(likeRes.value);
@@ -647,7 +652,7 @@ export const useUserStore = defineStore(
 
       try {
         await toggleLikeSong(trackId, !wasLiked);
-        persistLikedSongIds();
+        if (likedSongIdsReady.value) persistLikedSongIds();
         return true;
       } catch (err) {
         // 下架歌曲可能被 like 接口拦截（401: 下架歌曲无法收藏），尝试通过我喜欢的音乐歌单兜底操作
@@ -658,7 +663,7 @@ export const useUserStore = defineStore(
             } else {
               await removeTracksFromPlaylist(likedPlaylistId.value, [trackId]);
             }
-            persistLikedSongIds();
+            if (likedSongIdsReady.value) persistLikedSongIds();
             return true;
           } catch {}
         }

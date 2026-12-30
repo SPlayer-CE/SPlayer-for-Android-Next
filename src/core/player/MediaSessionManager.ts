@@ -192,18 +192,23 @@ class MediaSessionManager {
       );
     }
 
-    // 账号列表可能晚于切歌恢复，仅在当前曲目的红心变化或登出清空时刷新通知栏
+    // 账号列表可能晚于切歌恢复；当前曲目红心变化、列表首次就绪或登出时同步通知栏与队列快照
     if (!this.likedWatchStop) {
       const user = useUserStore();
       this.likedWatchStop = watch(
-        () => (user.likedSongIdsReady ? user.likedSongIds : undefined),
-        (ids, previous) => {
+        () => [user.likedSongIdsReady, user.likedSongIds] as const,
+        ([ready, ids], [prevReady, prevIds]) => {
           const track = useMediaStore().track;
-          if (track?.source !== "netease") return;
-          const nextLiked = ids ? ids.has(track.id) : false;
-          const prevLiked = previous?.has(track.id);
-          if (ids ? nextLiked !== prevLiked : prevLiked === true) {
+          const isNeteaseTrack = track?.source === "netease";
+          const nextLiked = isNeteaseTrack ? ids.has(track.id) : false;
+          const prevLiked = isNeteaseTrack ? prevIds.has(track.id) : false;
+          const readyChanged = ready !== prevReady;
+
+          if (isNeteaseTrack && (nextLiked !== prevLiked || (ready && !prevReady))) {
             void this.updateMetadata();
+          }
+          if (readyChanged) {
+            this.scheduleQueuePush();
           }
         },
       );
@@ -410,10 +415,11 @@ class MediaSessionManager {
 
       if (media.track !== track) return;
       const userStore = useUserStore();
-      // 切歌事件仅携带原生队列快照，账号列表恢复前只用它维持通知栏显示。
+      // 切歌事件仅携带原生队列快照，仅已登录且账号列表恢复前用它维持通知栏显示。
       const liked =
         track.source === "netease" &&
-        (userStore.likedSongIds.has(track.id) || (!userStore.likedSongIdsReady && nativeLiked));
+        (userStore.likedSongIds.has(track.id) ||
+          (Boolean(userStore.profile) && !userStore.likedSongIdsReady && nativeLiked));
       await bridge.android.updateMetadata({ track, liked });
     } catch (error) {
       console.warn("[MediaSession] update metadata failed:", error);

@@ -1,6 +1,7 @@
 package top.imsyy.splayer_next.android.playback
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -173,5 +174,29 @@ class PlaybackQueueTest {
       false,
     )
     assertEquals(setOf(1L, 3L), queue.songIdSnapshot())
+  }
+
+  @Test
+  fun `updateTrackLiked syncs matching trackKey without cross-platform collision`() {
+    val qqSameId = track(42, 1).apply { source = "qqmusic" }
+    val queue = PlaybackQueue()
+    queue.replace(
+      listOf(track(42, 0), qqSameId, track(42, 2)),
+      0,
+      PlaybackQueue.RepeatMode.OFF,
+      false,
+    )
+
+    assertTrue(queue.updateTrackLiked("netease:42", true))
+    assertEquals(true, queue.trackAt(0)?.liked)
+    assertEquals(false, queue.trackAt(1)?.liked)
+    assertEquals(true, queue.trackAt(2)?.liked)
+    assertFalse(queue.updateTrackLiked("netease:42", true))
+    assertFalse(queue.updateTrackLiked("", true))
+
+    assertTrue(queue.clearLiked())
+    assertEquals(false, queue.trackAt(0)?.liked)
+    assertEquals(false, queue.trackAt(2)?.liked)
+    assertFalse(queue.clearLiked())
   }
 }
