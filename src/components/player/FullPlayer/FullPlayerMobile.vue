@@ -1005,7 +1005,9 @@ const lyricControlsVisible = ref(false);
 const lyricControlsWakeBlocking = ref(false);
 const quickActionsOpen = ref(false);
 const qualityMenuOpen = ref(false);
-const overlayPanelOpen = computed(() => quickActionsOpen.value || qualityMenuOpen.value);
+const toolDialogOpen = ref(false);
+const popupExclusionOpen = computed(() => quickActionsOpen.value || qualityMenuOpen.value);
+const overlayPanelOpen = computed(() => popupExclusionOpen.value || toolDialogOpen.value);
 /** 竖屏浮层选择器：快捷面板或音质选单打开期间其矩形从原生歌词层触摸命中区中排除 */
 const OVERLAY_PANEL_SELECTOR = ".quick-actions-popover, .quality-control-popup";
 let lyricControlsTimer = 0;
@@ -1903,9 +1905,11 @@ watch(
             :unlock-fps-limit="settings.system.androidLyric.unlockFpsLimit"
             :render-mode="androidLyricRenderMode"
             :bottom-exclusion-height-px="kotlinBottomExclusionPx"
-            :visible="lyricRendererVisible && !pickerOpen && !status.commentsOpen"
-            :interactive="lyricRendererInteractive && !status.commentsOpen"
-            :touch-exclusion-selector="overlayPanelOpen ? OVERLAY_PANEL_SELECTOR : undefined"
+            :visible="
+              lyricRendererVisible && !pickerOpen && !status.commentsOpen && !toolDialogOpen
+            "
+            :interactive="lyricRendererInteractive && !status.commentsOpen && !toolDialogOpen"
+            :touch-exclusion-selector="popupExclusionOpen ? OVERLAY_PANEL_SELECTOR : undefined"
             :kotlin-align-offset="0.1"
             @seek="player.seek($event)"
           />
@@ -2032,7 +2036,9 @@ watch(
           <QuickActionsMenu
             variant="mobile"
             :tablet="isAndroidTablet"
+            show-playback-tools
             @update:open="quickActionsOpen = $event"
+            @update:tool-open="toolDialogOpen = $event"
           />
           <button
             v-if="!fmMode"
