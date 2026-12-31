@@ -539,7 +539,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <div
-      v-else-if="!amUiEnabled && collection"
+      v-else-if="!amUiEnabled && !(landscapeTools && route.name === 'collection') && collection"
       class="shrink-0 px-5 pb-2 modern-page-head modern-detail-head"
     >
       <div
