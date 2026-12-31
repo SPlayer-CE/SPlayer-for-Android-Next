@@ -3,7 +3,7 @@ import { randomUuidV4 } from "../../http";
 import { getSessionCookies, saveSessionCookies } from "../../sessions";
 import { isKugouConceptMode } from "./config";
 import { cryptoMd5, rsaEncryptKugou } from "./crypto";
-import { kgGatewayRequest } from "./request";
+import { kgGatewayRequest, KugouGatewayError } from "./request";
 
 const KUGOU_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
@@ -144,6 +144,9 @@ export const refreshKugouSession = (
   concept: boolean,
   onlyIfStale = false,
 ): Promise<boolean> => {
+  // 共用真实结果，只有后台预续期允许忽略临时网络异常。
+  const forCaller = (result: Promise<boolean>) =>
+    onlyIfStale ? result.catch(() => false) : result;
   const latest = getSessionCookies("kugou");
   if (!session.token || !session.userid || !isSameKugouLogin(session, concept, latest)) {
     return Promise.resolve(false);
@@ -155,7 +158,7 @@ export const refreshKugouSession = (
     pendingRefresh.loginAt === session.loginAt &&
     pendingRefresh.concept === concept
   ) {
-    return pendingRefresh.result;
+    return forCaller(pendingRefresh.result);
   }
   const now = Date.now();
   if (onlyIfStale && now - Number(latest.tokenRefreshAt || 0) < KUGOU_REFRESH_INTERVAL_MS) {
@@ -163,7 +166,10 @@ export const refreshKugouSession = (
   }
   // 仅在 renewSession 真正成功后落盘 tokenRefreshAt，避免刷新失败被锁死 24 小时
   const result = renewSession(latest, concept)
-    .catch(() => false)
+    .catch((error: unknown) => {
+      if (error instanceof KugouGatewayError && error.sessionExpired) return false;
+      throw error;
+    })
     .finally(() => {
       if (pendingRefresh?.result === result) pendingRefresh = null;
     });
@@ -174,5 +180,5 @@ export const refreshKugouSession = (
     concept,
     result,
   };
-  return result;
+  return forCaller(result);
 };

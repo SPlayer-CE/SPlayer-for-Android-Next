@@ -53,7 +53,8 @@ const userDetail: KGModule = async () => {
   }
   const profileUser = Number(data.userid ?? data.user_id);
   const profileName = data.nickname ?? data.username ?? data.user_name;
-  if (profileUser > 0 ? profileUser !== Number(session.userid) : !profileName) return loggedOut;
+  if (!(profileUser > 0) && !profileName) throw new Error("Incomplete KG profile");
+  if (profileUser > 0 && profileUser !== Number(session.userid)) return loggedOut;
 
   const latest = getSessionCookies("kugou");
   if (!isSameKugouLogin(session, concept, latest)) return loggedOut;

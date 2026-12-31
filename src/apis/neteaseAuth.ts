@@ -19,6 +19,8 @@ export const isExplicitNeteaseAuthFailure = (failure: NeteaseFailure): boolean =
   const body = readBody(failure.body);
   const code = Number(body.code ?? failure.status);
   if (code === 301) return true;
+  // 网关错误文案可能带有登录提示，不能据此删除已保存的会话。
+  if (code >= 500 || (failure.status ?? 0) >= 500) return false;
 
   const message = [body.msg, body.message, failure.message]
     .filter((value): value is string => typeof value === "string")

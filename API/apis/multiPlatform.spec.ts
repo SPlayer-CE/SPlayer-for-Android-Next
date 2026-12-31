@@ -41,6 +41,7 @@ import kgAlbum from "./kugou/modules/album";
 import kgArtist from "./kugou/modules/artist";
 import kgPlaylist from "./kugou/modules/playlist";
 import kgSearch from "./kugou/modules/search";
+import kgUserDetail from "./kugou/modules/user_detail";
 import kgSongUrl from "./kugou/modules/song_url";
 import { callQQMusic, clearQQMusicCache } from "./qqmusic";
 import { credentialToSession, sessionToCookieHeader } from "./qqmusic/core/credential";
@@ -1047,6 +1048,53 @@ describe("[M1/M2/M7/M8/S1] KG 音质去重、降档语义、分页上限、刷�
     );
     expect(called).toBe(4);
     expect(result.items).toHaveLength(8);
+  });
+
+  it("KG 资料过期后续期遇网络异常不可误报为未登录", async () => {
+    saveSessionCookies("kugou", {
+      userid: "12345",
+      token: "test-token",
+      edition: "standard",
+      loginAt: "1",
+    });
+    vi.mocked(nodeHttpRequest)
+      .mockResolvedValueOnce(makeJsonResponse({ errcode: 20017, status: 0 }))
+      .mockRejectedValue(new Error("network down"));
+    await expect(kgUserDetail({})).rejects.toThrow();
+    expect(
+      vi.mocked(nodeHttpRequest).mock.calls.some(([url]) => String(url).includes("login_by_token")),
+    ).toBe(true);
+    expect(getSessionCookies("kugou").userid).toBe("12345");
+  });
+
+  it("KG 空资料视为异常，不据此退出", async () => {
+    saveSessionCookies("kugou", {
+      userid: "12345",
+      token: "test-token",
+      edition: "standard",
+      loginAt: "1",
+    });
+    vi.mocked(nodeHttpRequest).mockResolvedValueOnce(makeJsonResponse({ status: 1, data: {} }));
+    await expect(kgUserDetail({})).rejects.toThrow("Incomplete KG profile");
+  });
+  it.each([true, false])("KG 共享失败请求按调用目的处理，预续期先发=%s", async (first) => {
+    saveSessionCookies("kugou", {
+      userid: "12345",
+      token: "test-token",
+      edition: "standard",
+      loginAt: "1",
+    });
+    const req = vi.mocked(nodeHttpRequest);
+    req.mockClear();
+    req.mockRejectedValue(new Error("network down"));
+    const session = getSessionCookies("kugou");
+    const results = await Promise.allSettled([
+      refreshKugouSession(session, false, first),
+      refreshKugouSession(session, false, !first),
+    ]);
+    expect(results[first ? 0 : 1]).toEqual({ status: "fulfilled", value: false });
+    expect(results[first ? 1 : 0].status).toBe("rejected");
+    expect(req).toHaveBeenCalledTimes(1);
   });
 
   it("[M8] refreshKugouSession 刷新失败时不持久化 tokenRefreshAt", async () => {

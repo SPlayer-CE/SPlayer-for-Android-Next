@@ -3005,6 +3005,17 @@ export const startEmbeddedApiServer = async () => {
               sendJson(request, response, 200, { ok: true, data });
             }
           } catch (error: unknown) {
+            if (platform === "netease" && name === "login_status") {
+              // 仅传递状态码，避免把请求上下文或登录资料附在错误上。
+              const failure = error as { status?: number; body?: { code?: number } } | null;
+              const status = Number(failure?.body?.code ?? failure?.status);
+              sendJson(request, response, 200, {
+                ok: false,
+                status: Number.isFinite(status) ? status : 502,
+                error: "Login status unavailable",
+              });
+              return;
+            }
             console.error("[embedded-api] API call failed", platform, name, error);
             sendJson(request, response, 200, {
               ok: false,

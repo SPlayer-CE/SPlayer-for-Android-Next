@@ -3,13 +3,14 @@
  */
 
 import type { UserProfile } from "@/types/user";
-import { netease as neteaseApi } from "@/apis/netease";
+import { netease as neteaseApi, NeteaseApiError } from "@/apis/netease";
 import type { QrLoginAdapter, QrLoginState } from "./platform";
 import { isAndroid, neteaseRestCall } from "@/services/bridge";
 
 interface LoginStatusBody {
   code?: number | string;
   data?: {
+    code?: number | string;
     profile?: Partial<UserProfile> & { userId?: number };
     account?: { id?: number };
   };
@@ -216,19 +217,25 @@ export const fetchCountryList = async (): Promise<CountryGroup[]> => {
  */
 export const fetchLoginStatus = async (): Promise<UserProfile | null> => {
   const body = await neteaseApi.login_status<LoginStatusBody>({ timestamp: Date.now() });
-  if (body?.code !== undefined && Number(body.code) !== 200) return null;
-  const account = body?.data?.account ?? body?.account;
-  const profile = body?.data?.profile ?? body?.profile;
-
-  // 游客/匿名账号（anonimous 为 true、或无有效 profile/nickname）判定为未登录
+  // 非对象响应（如代理/认证门户返回 HTML）属传输异常，抛错而非返回 null，防止误清用户 Cookie
+  if (!body || typeof body !== "object") {
+    throw new NeteaseApiError("Invalid login_status response", 502, body);
+  }
+  // 网关可能在 HTTP 200 内返回错误。只有明确的游客或鉴权失效才能清除会话。
+  for (const raw of [body.code, body.data?.code]) {
+    if (raw === undefined || Number(raw) === 200) continue;
+    const code = Number(raw);
+    throw new NeteaseApiError("Login status unavailable", Number.isFinite(code) ? code : 502);
+  }
+  const data = body.data ?? body;
+  const { account, profile } = data;
   if (
-    !account ||
-    (account as { anonimous?: boolean }).anonimous ||
-    !profile ||
-    !profile.userId ||
-    !profile.nickname
-  ) {
+    (account as { anonimous?: boolean } | null)?.anonimous === true ||
+    (account === null && profile === null && Number(body.data?.code ?? body.code) === 200)
+  )
     return null;
+  if (!account || !profile?.userId || !profile.nickname) {
+    throw new NeteaseApiError("Incomplete login status", 502);
   }
 
   return {

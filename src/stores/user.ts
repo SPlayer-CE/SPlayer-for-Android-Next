@@ -126,6 +126,10 @@ export const useUserStore = defineStore(
     const likedPlaylistLoading = ref(false);
     /** 是否在拉取用户全部内容 (playlists 等) */
     const contentLoading = ref(false);
+    // 切号或登出作废整个会话，同账号重复刷新只接受最近一批结果。
+    let sessionVersion = 0;
+    let contentRequest = 0;
+    let playlistRequest = 0;
     /** 当前 tracks 关联的 playlistId */
     const currentLikedPlaylistId = ref<string | null>(null);
     /** 进行中的拉取 */
@@ -224,6 +228,10 @@ export const useUserStore = defineStore(
 
     /** 清空所有用户内容 */
     const clearContent = (): void => {
+      sessionVersion++;
+      contentRequest++;
+      playlistRequest++;
+      contentLoading.value = false;
       playlists.value = [];
       likedSongIds.value = new Set();
       likedSongIdsReady.value = false;
@@ -234,6 +242,7 @@ export const useUserStore = defineStore(
       level.value = undefined;
       subcount.value = EMPTY_SUBCOUNT;
       likedPlaylistAbort?.abort();
+      likedPlaylistAbort = null;
       likedPlaylistTracks.value = [];
       likedPlaylistLoading.value = false;
       currentLikedPlaylistId.value = null;
@@ -272,11 +281,14 @@ export const useUserStore = defineStore(
     /** 从缓存填充喜欢歌单 */
     const hydrateLikedPlaylistFromCache = async (playlistId?: string): Promise<boolean> => {
       try {
+        const version = sessionVersion;
         const cached = await cacheDb.getItem<LikedPlaylistCache>(LIKED_PLAYLIST_CACHE_KEY);
+        if (version !== sessionVersion) return false;
         const userId = profile.value?.userId;
         if (
           cached &&
-          (!userId || !cached.userId || cached.userId === userId) &&
+          !!userId &&
+          cached.userId === userId &&
           (!playlistId || cached.playlistId === playlistId) &&
           cached.tracks.length > 0
         ) {
@@ -369,6 +381,7 @@ export const useUserStore = defineStore(
         applyLikedSongIds(accumulated.map((track) => track.id));
         persistLikedPlaylistCache(playlistId, accumulated);
       } catch (err) {
+        if (likedPlaylistAbort !== controller) return;
         if (stalled) {
           console.warn("[user] liked playlist load stalled, aborted by watchdog");
           if (likedPlaylistTracks.value.length === 0) {
@@ -395,9 +408,12 @@ export const useUserStore = defineStore(
      * @param force true 强制走网络刷新（用户手动点刷新时用）
      */
     const ensureLikedPlaylist = async (force = false): Promise<void> => {
+      if (!profile.value?.userId) return;
+      const version = sessionVersion;
       let playlistId = likedPlaylistId.value;
       if (!playlistId && profile.value?.userId) {
         await hydrateContentFromCache(profile.value.userId);
+        if (version !== sessionVersion) return;
         playlistId = likedPlaylistId.value;
       }
       if (!playlistId) {
@@ -411,23 +427,28 @@ export const useUserStore = defineStore(
         if (likedPlaylistTracks.value.length === 0) {
           await hydrateLikedPlaylistFromCache(playlistId);
         }
-        void refreshLikedPlaylist(playlistId);
+        if (version === sessionVersion && playlistId === likedPlaylistId.value)
+          void refreshLikedPlaylist(playlistId);
         return;
       }
       if (likedPlaylistTracks.value.length === 0) {
         await hydrateLikedPlaylistFromCache(playlistId);
-        void refreshLikedPlaylist(playlistId);
+        if (version === sessionVersion && playlistId === likedPlaylistId.value)
+          void refreshLikedPlaylist(playlistId);
         return;
       }
       if (force || !isLikedPlaylistFresh()) {
-        void refreshLikedPlaylist(playlistId);
+        if (version === sessionVersion && playlistId === likedPlaylistId.value)
+          void refreshLikedPlaylist(playlistId);
       }
     };
 
     /** 恢复云盘缓存 */
     const hydrateCloudFromCache = async (userId: number): Promise<void> => {
       try {
+        const version = sessionVersion;
         const cached = await cacheDb.getItem<CloudCache>(CLOUD_CACHE_KEY);
+        if (version !== sessionVersion || profile.value?.userId !== userId) return;
         if (!cached || cached.userId !== userId || cached.tracks.length === 0) return;
         cloudTracks.value = cached.tracks;
         cloudCount.value = cached.count;
@@ -491,7 +512,9 @@ export const useUserStore = defineStore(
       const userId = profile.value?.userId;
       if (!userId) return;
       if (!force && cloudTracks.value.length > 0) return;
+      const version = sessionVersion;
       if (cloudTracks.value.length === 0) await hydrateCloudFromCache(userId);
+      if (version !== sessionVersion || profile.value?.userId !== userId) return;
       await refreshCloud();
     };
 
@@ -501,7 +524,9 @@ export const useUserStore = defineStore(
      */
     const removeCloudTracks = async (trackIds: string[]): Promise<void> => {
       if (trackIds.length === 0) return;
+      const version = sessionVersion;
       await deleteCloudSongs(trackIds);
+      if (version !== sessionVersion) return;
       const removeSet = new Set(trackIds);
       cloudTracks.value = cloudTracks.value.filter((track) => !removeSet.has(track.id));
       cloudCount.value = Math.max(0, cloudCount.value - trackIds.length);
@@ -516,21 +541,26 @@ export const useUserStore = defineStore(
     const matchCloudTrack = async (sid: string, matchedTrack: Track): Promise<void> => {
       const userId = profile.value?.userId;
       if (!userId) throw new Error("Not logged in");
+      const version = sessionVersion;
       await matchCloudSong(userId, sid, matchedTrack.id);
+      if (version !== sessionVersion) return;
       const nextTrack: Track = { ...matchedTrack, cloud: true };
       cloudTracks.value = cloudTracks.value.map((track) => (track.id === sid ? nextTrack : track));
       persistCloudCache();
     };
 
     /** 从缓存恢复轻量内容 */
-    const hydrateContentFromCache = async (userId: number): Promise<void> => {
+    const hydrateContentFromCache = async (
+      userId: number,
+      request = contentRequest,
+    ): Promise<void> => {
       try {
         const [cachedIds, cachedPlaylists, cachedLiked] = await Promise.all([
           cacheDb.getItem<LikedSongIdsCache>(LIKED_SONG_IDS_CACHE_KEY),
           cacheDb.getItem<PlaylistsCache>(PLAYLISTS_CACHE_KEY),
           cacheDb.getItem<LikedPlaylistCache>(LIKED_PLAYLIST_CACHE_KEY),
         ]);
-        if (profile.value?.userId !== userId) return;
+        if (request !== contentRequest || profile.value?.userId !== userId) return;
         if (cachedIds?.userId === userId) {
           likedSongIds.value = new Set(cachedIds.ids);
           likedSongIdsReady.value = true;
@@ -540,7 +570,7 @@ export const useUserStore = defineStore(
         }
         if (
           cachedLiked &&
-          (!cachedLiked.userId || cachedLiked.userId === userId) &&
+          cachedLiked.userId === userId &&
           likedPlaylistTracks.value.length === 0 &&
           cachedLiked.tracks.length > 0
         ) {
@@ -562,10 +592,14 @@ export const useUserStore = defineStore(
      * @param uid 用户 ID
      */
     const fetchAndApplyPlaylists = async (uid: number): Promise<void> => {
+      const request = ++playlistRequest;
+      const current = () => request === playlistRequest && profile.value?.userId === uid;
       const sub = await fetchSubcount();
+      if (!current()) return;
       subcount.value = sub;
       const total = (sub.createdPlaylistCount || 0) + (sub.subPlaylistCount || 0) || 50;
       const list = await fetchUserPlaylists(uid, total);
+      if (!current()) return;
       playlists.value = list;
       const payload: PlaylistsCache = {
         userId: uid,
@@ -580,12 +614,14 @@ export const useUserStore = defineStore(
      * 并行发起，失败的子任务不会阻塞其他类目
      */
     const loadContent = async (uid: number): Promise<void> => {
-      if (!uid) return;
+      if (!uid || uid !== profile.value?.userId) return;
+      const request = ++contentRequest;
+      const current = () => request === contentRequest && uid === profile.value?.userId;
       contentLoading.value = true;
       try {
         // 缓存即时上屏，不阻塞后续网络
-        await hydrateContentFromCache(uid);
-        if (profile.value?.userId !== uid) return;
+        await hydrateContentFromCache(uid, request);
+        if (!current()) return;
         const settled = await Promise.allSettled([
           fetchAndApplyPlaylists(uid),
           fetchLikelist(uid),
@@ -595,7 +631,7 @@ export const useUserStore = defineStore(
           fetchUserDjs(),
           fetchUserLevel(),
         ]);
-        if (profile.value?.userId !== uid) return;
+        if (!current()) return;
         const [_plRes, likeRes, albumRes, artistRes, mvRes, djRes, levelRes] = settled;
         if (likeRes.status === "fulfilled") {
           applyLikedSongIds(likeRes.value);
@@ -615,7 +651,7 @@ export const useUserStore = defineStore(
           void refreshLikedPlaylist(playlistId);
         }
       } finally {
-        contentLoading.value = false;
+        if (request === contentRequest) contentLoading.value = false;
       }
     };
 
@@ -625,6 +661,9 @@ export const useUserStore = defineStore(
      * @param track - 可选的曲目对象，用于即时更新红心列表缓存
      */
     const toggleLike = async (trackId: string, track?: Track): Promise<boolean> => {
+      const version = sessionVersion;
+      const uid = profile.value?.userId;
+      const current = () => version === sessionVersion && uid === profile.value?.userId;
       const wasLiked = likedSongIds.value.has(trackId);
       const next = new Set(likedSongIds.value);
       if (wasLiked) next.delete(trackId);
@@ -652,9 +691,11 @@ export const useUserStore = defineStore(
 
       try {
         await toggleLikeSong(trackId, !wasLiked);
+        if (!current()) return false;
         if (likedSongIdsReady.value) persistLikedSongIds();
         return true;
       } catch (err) {
+        if (!current()) return false;
         // 下架歌曲可能被 like 接口拦截（401: 下架歌曲无法收藏），尝试通过我喜欢的音乐歌单兜底操作
         if (likedPlaylistId.value) {
           try {
@@ -663,10 +704,12 @@ export const useUserStore = defineStore(
             } else {
               await removeTracksFromPlaylist(likedPlaylistId.value, [trackId]);
             }
+            if (!current()) return false;
             if (likedSongIdsReady.value) persistLikedSongIds();
             return true;
           } catch {}
         }
+        if (!current()) return false;
         const rollback = new Set(likedSongIds.value);
         if (wasLiked) rollback.add(trackId);
         else rollback.delete(trackId);
@@ -736,7 +779,9 @@ export const useUserStore = defineStore(
      * @returns 成功添加的曲目数量
      */
     const addTracksToPlaylist = async (playlistId: string, trackIds: string[]): Promise<number> => {
+      const version = sessionVersion;
       const count = await addToPlaylist(playlistId, trackIds);
+      if (version !== sessionVersion) return count;
       if (count <= 0) return 0;
       if (playlistId === likedPlaylistId.value) {
         const next = new Set(likedSongIds.value);
@@ -757,7 +802,9 @@ export const useUserStore = defineStore(
       playlistId: string,
       trackIds: string[],
     ): Promise<void> => {
+      const version = sessionVersion;
       await removeFromPlaylist(playlistId, trackIds);
+      if (version !== sessionVersion) return;
       if (playlistId === likedPlaylistId.value) {
         const removeSet = new Set(trackIds);
         const next = new Set(likedSongIds.value);
@@ -783,14 +830,20 @@ export const useUserStore = defineStore(
 
     /** 收藏 / 取消收藏专辑 */
     const toggleAlbumSubscribe = async (albumId: string, subscribe: boolean): Promise<void> => {
+      const version = sessionVersion;
       await subscribeAlbum(albumId, subscribe);
-      albums.value = await fetchUserAlbums();
+      if (version !== sessionVersion) return;
+      const next = await fetchUserAlbums();
+      if (version === sessionVersion) albums.value = next;
     };
 
     /** 收藏 / 取消收藏歌手 */
     const toggleArtistSubscribe = async (artistId: string, subscribe: boolean): Promise<void> => {
+      const version = sessionVersion;
       await subscribeArtist(artistId, subscribe);
-      artists.value = await fetchUserArtists();
+      if (version !== sessionVersion) return;
+      const next = await fetchUserArtists();
+      if (version === sessionVersion) artists.value = next;
     };
 
     /** 同步用户内容 */

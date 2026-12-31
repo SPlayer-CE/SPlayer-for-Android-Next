@@ -307,3 +307,110 @@ describe("user store - 红心列表缓存与防死锁", () => {
     expect(storage.setItem).not.toHaveBeenCalledWith("liked-song-ids", expect.anything());
   });
 });
+
+it("切换账号后旧请求不覆盖新账号歌单和红心，也不提前关闭加载状态", async () => {
+  setActivePinia(createPinia());
+  storage.getItem.mockResolvedValue(null);
+  storage.setItem.mockClear();
+  const api = await import("@/apis/user/netease");
+  vi.mocked(api.fetchSubcount).mockResolvedValue({ createdPlaylistCount: 1 } as Awaited<
+    ReturnType<typeof api.fetchSubcount>
+  >);
+  const likes = vi.mocked(api.fetchLikelist);
+  likes.mockReset();
+  const lists = vi.mocked(api.fetchUserPlaylists);
+  lists.mockReset();
+  let releaseA!: () => void;
+  let releaseB!: () => void;
+  const waitA = new Promise<void>((resolve) => {
+    releaseA = resolve;
+  });
+  const waitB = new Promise<void>((resolve) => {
+    releaseB = resolve;
+  });
+  likes.mockImplementation(async (uid) => {
+    await (uid === 1 ? waitA : waitB);
+    return [String(uid)];
+  });
+  lists.mockImplementation(async (uid) => {
+    await (uid === 1 ? waitA : waitB);
+    return [{ id: String(uid) }] as Awaited<ReturnType<typeof api.fetchUserPlaylists>>;
+  });
+  const store = useUserStore();
+  store.profile = { userId: 1, nickname: "A" } as NonNullable<typeof store.profile>;
+  const a = store.loadContent(1);
+  await vi.waitFor(() => expect(lists).toHaveBeenCalledTimes(1));
+  store.profile = { userId: 2, nickname: "B" } as NonNullable<typeof store.profile>;
+  store.clearContent();
+  const b = store.loadContent(2);
+  await vi.waitFor(() => expect(lists).toHaveBeenCalledTimes(2));
+  releaseA();
+  await a;
+  expect.soft(store.contentLoading).toBe(true);
+  expect.soft(store.playlists).toEqual([]);
+  expect.soft(store.likedSongIds.size).toBe(0);
+  expect.soft(storage.setItem).not.toHaveBeenCalled();
+  releaseB();
+  await b;
+  expect(store.contentLoading).toBe(false);
+  expect([...store.likedSongIds]).toEqual(["2"]);
+  expect(store.playlists[0].id).toBe("2");
+});
+
+it("退出后旧云盘缓存不再回填，也不启动下一批网络请求", async () => {
+  setActivePinia(createPinia());
+  const store = useUserStore();
+  store.profile = { userId: 8, nickname: "A" } as NonNullable<typeof store.profile>;
+  let finish!: (value: unknown) => void;
+  storage.getItem.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const sync = store.ensureCloud();
+  store.profile = null;
+  store.clearContent();
+  finish({ userId: 8, tracks: [createTrack("old")], count: 1, size: 1, maxSize: 1 });
+  await sync;
+  expect(store.cloudTracks).toEqual([]);
+  expect(store.cloudCount).toBe(0);
+});
+it("旧账号点赞失败不能在新账号触发歌单兜底或回滚", async () => {
+  setActivePinia(createPinia());
+  const store = useUserStore();
+  store.profile = { userId: 8, nickname: "A" } as NonNullable<typeof store.profile>;
+  const api = await import("@/apis/user/netease");
+  const playlist = await import("@/apis/playlist/netease");
+  vi.mocked(playlist.addToPlaylist).mockClear();
+  let fail!: () => void;
+  vi.mocked(api.toggleLikeSong).mockReturnValueOnce(
+    new Promise<never>((_, reject) => {
+      fail = () => reject(new Error("failed"));
+    }),
+  );
+  const operation = store.toggleLike("old", createTrack("old"));
+  store.clearContent();
+  store.profile = { userId: 9, nickname: "B" } as NonNullable<typeof store.profile>;
+  store.playlists = [{ id: "B" }] as typeof store.playlists;
+  fail();
+  expect(await operation).toBe(false);
+  expect(playlist.addToPlaylist).not.toHaveBeenCalled();
+  expect(store.likedPlaylistTracks).toEqual([]);
+});
+it.each([
+  [null, 1],
+  [2, 1],
+  [2, undefined],
+])("当前账号 %s 不载入无法核实归属的红心缓存 %s", async (uid, owner) => {
+  setActivePinia(createPinia());
+  const store = useUserStore();
+  if (uid) store.profile = { userId: uid, nickname: "Test" } as NonNullable<typeof store.profile>;
+  storage.getItem.mockImplementation(async (key: string) =>
+    key === "liked-playlist"
+      ? { userId: owner, playlistId: "old", tracks: [createTrack("A")] }
+      : null,
+  );
+  await store.ensureLikedPlaylist();
+  expect(store.likedPlaylistTracks).toEqual([]);
+  expect(store.likedPlaylistId).toBeNull();
+});

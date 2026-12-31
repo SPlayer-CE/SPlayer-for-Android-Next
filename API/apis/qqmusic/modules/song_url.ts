@@ -122,8 +122,15 @@ const songUrl: QMModule = async (params) => {
       timeoutMs: 8000,
     });
 
+    if (res.status >= 400) {
+      throw new Error(`QM HTTP ${res.status}`);
+    }
+
     const json = res.json<VkeyResponse>();
-    const data = json.code === 0 && json.req_0?.code === 0 ? json.req_0.data : null;
+    if (json.code !== 0 || (json.req_0 && json.req_0.code !== 0)) {
+      throw new Error(`QM vkey error: ${json.code}/${json.req_0?.code ?? "unknown"}`);
+    }
+    const data = json.req_0?.data ?? null;
     const infos = data?.midurlinfo ?? [];
     const sip =
       data?.sip?.find((s) => s.startsWith("http")) || "https://isure.stream.qqmusic.qq.com/";
@@ -175,6 +182,7 @@ const songUrl: QMModule = async (params) => {
     }
   } catch (err) {
     console.error("[qm-song-url] 直链解析请求异常:", err);
+    throw err;
   }
 
   return {
