@@ -410,6 +410,36 @@ class PlaybackQueue {
     return false
   }
 
+  /** 同步队列内匹配曲目的收藏快照，避免原生切回或后续事件带出旧状态。 */
+  @Synchronized
+  fun updateTrackLiked(
+    trackKey: String,
+    liked: Boolean,
+  ): Boolean {
+    if (trackKey.isEmpty()) return false
+    var updated = false
+    for (t in tracks) {
+      if (t.trackKey() == trackKey && t.liked != liked) {
+        t.liked = liked
+        updated = true
+      }
+    }
+    return updated
+  }
+
+  /** 账号登出时清空队列内所有曲目的红心快照，避免未刷新队列前切歌带出旧账号状态。 */
+  @Synchronized
+  fun clearLiked(): Boolean {
+    var updated = false
+    for (t in tracks) {
+      if (t.liked) {
+        t.liked = false
+        updated = true
+      }
+    }
+    return updated
+  }
+
   /** 按 trackKey 查找当前队列中的首个匹配索引，找不到返回 -1。 */
   @Synchronized
   fun indexOfTrackKey(trackKey: String): Int {

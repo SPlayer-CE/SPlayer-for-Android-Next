@@ -138,6 +138,7 @@ const toNativeSongId = (id: string | undefined): number => {
  */
 class MediaSessionManager {
   private customActionUnsubscribe: (() => void) | null = null;
+  private likedWatchStop: (() => void) | null = null;
   private queueWatchStop: (() => void) | null = null;
   private notificationPrefsWatchStop: (() => void) | null = null;
   private playbackPrefsWatchStop: (() => void) | null = null;
@@ -191,6 +192,28 @@ class MediaSessionManager {
       );
     }
 
+    // 账号列表可能晚于切歌恢复；当前曲目红心变化、列表首次就绪或登出时同步通知栏与队列快照
+    if (!this.likedWatchStop) {
+      const user = useUserStore();
+      this.likedWatchStop = watch(
+        () => [user.likedSongIdsReady, user.likedSongIds] as const,
+        ([ready, ids], [prevReady, prevIds]) => {
+          const track = useMediaStore().track;
+          const isNeteaseTrack = track?.source === "netease";
+          const nextLiked = isNeteaseTrack ? ids.has(track.id) : false;
+          const prevLiked = isNeteaseTrack ? prevIds.has(track.id) : false;
+          const readyChanged = ready !== prevReady;
+
+          if (isNeteaseTrack && (nextLiked !== prevLiked || (ready && !prevReady))) {
+            void this.updateMetadata();
+          }
+          if (readyChanged) {
+            this.scheduleQueuePush();
+          }
+        },
+      );
+    }
+
     // 通知偏好切换即时下发原生；初始也推送一次，确保持久化的开关在冷启动即生效
     if (!this.notificationPrefsWatchStop) {
       const settings = useSettingsStore();
@@ -234,6 +257,8 @@ class MediaSessionManager {
       this.customActionUnsubscribe();
       this.customActionUnsubscribe = null;
     }
+    this.likedWatchStop?.();
+    this.likedWatchStop = null;
     if (this.queueWatchStop) {
       this.queueWatchStop();
       this.queueWatchStop = null;
@@ -327,13 +352,8 @@ class MediaSessionManager {
           // 同步 likedSongIds
           const userStore = useUserStore();
           const track = useMediaStore().track;
-          if (track && toNativeSongId(track.id) === event.songId) {
-            // 更新本地收藏状态
-            if (event.liked) {
-              userStore.likedSongIds.add(track.id);
-            } else {
-              userStore.likedSongIds.delete(track.id);
-            }
+          if (track?.source === "netease" && toNativeSongId(track.id) === event.songId) {
+            userStore.syncLikedSongFromNative(track.id, event.liked);
           }
         }
         break;
@@ -383,7 +403,7 @@ class MediaSessionManager {
   }
 
   /** 切歌时推送元数据到原生 MediaSession */
-  public async updateMetadata(): Promise<void> {
+  public async updateMetadata(nativeLiked = false): Promise<void> {
     if (!isAndroidNative) return;
 
     const media = useMediaStore();
@@ -393,13 +413,14 @@ class MediaSessionManager {
     try {
       await this.syncAndroidApiContext();
 
+      if (media.track !== track) return;
       const userStore = useUserStore();
-      const isLiked = userStore.likedSongIds.has(track.id);
-
-      await bridge.android.updateMetadata({
-        track,
-        liked: isLiked,
-      });
+      // 切歌事件仅携带原生队列快照，仅已登录且账号列表恢复前用它维持通知栏显示。
+      const liked =
+        track.source === "netease" &&
+        (userStore.likedSongIds.has(track.id) ||
+          (Boolean(userStore.profile) && !userStore.likedSongIdsReady && nativeLiked));
+      await bridge.android.updateMetadata({ track, liked });
     } catch (error) {
       console.warn("[MediaSession] update metadata failed:", error);
     }
@@ -425,7 +446,7 @@ class MediaSessionManager {
 
     try {
       await this.syncAndroidApiContext();
-      const isLiked = userStore.likedSongIds.has(track.id);
+      const isLiked = track.source === "netease" && userStore.likedSongIds.has(track.id);
       const payload: AndroidNativeQueueContextPayload = {
         liked: isLiked,
         canSkipPrevious: !status.fmMode,
@@ -508,7 +529,7 @@ class MediaSessionManager {
       const t = list[i];
       if (!t) continue;
       const isCurrent = fmMode ? i === 0 : i === playIndex;
-      const isLiked = userStore.likedSongIds.has(t.id);
+      const isLiked = t.source === "netease" && userStore.likedSongIds.has(t.id);
       const knownUrl =
         isCurrent && currentSource ? currentSource : t.source === "local" ? t.path : null;
 
@@ -606,16 +627,6 @@ class MediaSessionManager {
     if (sourceUrl) status.currentSource = sourceUrl;
     status.trackLoading = false;
 
-    // 同步收藏状态
-    if (typeof liked === "boolean") {
-      const userStore = useUserStore();
-      if (liked) {
-        userStore.likedSongIds.add(nextTrack.id);
-      } else {
-        userStore.likedSongIds.delete(nextTrack.id);
-      }
-    }
-
     // 更新 UI：设置 track 并刷新元数据（消费先到的 pendingDecodedQuality，否则由 audioFormatChanged 回填）
     media.setTrack(nextTrack, { playbackGeneration });
     // Android 分支不经 loadTrack 的历史记录点，这里补记播放历史（对齐桌面行为）；
@@ -626,7 +637,7 @@ class MediaSessionManager {
       lyricLoader.beginLoad();
       void lyricLoader.loadForTrack(null);
     }
-    await this.updateMetadata();
+    await this.updateMetadata(liked);
   }
 
   /**
@@ -678,7 +689,7 @@ class MediaSessionManager {
         const isSameTrackReload = this.consumePendingReloadTrack(fallback);
         media.setTrack(fallback, { playbackGeneration: event.playbackGeneration });
         if (!isSameTrackReload && event.preload !== true) void useHistoryStore().record(fallback);
-        await this.updateMetadata();
+        await this.updateMetadata(event.liked);
       }
       return;
     }
@@ -691,7 +702,7 @@ class MediaSessionManager {
       lyricLoader.beginLoad();
       void lyricLoader.loadForTrack(null);
     }
-    await this.updateMetadata();
+    await this.updateMetadata(event.liked);
   }
 
   /** 推送播放进度到原生端（JS 驱动播放时） */

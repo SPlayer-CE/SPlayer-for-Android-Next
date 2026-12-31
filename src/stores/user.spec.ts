@@ -54,6 +54,7 @@ vi.mock("@/utils/embeddedApi", () => ({
   waitForEmbeddedCookieReady: vi.fn(() => Promise.resolve()),
 }));
 
+import { fetchLikelist } from "@/apis/user/netease";
 import { useUserStore } from "./user";
 
 const createTrack = (id: string, title = id): Track => ({
@@ -212,5 +213,97 @@ describe("user store - 红心列表缓存与防死锁", () => {
     expect(store.likedPlaylistTracks[0].id).toBe("999");
     expect(store.likedPlaylistId).toBe("offline-pl-999");
     expect(store.likedPlaylistLoading).toBe(false);
+  });
+
+  it("syncLikedSongFromNative 就绪后替换 Set 引用并持久化 liked-song-ids 缓存", () => {
+    const store = useUserStore();
+    store.profile = { userId: 12345, nickname: "Tester" } as any;
+    store.likedSongIdsReady = true;
+    const prevSet = store.likedSongIds;
+
+    store.syncLikedSongFromNative("501", true);
+    expect(store.likedSongIds).not.toBe(prevSet);
+    expect(store.likedSongIds.has("501")).toBe(true);
+    expect(storage.setItem).toHaveBeenCalledWith(
+      "liked-song-ids",
+      expect.objectContaining({ userId: 12345, ids: ["501"] }),
+    );
+
+    // 重复相同状态不重复写缓存
+    storage.setItem.mockClear();
+    store.syncLikedSongFromNative("501", true);
+    expect(storage.setItem).not.toHaveBeenCalled();
+
+    store.syncLikedSongFromNative("501", false);
+    expect(store.likedSongIds.has("501")).toBe(false);
+    expect(storage.setItem).toHaveBeenCalledWith(
+      "liked-song-ids",
+      expect.objectContaining({ userId: 12345, ids: [] }),
+    );
+  });
+
+  it("syncLikedSongFromNative 未就绪时不覆盖完整缓存，登出态直接忽略", () => {
+    const store = useUserStore();
+    store.profile = { userId: 12345, nickname: "Tester" } as any;
+    store.likedSongIdsReady = false;
+
+    store.syncLikedSongFromNative("502", true);
+    expect(store.likedSongIds.has("502")).toBe(true);
+    expect(storage.setItem).not.toHaveBeenCalled();
+
+    // 登出后收到迟到的原生收藏事件不得污染内存
+    store.clearContent();
+    store.profile = null;
+    store.syncLikedSongFromNative("503", true);
+    expect(store.likedSongIds.size).toBe(0);
+    expect(storage.setItem).not.toHaveBeenCalled();
+  });
+
+  it("水合缓存期间登出不会把旧账号红心写回内存或置位 ready", async () => {
+    let releaseIds: ((val: any) => void) | undefined;
+    storage.getItem.mockImplementation((key: string) => {
+      if (key === "liked-song-ids") {
+        return new Promise((resolve) => {
+          releaseIds = resolve;
+        });
+      }
+      return Promise.resolve(null);
+    });
+
+    const store = useUserStore();
+    store.profile = { userId: 12345, nickname: "Tester" } as any;
+
+    const hydrating = store.ensureLikedPlaylist();
+    store.clearContent();
+    store.profile = null;
+    releaseIds?.({ userId: 12345, ids: ["888"], cachedAt: Date.now() });
+    await hydrating;
+
+    expect(store.likedSongIds.size).toBe(0);
+    expect(store.likedSongIdsReady).toBe(false);
+  });
+
+  it("loadContent 拉取期间登出，晚到的 fetchLikelist 回包不得复活旧账号红心", async () => {
+    let releaseLikelist: ((ids: string[]) => void) | undefined;
+    vi.mocked(fetchLikelist).mockImplementationOnce(
+      () =>
+        new Promise<string[]>((resolve) => {
+          releaseLikelist = resolve;
+        }),
+    );
+
+    const store = useUserStore();
+    store.profile = { userId: 12345, nickname: "Tester" } as any;
+
+    const loading = store.loadContent(12345);
+    await Promise.resolve();
+    store.clearContent();
+    store.profile = null;
+    releaseLikelist?.(["777"]);
+    await loading;
+
+    expect(store.likedSongIds.size).toBe(0);
+    expect(store.likedSongIdsReady).toBe(false);
+    expect(storage.setItem).not.toHaveBeenCalledWith("liked-song-ids", expect.anything());
   });
 });

@@ -1263,6 +1263,8 @@ class PlaybackManager private constructor(
   @Synchronized
   private fun updateMetadataInternal(metadata: TrackMetadata?) {
     val next = metadata ?: TrackMetadata()
+    val nextLiked = next.canLike && next.liked
+    next.liked = nextLiked
     // 仅曲目真正切换时作废歌词时间轴：标题/歌手被前端后补（详情、封面兜底）也会改 identity，
     // 按 identity 清空会让当前曲的原生时间轴凭空消失，锁屏后再也推不回来，歌词就此冻住
     if (next.trackKey() != currentMetadata.trackKey()) {
@@ -1270,6 +1272,8 @@ class PlaybackManager private constructor(
       carLyricState.clear()
     }
     currentMetadata = next
+    liked = nextLiked
+    playbackQueue.updateTrackLiked(next.trackKey(), nextLiked)
     loadCoverBitmapAsync(currentMetadata.coverUrl)
     refreshCurrentMediaItemMetadata()
     updateMediaSessionButtons()
@@ -1491,8 +1495,17 @@ class PlaybackManager private constructor(
     pluginSourcesState: Map<String, List<String>>,
     force: Boolean = false,
   ) {
+    val previousCookie = cookie
     apiBaseUrl = baseUrl?.trim() ?: ""
     cookie = cookieValue?.trim() ?: ""
+    val loggedOut = previousCookie.isNotEmpty() && cookie.isEmpty()
+    if (loggedOut) {
+      liked = false
+      currentMetadata.liked = false
+      playbackQueue.clearLiked()
+      updateMediaSessionButtons()
+      updateNotification()
+    }
     disableAiAudio = disableAiAudioState
     playSongDemo = playSongDemoState
     songCacheEnabled = songCacheEnabledState
@@ -4178,6 +4191,8 @@ class PlaybackManager private constructor(
 
     val targetLike = !liked
     val songId = currentMetadata.songId
+    val trackKey = currentMetadata.trackKey()
+    val requestCookie = cookie
     synchronized(this) {
       if (favoriteRequestInFlight) {
         emitCustomAction("favorite", songId, liked, null, null, false, "favorite_busy")
@@ -4187,23 +4202,28 @@ class PlaybackManager private constructor(
     }
 
     networkExecutor.execute {
-      val requestResult = performFavoriteRequest(songId, targetLike)
+      val requestResult = performFavoriteRequest(songId, targetLike, requestCookie)
       playbackHandler.post {
         favoriteRequestInFlight = false
-        if (requestResult.success) {
-          liked = targetLike
-          currentMetadata.liked = targetLike
-          updateMediaSessionButtons()
-          updateNotification()
+        val sameAccount = cookie.isNotEmpty() && cookie == requestCookie
+        val effectiveSuccess = requestResult.success && sameAccount
+        if (effectiveSuccess) {
+          playbackQueue.updateTrackLiked(trackKey, targetLike)
+          if (currentMetadata.trackKey() == trackKey && currentMetadata.songId == songId) {
+            liked = targetLike
+            currentMetadata.liked = targetLike
+            updateMediaSessionButtons()
+            updateNotification()
+          }
         }
         emitCustomAction(
           "favorite",
           songId,
-          if (requestResult.success) targetLike else liked,
+          if (effectiveSuccess) targetLike else liked,
           null,
           null,
-          requestResult.success,
-          requestResult.message,
+          effectiveSuccess,
+          if (requestResult.success && !sameAccount) "account_changed" else requestResult.message,
         )
       }
     }
@@ -4212,6 +4232,7 @@ class PlaybackManager private constructor(
   private fun performFavoriteRequest(
     songId: Long,
     targetLike: Boolean,
+    requestCookie: String,
   ): FavoriteRequestResult {
     val likeEndpoint = if (apiBaseUrl.endsWith("/like")) apiBaseUrl else "$apiBaseUrl/like"
 
@@ -4229,7 +4250,7 @@ class PlaybackManager private constructor(
         connection.connectTimeout = 10000
         connection.readTimeout = 10000
         connection.setRequestProperty("Accept", "application/json")
-        connection.setRequestProperty("Cookie", cookie)
+        connection.setRequestProperty("Cookie", requestCookie)
         connection.connect()
 
         val httpCode = connection.responseCode
