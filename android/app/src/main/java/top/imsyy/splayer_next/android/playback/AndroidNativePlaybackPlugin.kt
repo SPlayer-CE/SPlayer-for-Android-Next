@@ -227,6 +227,15 @@ class AndroidNativePlaybackPlugin : Plugin() {
   }
 
   @PluginMethod
+  fun setPauseOnDeviceSwitch(call: PluginCall) {
+    val enabled = call.getBoolean("enabled", true) ?: true
+    runOnPlayback(call) {
+      PlaybackManager.getInstance(context).setPauseOnDeviceSwitch(enabled)
+      call.resolve()
+    }
+  }
+
+  @PluginMethod
   fun setShowStatusBar(call: PluginCall) {
     val show = call.getBoolean("show", false) ?: false
     runOnMainThread(call) {

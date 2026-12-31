@@ -1,4 +1,5 @@
 import type { SettingCategory } from "@/types/settings-schema";
+import { isAndroid } from "@/services/bridge";
 import { useSettingsStore } from "@/stores/settings";
 import DeviceSelector from "@/components/settings/custom/DeviceSelector.vue";
 import IconLucidePlay from "~icons/lucide/play";
@@ -80,7 +81,7 @@ const playerCategory: SettingCategory = {
           key: "pauseOnDeviceSwitch",
           type: "switch",
           binding: { store: "settings", path: "player.pauseOnDeviceSwitch" },
-          defaultValue: false,
+          defaultValue: isAndroid,
         },
         {
           key: "songLevel",

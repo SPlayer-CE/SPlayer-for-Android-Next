@@ -173,7 +173,7 @@ export const useSettingsStore = defineStore(
       followCoverColor: true,
       autoImmersive: true,
       outputDevice: null,
-      pauseOnDeviceSwitch: false,
+      pauseOnDeviceSwitch: isAndroid,
       enableSpectrum: false,
       spectrumBarWidth: 4,
       reverseSpectrum: false,

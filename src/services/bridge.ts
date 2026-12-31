@@ -238,6 +238,7 @@ interface AndroidNativePlaybackPlugin {
   updateQueueContext: (options: Record<string, unknown>) => Promise<void>;
   updateNotificationPrefs: (options: Record<string, unknown>) => Promise<void>;
   setAllowMixWithOthers: (options: { allow: boolean }) => Promise<void>;
+  setPauseOnDeviceSwitch: (options: { enabled: boolean }) => Promise<void>;
   setShowStatusBar: (options: { show: boolean }) => Promise<void>;
   setHideNavigationBar: (options: { hide: boolean }) => Promise<void>;
   setImmersiveLandscape: (options: { active: boolean }) => Promise<void>;
@@ -2176,7 +2177,15 @@ const bridge = {
         : electronApi().player.setOutputDevice(deviceId, pauseBeforeSwitch),
     setPauseOnDeviceSwitch: (enabled: boolean): Promise<IpcResponse> =>
       isAndroid
-        ? (androidWarn("player", "setPauseOnDeviceSwitch"), Promise.resolve({ success: true }))
+        ? isAndroidNative
+          ? getPlaybackPlugin()
+              .setPauseOnDeviceSwitch({ enabled })
+              .then(() => ({ success: true }))
+              .catch((error: unknown) => {
+                console.warn("[bridge:android] setPauseOnDeviceSwitch failed", error);
+                return { success: false };
+              })
+          : Promise.resolve({ success: true })
         : electronApi().player.setPauseOnDeviceSwitch(enabled),
     getSelectedDeviceName: (): Promise<IpcResponse<string | null>> =>
       isAndroid

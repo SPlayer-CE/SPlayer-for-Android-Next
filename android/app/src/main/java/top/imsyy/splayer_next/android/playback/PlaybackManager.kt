@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.content.res.AssetFileDescriptor
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -298,7 +299,9 @@ class PlaybackManager private constructor(
   @Volatile
   private var appInForeground = false
   private var allowMixWithOthers = true
-  private var pauseOnDeviceSwitch = false
+
+  @Volatile
+  private var pauseOnDeviceSwitch = true
   private var audioBecomingNoisyReceiver: BroadcastReceiver? = null
 
   @Volatile
@@ -689,6 +692,13 @@ class PlaybackManager private constructor(
   }
 
   init {
+    pauseOnDeviceSwitch =
+      try {
+        val prefs = appContext.getSharedPreferences("${appContext.packageName}_preferences", Context.MODE_PRIVATE)
+        readPauseOnDeviceSwitchPref(prefs)
+      } catch (_: Exception) {
+        true
+      }
     AudioCacheProvider.setDiagnosticListener { tag, message ->
       playbackHandler.post { emitDiagnosticLog(tag, message) }
     }
@@ -696,6 +706,7 @@ class PlaybackManager private constructor(
 
   companion object {
     private const val TAG = "PlaybackManager"
+    private const val PREF_PAUSE_ON_DEVICE_SWITCH = "pauseOnDeviceSwitch"
     private const val NOTIFICATION_ICON_FONT_ASSET = "iconfont_notification.ttf"
     private const val ICON_GLYPH_LYRIC = "\uE600"
     private const val ICON_GLYPH_FAVORITE_FILLED = "\uE601"
@@ -746,6 +757,38 @@ class PlaybackManager private constructor(
     private const val AUDIO_TRACK_MIN_BUFFER_US = 2_500_000
     private const val AUDIO_TRACK_MAX_BUFFER_US = 5_000_000
     private const val AUDIO_TRACK_BUFFER_MULTIPLIER = 8
+
+    internal fun readPauseOnDeviceSwitchPref(prefs: SharedPreferences): Boolean = prefs.getBoolean(PREF_PAUSE_ON_DEVICE_SWITCH, true)
+
+    internal fun writePauseOnDeviceSwitchPref(
+      prefs: SharedPreferences,
+      enabled: Boolean,
+    ) {
+      prefs.edit().putBoolean(PREF_PAUSE_ON_DEVICE_SWITCH, enabled).apply()
+    }
+
+    internal fun shouldPauseForBecomingNoisy(
+      enabled: Boolean,
+      receiverMatches: Boolean,
+      hasPlayer: Boolean,
+      playWhenReady: Boolean,
+      playbackState: Int,
+      pendingPreloadOnly: Boolean?,
+      recovering: Boolean = false,
+      fmRefillPending: Boolean = false,
+    ): Boolean {
+      if (!enabled || !receiverMatches) return false
+      // 音源仍在解析时，播放器可能尚未进入缓冲态，仍需阻止解析完成后自动播放。
+      if (pendingPreloadOnly == false) return true
+      return hasPlayer &&
+        playWhenReady &&
+        (
+          playbackState == Player.STATE_READY ||
+            playbackState == Player.STATE_BUFFERING ||
+            recovering ||
+            fmRefillPending
+        )
+    }
 
     /**
      * 循环解包异常 cause 链，查找 HttpDataSource.InvalidResponseCodeException。
@@ -1457,6 +1500,8 @@ class PlaybackManager private constructor(
   @Synchronized
   private fun setPauseOnDeviceSwitchInternal(enabled: Boolean) {
     pauseOnDeviceSwitch = enabled
+    val prefs = appContext.getSharedPreferences("${appContext.packageName}_preferences", Context.MODE_PRIVATE)
+    writePauseOnDeviceSwitchPref(prefs, enabled)
   }
 
   fun syncApiContext(
@@ -1987,7 +2032,10 @@ class PlaybackManager private constructor(
 
   @Synchronized
   private fun ensureInitialized() {
-    if (player != null && session != null) return
+    if (player != null && session != null) {
+      registerAudioBecomingNoisyReceiver()
+      return
+    }
 
     ensureNotificationChannel(appContext)
 
@@ -2349,7 +2397,22 @@ class PlaybackManager private constructor(
         ) {
           if (intent?.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
           if (!pauseOnDeviceSwitch) return
-          playbackHandler.post { pause() }
+          val currentReceiver = this
+          playbackHandler.post {
+            val p = player
+            val shouldPause =
+              shouldPauseForBecomingNoisy(
+                enabled = pauseOnDeviceSwitch,
+                receiverMatches = audioBecomingNoisyReceiver === currentReceiver,
+                hasPlayer = p != null,
+                playWhenReady = p?.playWhenReady == true,
+                playbackState = p?.playbackState ?: Player.STATE_IDLE,
+                pendingPreloadOnly = pendingResolveTarget?.preloadOnly,
+                recovering = recoveryInFlight,
+                fmRefillPending = fmRefillGuard,
+              )
+            if (shouldPause) pauseInternal()
+          }
         }
       }
     val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)

@@ -142,6 +142,7 @@ class MediaSessionManager {
   private queueWatchStop: (() => void) | null = null;
   private notificationPrefsWatchStop: (() => void) | null = null;
   private playbackPrefsWatchStop: (() => void) | null = null;
+  private noisyPauseWatchStop: (() => void) | null = null;
   private playerModulePromise: Promise<typeof import("@/core/player")> | null = null;
   /** 同曲重载（切音质等）待确认曲目键：收到对应 trackChanged 时跳过重复历史记录与歌词重载 */
   private pendingReloadTrackKey: string | null = null;
@@ -247,6 +248,16 @@ class MediaSessionManager {
       );
     }
 
+    // 拔耳机/断蓝牙暂停开关变更后即时下发原生，冷启动也同步一次，确保 AUDIO_BECOMING_NOISY 生效
+    if (!this.noisyPauseWatchStop) {
+      const settings = useSettingsStore();
+      this.noisyPauseWatchStop = watch(
+        () => settings.player.pauseOnDeviceSwitch,
+        (enabled) => void bridge.player?.setPauseOnDeviceSwitch?.(enabled),
+        { immediate: true },
+      );
+    }
+
     // 同步 API 上下文
     void this.syncAndroidApiContext();
   }
@@ -270,6 +281,10 @@ class MediaSessionManager {
     if (this.playbackPrefsWatchStop) {
       this.playbackPrefsWatchStop();
       this.playbackPrefsWatchStop = null;
+    }
+    if (this.noisyPauseWatchStop) {
+      this.noisyPauseWatchStop();
+      this.noisyPauseWatchStop = null;
     }
     this.pendingReloadTrackKey = null;
     if (queuePushTimer !== undefined) {
