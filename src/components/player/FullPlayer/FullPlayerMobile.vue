@@ -216,7 +216,7 @@ const onTopBarCollapse = async () => {
   emit("collapse");
 };
 
-/** 切换歌词展示（对齐参考项目 PlayerMenu 的 TextPlay 图标） */
+/** 切换横屏纯净歌词显隐 */
 const toggleLyric = (): void => {
   showLyric.value = !showLyric.value;
 };
@@ -1409,10 +1409,18 @@ watch(
       :class="{ 'is-ui-hidden': uiHidden, 'is-lyric-open': isPhonePortraitLyricOpen }"
     >
       <div class="top-bar-left">
-        <!-- 纯净歌词切换（对齐参考项目 PlayerMenu 的 TextPlay 图标） -->
-        <div v-if="hasLyric" class="menu-icon" :class="{ open: !showLyric }" @click="toggleLyric">
+        <!-- 横屏纯净歌词切换（竖屏底部已有独立歌词/封面入口，避免重复） -->
+        <button
+          v-if="hasLyric && isPhoneLandscape"
+          type="button"
+          class="menu-icon"
+          :class="{ open: !showLyric }"
+          :inert="uiHidden || undefined"
+          :aria-label="t('settings.fontConfig.fields.lyric')"
+          @click="toggleLyric"
+        >
           <IconLucideTextQuote :size="22" />
-        </div>
+        </button>
       </div>
       <div class="top-bar-right">
         <!-- 播放器布局切换（仅横屏生效，竖屏保持固定卡片式 UI） -->
@@ -2261,6 +2269,7 @@ watch(
 }
 
 .mobile-top-bar.is-lyric-open .top-bar-left,
+.mobile-top-bar.is-lyric-open .top-bar-left .menu-icon,
 .mobile-top-bar.is-lyric-open .top-bar-right > .menu-icon:not(.top-bar-collapse-button) {
   opacity: 0;
   pointer-events: none;
@@ -2273,6 +2282,7 @@ watch(
 
 /* 手动隐藏播放页元信息：顶栏、横屏底栏、平板浮动控制区淡出并放弃事件 */
 .mobile-top-bar.is-ui-hidden,
+.mobile-top-bar.is-ui-hidden .menu-icon,
 .landscape-controls.is-ui-hidden,
 .lyric-floating-controls.is-ui-hidden,
 .lyric-floating-controls.is-ui-hidden > * {
@@ -3541,23 +3551,30 @@ watch(
   justify-content: center;
   width: 40px;
   height: 40px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   border-radius: 8px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   transition:
-    opacity 0.3s,
-    background-color 0.3s,
-    transform 0.3s;
+    opacity 0.2s,
+    background-color 0.2s,
+    transform 0.14s ease-out;
   cursor: pointer;
   color: rgb(var(--s-cover));
   pointer-events: auto;
 }
 
-.menu-icon:hover {
-  transform: scale(1.05);
-  background-color: rgb(var(--s-cover) / 0.14);
+@media (hover: hover) and (pointer: fine) {
+  .menu-icon:hover {
+    transform: scale(1.05);
+    background-color: rgb(var(--s-cover) / 0.14);
+  }
 }
 
 .menu-icon:active {
-  transform: scale(1);
+  transform: scale(0.95);
 }
 
 .menu-icon.disabled {
@@ -3574,8 +3591,10 @@ watch(
   opacity: 1;
 }
 
-.top-bar-left .menu-icon:hover {
-  opacity: 1;
+@media (hover: hover) and (pointer: fine) {
+  .top-bar-left .menu-icon:hover {
+    opacity: 1;
+  }
 }
 
 /* btn-icon：38x38 圆形，对齐参考项目 PlayerControl .btn-icon */
