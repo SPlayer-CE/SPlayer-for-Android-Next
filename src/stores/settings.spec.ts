@@ -59,6 +59,16 @@ describe("settings store 默认值", () => {
     setActivePinia(createPinia());
   });
 
+  it("Android 下设备切换时暂停播放默认开启", () => {
+    bridgeMocks.isAndroid = true;
+    expect(useSettingsStore().player.pauseOnDeviceSwitch).toBe(true);
+  });
+
+  it("桌面下设备切换时暂停播放默认关闭", () => {
+    bridgeMocks.isAndroid = false;
+    expect(useSettingsStore().player.pauseOnDeviceSwitch).toBe(false);
+  });
+
   it("Android 下波浪进度条（wavyProgressBar）默认关闭", () => {
     bridgeMocks.isAndroid = true;
     const settings = useSettingsStore();
