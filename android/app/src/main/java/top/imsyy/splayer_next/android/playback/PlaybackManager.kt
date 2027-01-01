@@ -298,7 +298,10 @@ class PlaybackManager private constructor(
   /** 应用是否处于前台；灵动岛悬浮窗仅在后台展示 */
   @Volatile
   private var appInForeground = false
-  private var allowMixWithOthers = true
+
+  @Volatile
+  private var allowMixWithOthers = false
+  private var allowMixPrefSynced = false
 
   @Volatile
   private var pauseOnDeviceSwitch = true
@@ -695,13 +698,14 @@ class PlaybackManager private constructor(
   }
 
   init {
-    pauseOnDeviceSwitch =
-      try {
-        val prefs = appContext.getSharedPreferences("${appContext.packageName}_preferences", Context.MODE_PRIVATE)
-        readPauseOnDeviceSwitchPref(prefs)
-      } catch (_: Exception) {
-        true
-      }
+    try {
+      val prefs = appContext.getSharedPreferences("${appContext.packageName}_preferences", Context.MODE_PRIVATE)
+      pauseOnDeviceSwitch = readPauseOnDeviceSwitchPref(prefs)
+      allowMixWithOthers = readAllowMixWithOthersPref(prefs)
+    } catch (_: Exception) {
+      pauseOnDeviceSwitch = true
+      allowMixWithOthers = false
+    }
     AudioCacheProvider.setDiagnosticListener { tag, message ->
       playbackHandler.post { emitDiagnosticLog(tag, message) }
     }
@@ -710,6 +714,7 @@ class PlaybackManager private constructor(
   companion object {
     private const val TAG = "PlaybackManager"
     private const val PREF_PAUSE_ON_DEVICE_SWITCH = "pauseOnDeviceSwitch"
+    private const val PREF_ALLOW_MIX_WITH_OTHERS = "allowMixWithOthers"
     private const val NOTIFICATION_ICON_FONT_ASSET = "iconfont_notification.ttf"
     private const val ICON_GLYPH_LYRIC = "\uE600"
     private const val ICON_GLYPH_FAVORITE_FILLED = "\uE601"
@@ -768,6 +773,15 @@ class PlaybackManager private constructor(
       enabled: Boolean,
     ) {
       prefs.edit().putBoolean(PREF_PAUSE_ON_DEVICE_SWITCH, enabled).apply()
+    }
+
+    internal fun readAllowMixWithOthersPref(prefs: SharedPreferences): Boolean = prefs.getBoolean(PREF_ALLOW_MIX_WITH_OTHERS, false)
+
+    internal fun writeAllowMixWithOthersPref(
+      prefs: SharedPreferences,
+      allow: Boolean,
+    ) {
+      prefs.edit().putBoolean(PREF_ALLOW_MIX_WITH_OTHERS, allow).apply()
     }
 
     internal fun shouldPauseForBecomingNoisy(
@@ -1512,6 +1526,15 @@ class PlaybackManager private constructor(
 
   @Synchronized
   private fun setAllowMixWithOthersInternal(allow: Boolean) {
+    if (allow == allowMixWithOthers && allowMixPrefSynced) return
+    allowMixPrefSynced = false
+    try {
+      val prefs = appContext.getSharedPreferences("${appContext.packageName}_preferences", Context.MODE_PRIVATE)
+      writeAllowMixWithOthersPref(prefs, allow)
+      allowMixPrefSynced = true
+    } catch (_: Exception) {
+    }
+    if (allow == allowMixWithOthers) return
     allowMixWithOthers = allow
     player?.setAudioAttributes(
       AudioAttributes

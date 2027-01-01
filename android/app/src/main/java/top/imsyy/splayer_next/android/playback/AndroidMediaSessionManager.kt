@@ -48,7 +48,7 @@ class AndroidMediaSessionManager(
   }
 
   fun setAllowMixWithOthers(payload: JSONObject) {
-    playbackManager().setAllowMixWithOthers(payload.optBoolean("allow", true))
+    playbackManager().setAllowMixWithOthers(payload.optBoolean("allow", false))
   }
 
   fun syncApiContext(payload: JSONObject) {
