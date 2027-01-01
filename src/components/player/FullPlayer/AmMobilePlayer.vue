@@ -206,7 +206,7 @@ const toRootLocalRect = (rect: DOMRect, rootRect: DOMRect, factor: number) => ({
   size: rect.width * factor,
 });
 
-const syncCoverTransform = (animate: boolean): void => {
+const updateCoverPosition = (): void => {
   const rootEl = rootRef.value;
   const base = coverBase.value;
   if (!rootEl || !base) return;
@@ -218,6 +218,10 @@ const syncCoverTransform = (animate: boolean): void => {
   const scale = target.size / base.size;
   coverScale.value = scale;
   coverTransform.value = `translate3d(${target.x - base.x}px, ${target.y - base.y}px, 0) scale(${scale})`;
+};
+
+const syncCoverTransform = (animate: boolean): void => {
+  updateCoverPosition();
   if (!animate) {
     coverTransitionReady.value = false;
     cancelAnimationFrame(coverRafId);
@@ -229,6 +233,19 @@ const syncCoverTransform = (animate: boolean): void => {
   }
 };
 
+/** 底栏高度过渡期间锚点随布局移动，逐帧跟随使悬浮封面最终准确落在槽位上 */
+let coverFollowRaf = 0;
+const startCoverFollow = (durationMs: number): void => {
+  cancelAnimationFrame(coverFollowRaf);
+  const until = performance.now() + durationMs;
+  const step = (): void => {
+    updateCoverPosition();
+    if (performance.now() < until) coverFollowRaf = requestAnimationFrame(step);
+    else coverFollowRaf = 0;
+  };
+  coverFollowRaf = requestAnimationFrame(step);
+};
+
 const measureCoverBase = (): void => {
   const rootEl = rootRef.value;
   const anchorEl = infoCoverAnchorRef.value;
@@ -237,21 +254,54 @@ const measureCoverBase = (): void => {
   const factor = rootRect.width ? rootEl.offsetWidth / rootRect.width : 1;
   coverBase.value = toRootLocalRect(anchorEl.getBoundingClientRect(), rootRect, factor);
   syncCoverTransform(false);
+  startCoverFollow(360);
 };
 
 watch(page, async () => {
   await nextTick();
   syncCoverTransform(true);
+  startCoverFollow(380);
 });
+
+/** 歌词页底部控制栏隐藏时连占位一起收起，让歌词视口延伸至屏幕底部安全区上方 */
+const bottomBarInnerRef = ref<HTMLElement | null>(null);
+const bottomBarFullHeight = ref(0);
+const bottomBarCollapsed = computed(() => page.value === "lyric" && lyricBarsHidden.value);
+let bottomBarObserver: ResizeObserver | null = null;
+
+watch(bottomBarCollapsed, () => startCoverFollow(340));
+
+/** 测量内部自然高度：不随外层 height/padding 收起动画变化，避免把过渡中间值当成目标高度 */
+const measureBottomBar = (): void => {
+  const el = bottomBarInnerRef.value;
+  if (!el) return;
+  bottomBarFullHeight.value = el.offsetHeight;
+};
+
+const bottomBarStyle = computed(() => ({
+  height: bottomBarCollapsed.value
+    ? "0px"
+    : bottomBarFullHeight.value > 0
+      ? `${bottomBarFullHeight.value}px`
+      : undefined,
+}));
 
 onMounted(() => {
   measureCoverBase();
+  measureBottomBar();
+  if (bottomBarInnerRef.value) {
+    bottomBarObserver = new ResizeObserver(measureBottomBar);
+    bottomBarObserver.observe(bottomBarInnerRef.value);
+  }
   window.addEventListener("resize", measureCoverBase);
 });
 
 onBeforeUnmount(() => {
+  bottomBarObserver?.disconnect();
+  bottomBarObserver = null;
   window.removeEventListener("resize", measureCoverBase);
   cancelAnimationFrame(coverRafId);
+  cancelAnimationFrame(coverFollowRaf);
 });
 
 const coverFloatStyle = computed(() => {
@@ -353,185 +403,196 @@ const coverFloatStyle = computed(() => {
           aria-hidden="true"
         />
       </div>
-      <!-- 歌词页：底部留白让原生歌词画布裁剪底边上移，远离下方翻译按钮与进度条 -->
+      <!-- 歌词页：底部控制栏收起后留白同步退让到底部安全区上方，原生歌词画布随之延伸 -->
       <div
-        class="absolute inset-0 flex flex-col px-2 pb-5 transition-opacity duration-300"
+        class="absolute inset-0 flex flex-col px-2 pb-5 transition-[opacity,padding-bottom] duration-300"
         :class="page === 'lyric' ? 'opacity-100' : 'opacity-0 pointer-events-none'"
+        :style="
+          bottomBarCollapsed
+            ? { paddingBottom: 'calc(var(--safe-area-bottom,0px) + 20px)' }
+            : undefined
+        "
       >
         <PlayerLyric :visible="page === 'lyric'" :interactive="!lyricBarsHidden" />
       </div>
     </div>
 
-    <!-- 底部共享控制区：歌词页闲置自动隐藏 UI 但保留占位，保证歌词视口与锚点位置不移动 -->
+    <!-- 底部共享控制区：歌词页闲置隐藏时占位同步收起，避免释放出的底部区域无歌词可绘制 -->
     <div
-      class="shrink-0 px-7 pt-1 transition-[opacity,transform] duration-300 ease-out"
+      class="shrink-0 overflow-hidden transition-[height,opacity,transform] duration-300 ease-out"
       :class="
-        lyricBarsHidden
+        bottomBarCollapsed
           ? 'opacity-0 translate-y-4 pointer-events-none'
           : 'opacity-100 translate-y-0'
       "
-      :style="{ paddingBottom: 'calc(var(--safe-area-bottom,0px) + 20px)' }"
+      :style="bottomBarStyle"
     >
-      <!-- 固定高度槽位：封面页为歌名/歌手+星标/三点，歌词页为左侧翻译切换钮，切页时下方进度与播放键不跳动 -->
-      <div class="h-16 flex items-center">
-        <template v-if="page === 'info'">
-          <div class="flex-1 min-w-0 pr-3">
-            <SMarquee fit class="max-w-full text-[22px] font-semibold leading-tight text-cover">
-              {{ displayTrack?.title }}
-            </SMarquee>
-            <div class="truncate text-base text-cover/65 mt-1">
-              <template v-if="artists.length">
-                <template v-for="(artist, index) in artists" :key="`${artist.id ?? ''}-${index}`">
-                  <span
-                    :class="canNavigateToResource(artistTarget(artist)) ? 'cursor-pointer' : ''"
-                    @click="goToArtist(artist)"
-                  >
-                    {{ artist.name }}
-                  </span>
-                  <template v-if="index < artists.length - 1">{{ " & " }}</template>
+      <div
+        ref="bottomBarInnerRef"
+        class="px-7 pt-1"
+        :style="{ paddingBottom: 'calc(var(--safe-area-bottom,0px) + 20px)' }"
+      >
+        <!-- 固定高度槽位：封面页为歌名/歌手+星标/三点，歌词页为左侧翻译切换钮，切页时下方进度与播放键不跳动 -->
+        <div class="h-16 flex items-center">
+          <template v-if="page === 'info'">
+            <div class="flex-1 min-w-0 pr-3">
+              <SMarquee fit class="max-w-full text-[22px] font-semibold leading-tight text-cover">
+                {{ displayTrack?.title }}
+              </SMarquee>
+              <div class="truncate text-base text-cover/65 mt-1">
+                <template v-if="artists.length">
+                  <template v-for="(artist, index) in artists" :key="`${artist.id ?? ''}-${index}`">
+                    <span
+                      :class="canNavigateToResource(artistTarget(artist)) ? 'cursor-pointer' : ''"
+                      @click="goToArtist(artist)"
+                    >
+                      {{ artist.name }}
+                    </span>
+                    <template v-if="index < artists.length - 1">{{ " & " }}</template>
+                  </template>
                 </template>
-              </template>
-              <template v-else>{{ t("playlist.unknownArtist") }}</template>
+                <template v-else>{{ t("playlist.unknownArtist") }}</template>
+              </div>
             </div>
-          </div>
-          <div class="flex items-center gap-2.5 shrink-0">
+            <div class="flex items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                class="size-11 rounded-full inline-flex items-center justify-center bg-cover/14 text-cover border-none cursor-pointer disabled:opacity-40"
+                :disabled="!hasTrack || !fav.isSupported(displayTrack)"
+                :aria-label="t('am.player.like')"
+                @click="fav.toggle(displayTrack)"
+              >
+                <IconSpAmStarFilled v-if="fav.isLiked(displayTrack)" class="size-5" />
+                <IconSpAmStar v-else class="size-5" />
+              </button>
+              <SDropdownMenu
+                v-if="media.track"
+                :items="menuItems"
+                cover
+                side="top"
+                align="end"
+                @select="onMenuSelect"
+              >
+                <template #trigger>
+                  <button
+                    type="button"
+                    class="size-11 rounded-full inline-flex items-center justify-center bg-cover/14 text-cover border-none cursor-pointer"
+                    :aria-label="t('am.player.more')"
+                  >
+                    <IconLucideEllipsisVertical class="size-5" />
+                  </button>
+                </template>
+              </SDropdownMenu>
+            </div>
+          </template>
+          <template v-else>
             <button
               type="button"
-              class="size-11 rounded-full inline-flex items-center justify-center bg-cover/14 text-cover border-none cursor-pointer disabled:opacity-40"
-              :disabled="!hasTrack || !fav.isSupported(displayTrack)"
-              :aria-label="t('am.player.like')"
-              @click="fav.toggle(displayTrack)"
+              class="size-11 rounded-xl inline-flex items-center justify-center border-none cursor-pointer transition-colors"
+              :class="
+                settings.lyric.showTranslation
+                  ? 'bg-cover/35 text-cover'
+                  : 'bg-cover/15 text-cover/75'
+              "
+              :aria-label="t('am.player.translation')"
+              @click="toggleTranslation"
             >
-              <IconSpAmStarFilled v-if="fav.isLiked(displayTrack)" class="size-5" />
-              <IconSpAmStar v-else class="size-5" />
+              <IconLucideLanguages class="size-5" />
             </button>
-            <SDropdownMenu
-              v-if="media.track"
-              :items="menuItems"
-              cover
-              side="top"
-              align="end"
-              @select="onMenuSelect"
-            >
-              <template #trigger>
-                <button
-                  type="button"
-                  class="size-11 rounded-full inline-flex items-center justify-center bg-cover/14 text-cover border-none cursor-pointer"
-                  :aria-label="t('am.player.more')"
-                >
-                  <IconLucideEllipsisVertical class="size-5" />
-                </button>
-              </template>
-            </SDropdownMenu>
+          </template>
+        </div>
+
+        <!-- 进度条与剩余时间 -->
+        <div class="mt-2.5">
+          <SSlider
+            :model-value="position"
+            :min="0"
+            :max="duration"
+            :step="100"
+            :track-height="5"
+            :hover-track-height="12"
+            :always-show-thumb="false"
+            cover
+            @drag-end="onSeekDragEnd"
+          />
+          <div
+            class="mt-1.5 flex items-center justify-between text-xs font-medium tabular-nums text-cover/55 cursor-pointer select-none"
+            @click="toggleTimeFormat"
+          >
+            <span>{{ timeDisplay[0] }}</span>
+            <span>{{ timeDisplay[1] }}</span>
           </div>
-        </template>
-        <template v-else>
+        </div>
+
+        <!-- 三键主播放控制：上一曲 / 播放暂停 / 下一曲 -->
+        <div class="mt-3 flex items-center justify-between px-6 text-cover" v-on="playbackPointers">
           <button
             type="button"
-            class="size-11 rounded-xl inline-flex items-center justify-center border-none cursor-pointer transition-colors"
-            :class="
-              settings.lyric.showTranslation
-                ? 'bg-cover/35 text-cover'
-                : 'bg-cover/15 text-cover/75'
-            "
-            :aria-label="t('am.player.translation')"
-            @click="toggleTranslation"
+            class="size-14 rounded-full inline-flex items-center justify-center bg-transparent text-cover border-none cursor-pointer disabled:opacity-40"
+            :disabled="!hasTrack"
+            :aria-label="t('player.prev')"
+            @click="player.prevTrack()"
           >
-            <IconLucideLanguages class="size-5" />
+            <IconSpAmRewind class="size-14" />
           </button>
-        </template>
-      </div>
-
-      <!-- 进度条与剩余时间 -->
-      <div class="mt-2.5">
-        <SSlider
-          :model-value="position"
-          :min="0"
-          :max="duration"
-          :step="100"
-          :track-height="5"
-          :hover-track-height="12"
-          :always-show-thumb="false"
-          cover
-          @drag-end="onSeekDragEnd"
-        />
-        <div
-          class="mt-1.5 flex items-center justify-between text-xs font-medium tabular-nums text-cover/55 cursor-pointer select-none"
-          @click="toggleTimeFormat"
-        >
-          <span>{{ timeDisplay[0] }}</span>
-          <span>{{ timeDisplay[1] }}</span>
-        </div>
-      </div>
-
-      <!-- 三键主播放控制：上一曲 / 播放暂停 / 下一曲 -->
-      <div class="mt-3 flex items-center justify-between px-6 text-cover" v-on="playbackPointers">
-        <button
-          type="button"
-          class="size-14 rounded-full inline-flex items-center justify-center bg-transparent text-cover border-none cursor-pointer disabled:opacity-40"
-          :disabled="!hasTrack"
-          :aria-label="t('player.prev')"
-          @click="player.prevTrack()"
-        >
-          <IconSpAmRewind class="size-14" />
-        </button>
-        <button
-          type="button"
-          class="size-20 rounded-full inline-flex items-center justify-center bg-transparent text-cover border-none cursor-pointer disabled:opacity-40"
-          :disabled="!hasTrack && !isLoading"
-          :aria-label="t('am.player.playPause')"
-          @click="player.togglePlay()"
-        >
-          <SLoading v-if="isLoading" class="size-10" />
-          <SIconSwap v-else :active="isPlaying" class="size-14">
-            <template #on><IconSpAmPause class="size-14" /></template>
-            <template #off><IconSpAmPlay class="size-14" /></template>
-          </SIconSwap>
-        </button>
-        <button
-          type="button"
-          class="size-14 rounded-full inline-flex items-center justify-center bg-transparent text-cover border-none cursor-pointer disabled:opacity-40"
-          :disabled="!hasTrack"
-          :aria-label="t('player.next')"
-          @click="player.nextTrack()"
-        >
-          <IconSpAmForward class="size-14" />
-        </button>
-      </div>
-
-      <!-- 底部三槽位工具行：左歌词气泡、中安卓快捷控制面板、右播放队列 -->
-      <div class="mt-3 flex items-center justify-between px-7">
-        <button
-          type="button"
-          class="size-11 rounded-xl inline-flex items-center justify-center border-none cursor-pointer transition-colors disabled:opacity-35"
-          :class="page === 'lyric' ? 'bg-cover/25 text-cover' : 'bg-transparent text-cover'"
-          :disabled="!hasLyric"
-          :aria-label="t('am.player.lyrics')"
-          @click="switchPage(page === 'lyric' ? 'info' : 'lyric')"
-        >
-          <IconSpAmLyrics class="size-6" />
-        </button>
-
-        <div
-          class="am-qa-trigger size-11 rounded-xl inline-flex items-center justify-center text-cover"
-        >
-          <QuickActionsMenu
-            variant="control"
-            cover
-            show-playback-modes
-            side-align="center"
-            :icon="IconLucideSlidersHorizontal"
-          />
+          <button
+            type="button"
+            class="size-20 rounded-full inline-flex items-center justify-center bg-transparent text-cover border-none cursor-pointer disabled:opacity-40"
+            :disabled="!hasTrack && !isLoading"
+            :aria-label="t('am.player.playPause')"
+            @click="player.togglePlay()"
+          >
+            <SLoading v-if="isLoading" class="size-10" />
+            <SIconSwap v-else :active="isPlaying" class="size-14">
+              <template #on><IconSpAmPause class="size-14" /></template>
+              <template #off><IconSpAmPlay class="size-14" /></template>
+            </SIconSwap>
+          </button>
+          <button
+            type="button"
+            class="size-14 rounded-full inline-flex items-center justify-center bg-transparent text-cover border-none cursor-pointer disabled:opacity-40"
+            :disabled="!hasTrack"
+            :aria-label="t('player.next')"
+            @click="player.nextTrack()"
+          >
+            <IconSpAmForward class="size-14" />
+          </button>
         </div>
 
-        <button
-          type="button"
-          class="size-11 inline-flex items-center justify-center bg-transparent text-cover border-none cursor-pointer"
-          :aria-label="t('am.player.queue')"
-          @click="status.mobileQueueOpen = true"
-        >
-          <IconSpAmPlaylist class="size-6" />
-        </button>
+        <!-- 底部三槽位工具行：左歌词气泡、中安卓快捷控制面板、右播放队列 -->
+        <div class="mt-3 flex items-center justify-between px-7">
+          <button
+            type="button"
+            class="size-11 rounded-xl inline-flex items-center justify-center border-none cursor-pointer transition-colors disabled:opacity-35"
+            :class="page === 'lyric' ? 'bg-cover/25 text-cover' : 'bg-transparent text-cover'"
+            :disabled="!hasLyric"
+            :aria-label="t('am.player.lyrics')"
+            @click="switchPage(page === 'lyric' ? 'info' : 'lyric')"
+          >
+            <IconSpAmLyrics class="size-6" />
+          </button>
+
+          <div
+            class="am-qa-trigger size-11 rounded-xl inline-flex items-center justify-center text-cover"
+          >
+            <QuickActionsMenu
+              variant="control"
+              cover
+              show-playback-modes
+              side-align="center"
+              :icon="IconLucideSlidersHorizontal"
+            />
+          </div>
+
+          <button
+            type="button"
+            class="size-11 inline-flex items-center justify-center bg-transparent text-cover border-none cursor-pointer"
+            :aria-label="t('am.player.queue')"
+            @click="status.mobileQueueOpen = true"
+          >
+            <IconSpAmPlaylist class="size-6" />
+          </button>
+        </div>
       </div>
     </div>
 
