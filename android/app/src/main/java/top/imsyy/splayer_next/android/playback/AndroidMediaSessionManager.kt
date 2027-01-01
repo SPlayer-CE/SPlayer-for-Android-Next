@@ -86,12 +86,16 @@ class AndroidMediaSessionManager(
   }
 
   private fun readTrackMetadata(payload: JSONObject): PlaybackManager.TrackMetadata {
+    val playbackGeneration = normalizePlaybackGeneration(payload.optDouble("playbackGeneration", 0.0))
     val track = payload.optJSONObject("track")
     if (track != null) {
-      return readTrackMetadataFromTrack(track, payload.optBoolean("liked", false))
+      val metadata = readTrackMetadataFromTrack(track, payload.optBoolean("liked", false))
+      metadata.playbackGeneration = playbackGeneration
+      return metadata
     }
 
     val metadata = PlaybackManager.TrackMetadata()
+    metadata.playbackGeneration = playbackGeneration
     metadata.songId = payload.optLong("songId", 0L)
     metadata.sourceId = safeOptString(payload, "sourceId")
     metadata.extId = readNullableString(payload, "extId")
@@ -295,4 +299,13 @@ class AndroidMediaSessionManager(
       "one" -> "one"
       else -> "off"
     }
+
+  companion object {
+    internal fun normalizePlaybackGeneration(raw: Double): Long =
+      if (raw.isFinite() && raw > 0.0 && raw < Long.MAX_VALUE.toDouble()) {
+        raw.toLong()
+      } else {
+        0L
+      }
+  }
 }

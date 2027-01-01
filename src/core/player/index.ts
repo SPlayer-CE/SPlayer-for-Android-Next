@@ -186,11 +186,19 @@ export const load = async (
     // 竞态保护
     if (token !== loadToken) return { ok: false };
     if (result.success && result.data) {
-      const { detail, mediaInfo } = result.data;
+      const { detail, mediaInfo, playbackGeneration } = result.data;
       consecutiveFailures = 0;
       // 首次播放时请求通知权限（Android 13+）
       void ensureNotificationPermission();
       const media = useMediaStore();
+      if (
+        typeof playbackGeneration === "number" &&
+        Number.isFinite(playbackGeneration) &&
+        playbackGeneration > 0 &&
+        (media.playbackGeneration === undefined || playbackGeneration > media.playbackGeneration)
+      ) {
+        media.playbackGeneration = playbackGeneration;
+      }
       // 把引擎提取的 mediaInfo 与已有 Track 合并；身份字段保留
       media.enrichTrack(mediaInfo, detail);
       const enriched = media.track;

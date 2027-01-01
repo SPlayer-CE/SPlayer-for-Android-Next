@@ -169,6 +169,8 @@ export interface LoadResult {
   detail: TrackDetail;
   /** 引擎从音频流提取的元数据，用于 enrich 渲染层已持有的 Track */
   mediaInfo: MediaInfo;
+  /** Android 原生加载推进后的播放代次，用于同步后续元数据更新守卫 */
+  playbackGeneration?: number;
 }
 
 /** player:load 的可选参数 */

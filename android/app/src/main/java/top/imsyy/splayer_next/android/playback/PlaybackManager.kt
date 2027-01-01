@@ -208,6 +208,11 @@ class PlaybackManager private constructor(
   @Volatile
   private var serviceStarted = false
 
+  private var foregroundActive = false
+  private var serviceStartRequestedAtMs = 0L
+  private var pendingForegroundDetachRunnable: Runnable? = null
+  private val deferredPlayback = DeferredPlaybackCoordinator()
+
   @Volatile
   private var plugin: AndroidNativePlaybackPlugin? = null
 
@@ -263,6 +268,7 @@ class PlaybackManager private constructor(
   private var failedOfficialUrl: String? = null
   private var urlExpireRetriedTrackKey: String = ""
   private var urlExpireRetried: Boolean = false
+  private var urlExpireRecoveredAtMs: Long = 0L
 
   /** 被暂停打断的过期刷新上下文：后台迟到的新链接可暂存复用，未返回时可在用户恢复播放后续跑同一轮刷新 */
   private class InterruptedExpireRecovery(
@@ -322,11 +328,8 @@ class PlaybackManager private constructor(
   /** FM 已播 songId 去重集合（容量有限），播种自 JS 上下文，自播追加。 */
   private val fmPlayedSongIds = LinkedHashSet<Long>()
 
-  /** FM 续池护栏：每次成功播曲只允许触发一次续池，防止解析全失败的无限续池循环。 */
-  private var fmRefillGuard = false
-
-  /** FM 续池代际：清队列、退出 FM 或切歌时自增，隔离旧续池回调，不受仅刷新 URL 的 API 上下文变更影响。 */
-  private var fmRefillGeneration = 0L
+  /** FM 续池状态：拆分防无限重试护栏与真实在途请求状态，避免失败后误占前台服务。 */
+  private val fmRefillState = FmRefillState()
 
   /** 僵死自救标记：每首歌只允许重建播放链一次，避免僵死循环。 */
   private var stuckRebuildDone = false
@@ -650,14 +653,28 @@ class PlaybackManager private constructor(
         "host=${sanitizeHostForLog(source)}",
     )
     clearSecondaryLoadsForRecovery()
+    val startAction = prepareForegroundForPlaybackStart()
+    if (startAction == PlaybackStartAction.ABORT_BLOCKED) {
+      p.pause()
+      updateNotification()
+      emitPlaybackState(true)
+      return false
+    }
     return try {
+      if (startAction == PlaybackStartAction.DEFER_UNTIL_SERVICE_ATTACH) {
+        p.pause()
+      }
       p.setMediaItem(buildMediaItem(source, currentMetadata, ensureActivePlaybackGeneration()))
       p.prepare()
       if (positionMs > 0L) {
         p.seekTo(positionMs)
         beginPendingSeek(positionMs)
       }
-      p.play()
+      if (startAction == PlaybackStartAction.PLAY_NOW) {
+        p.play()
+      } else {
+        deferPlaybackStartUntilServiceAttach("pipelineRebuild")
+      }
       updateNotification()
       emitPlaybackState(true)
       true
@@ -713,6 +730,129 @@ class PlaybackManager private constructor(
     }
   }
 
+  internal enum class ForegroundStartStatus {
+    READY,
+    STARTING,
+    BLOCKED,
+  }
+
+  internal enum class PlaybackStartAction {
+    PLAY_NOW,
+    DEFER_UNTIL_SERVICE_ATTACH,
+    ABORT_BLOCKED,
+  }
+
+  internal data class PendingDeferredPlayback(
+    val reason: String,
+    val playbackGeneration: Long,
+    val trackKey: String,
+    val source: String,
+    val resolveToken: Long,
+    val togetherRoomMode: Boolean = false,
+  )
+
+  internal class DeferredPlaybackCoordinator {
+    var pending: PendingDeferredPlayback? = null
+      private set
+
+    fun isPending(): Boolean = pending != null
+
+    fun cancel() {
+      pending = null
+    }
+
+    fun defer(snapshot: PendingDeferredPlayback) {
+      pending = snapshot
+    }
+
+    fun consumeOnServiceAttach(
+      currentGeneration: Long,
+      currentTrackKey: String,
+      currentSource: String,
+      currentResolveToken: Long,
+      remoteMode: Boolean,
+      togetherRoomMode: Boolean,
+    ): PendingDeferredPlayback? {
+      val candidate = pending
+      pending = null
+      val valid =
+        shouldExecuteDeferredPlayback(
+          pending = candidate,
+          currentGeneration = currentGeneration,
+          currentTrackKey = currentTrackKey,
+          currentSource = currentSource,
+          currentResolveToken = currentResolveToken,
+          remoteMode = remoteMode,
+          togetherRoomMode = togetherRoomMode,
+        )
+      return if (valid) candidate else null
+    }
+  }
+
+  internal sealed class FmRefillStartResult {
+    data class Started(
+      val generation: Long,
+    ) : FmRefillStartResult()
+
+    object AlreadyInFlight : FmRefillStartResult()
+
+    object Guarded : FmRefillStartResult()
+  }
+
+  internal class FmRefillState {
+    var guard: Boolean = false
+      private set
+
+    var inFlight: Boolean = false
+      private set
+
+    var generation: Long = 0L
+      private set
+
+    fun tryStart(): FmRefillStartResult {
+      if (inFlight) return FmRefillStartResult.AlreadyInFlight
+      if (guard) return FmRefillStartResult.Guarded
+      guard = true
+      inFlight = true
+      generation++
+      return FmRefillStartResult.Started(generation)
+    }
+
+    fun completeStale(refillGen: Long) {
+      if (refillGen == generation) {
+        guard = false
+        inFlight = false
+      }
+    }
+
+    fun completeResult(refillGen: Long) {
+      if (refillGen == generation) {
+        inFlight = false
+      }
+    }
+
+    /** 失败终局：释放 inFlight 并递增代际作废任何旧回调，同时保留 guard 防止无限续池死循环。 */
+    fun onFailure() {
+      inFlight = false
+      generation++
+    }
+
+    /** 暂停/拔耳机/失焦时作废在途普通 FM 续池，防止回调后自动出声，且不锁死后续手动续播。 */
+    fun cancelOnPause() {
+      if (inFlight) {
+        guard = false
+        inFlight = false
+        generation++
+      }
+    }
+
+    fun reset() {
+      guard = false
+      inFlight = false
+      generation++
+    }
+  }
+
   companion object {
     private const val TAG = "PlaybackManager"
     private const val PREF_PAUSE_ON_DEVICE_SWITCH = "pauseOnDeviceSwitch"
@@ -733,6 +873,15 @@ class PlaybackManager private constructor(
     private const val CONTENT_MIME_CACHE_MAX_SIZE = 1024
     private const val PROMOTE_AFTER_MS = 10_000L
     private const val NATIVE_ERROR_RECOVERY_MAX_ATTEMPTS = 2
+
+    /** 暂停后保留前台服务的宽限期，避免后台短暂停顿立即降级后再起播触发 FGS 启动限制。 */
+    private const val FGS_DETACH_DELAY_MS = 60_000L
+
+    /** 重复触发 startForegroundService 的去重窗口（Service 尚未完成 onCreate 期间避免连发启动请求）。 */
+    private const val FGS_START_DEDUPE_MS = 3_000L
+
+    /** 同一曲目 URL 过期自愈恢复出声并间隔满该时长后，允许再次刷新（防紧密 403 死循环，同时支持长暂停后恢复）。 */
+    private const val URL_EXPIRE_REARM_MS = 60_000L
 
     /** 连续 BUFFERING 超过此时长视为 stall，重建播放管道自救。 */
     private const val BUFFERING_WATCHDOG_TIMEOUT_MS = 10_000L
@@ -786,6 +935,171 @@ class PlaybackManager private constructor(
       prefs.edit().putBoolean(PREF_ALLOW_MIX_WITH_OTHERS, allow).apply()
     }
 
+    internal fun isStaleMetadataGeneration(
+      metadataGeneration: Long,
+      currentGeneration: Long,
+    ): Boolean =
+      metadataGeneration > 0L &&
+        currentGeneration > 0L &&
+        metadataGeneration < currentGeneration
+
+    internal fun resolvePlaybackStartAction(
+      foregroundStatus: ForegroundStartStatus,
+      appInForeground: Boolean,
+      allowMixWithOthers: Boolean,
+    ): PlaybackStartAction =
+      when (foregroundStatus) {
+        ForegroundStartStatus.READY -> PlaybackStartAction.PLAY_NOW
+        ForegroundStartStatus.STARTING ->
+          if (appInForeground || allowMixWithOthers) {
+            PlaybackStartAction.PLAY_NOW
+          } else {
+            PlaybackStartAction.DEFER_UNTIL_SERVICE_ATTACH
+          }
+        ForegroundStartStatus.BLOCKED ->
+          if (appInForeground || allowMixWithOthers) {
+            PlaybackStartAction.PLAY_NOW
+          } else {
+            PlaybackStartAction.ABORT_BLOCKED
+          }
+      }
+
+    internal fun shouldExecuteDeferredPlayback(
+      pending: PendingDeferredPlayback?,
+      currentGeneration: Long,
+      currentTrackKey: String,
+      currentSource: String,
+      currentResolveToken: Long,
+      remoteMode: Boolean,
+      togetherRoomMode: Boolean,
+    ): Boolean {
+      if (pending == null || remoteMode) return false
+      return pending.togetherRoomMode == togetherRoomMode &&
+        pending.playbackGeneration == currentGeneration &&
+        pending.trackKey == currentTrackKey &&
+        pending.source == currentSource &&
+        pending.resolveToken == currentResolveToken
+    }
+
+    internal fun shouldPreservePlayIntentOnIdleSeek(
+      playWhenReady: Boolean,
+      pending: PendingDeferredPlayback?,
+      currentGeneration: Long,
+      currentTrackKey: String,
+      currentSource: String,
+      currentResolveToken: Long,
+      remoteMode: Boolean,
+      togetherRoomMode: Boolean,
+    ): Boolean =
+      playWhenReady ||
+        shouldExecuteDeferredPlayback(
+          pending = pending,
+          currentGeneration = currentGeneration,
+          currentTrackKey = currentTrackKey,
+          currentSource = currentSource,
+          currentResolveToken = currentResolveToken,
+          remoteMode = remoteMode,
+          togetherRoomMode = togetherRoomMode,
+        )
+
+    internal fun hasActiveBackgroundPlaybackWork(
+      recoveryInFlight: Boolean,
+      pendingPreloadOnly: Boolean?,
+      fmRefillInFlight: Boolean,
+      deferredPlayPending: Boolean = false,
+    ): Boolean = recoveryInFlight || pendingPreloadOnly == false || fmRefillInFlight || deferredPlayPending
+
+    internal fun shouldClearEmptyNotification(
+      remoteMode: Boolean,
+      hasMediaItem: Boolean,
+      currentSource: String,
+      remoteTitle: String,
+      hasActiveBackgroundWork: Boolean,
+    ): Boolean =
+      if (!remoteMode) {
+        !hasMediaItem && currentSource.isEmpty() && !hasActiveBackgroundWork
+      } else {
+        remoteTitle.isEmpty() && currentSource.isEmpty()
+      }
+
+    internal fun shouldStayForeground(
+      remoteMode: Boolean,
+      playbackState: Int,
+      playWhenReady: Boolean,
+      remoteIsPlaying: Boolean,
+      hasActiveBackgroundWork: Boolean = false,
+    ): Boolean {
+      if (remoteMode) return remoteIsPlaying
+      if (hasActiveBackgroundWork) return true
+      if (!playWhenReady) return false
+      return playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING
+    }
+
+    internal fun shouldRebuildIdlePlayerOnResume(
+      playbackState: Int,
+      currentSource: String,
+      recoveryInFlight: Boolean,
+    ): Boolean = !recoveryInFlight && playbackState == Player.STATE_IDLE && currentSource.isNotEmpty()
+
+    internal fun shouldAllowUrlExpireRetry(
+      urlExpireRetried: Boolean,
+      sameTrack: Boolean,
+      recoveredAtMs: Long,
+      nowElapsedMs: Long,
+      rearmIntervalMs: Long = URL_EXPIRE_REARM_MS,
+    ): Boolean {
+      if (!urlExpireRetried || !sameTrack) return true
+      return recoveredAtMs > 0L && nowElapsedMs - recoveredAtMs >= rearmIntervalMs
+    }
+
+    internal fun shouldCancelPendingResolveOnPlayWhenReadyFalse(reason: Int): Boolean =
+      reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
+        reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY ||
+        reason == Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE ||
+        reason == Player.PLAY_WHEN_READY_CHANGE_REASON_SUPPRESSED_TOO_LONG
+
+    internal fun shouldTriggerFmRefillOnResume(
+      personalFmMode: Boolean,
+      remoteMode: Boolean,
+      togetherRoomMode: Boolean,
+      playbackState: Int,
+      fmRefillInFlight: Boolean,
+      hasPendingResolve: Boolean = false,
+    ): Boolean =
+      personalFmMode &&
+        !remoteMode &&
+        !togetherRoomMode &&
+        playbackState == Player.STATE_ENDED &&
+        !fmRefillInFlight &&
+        !hasPendingResolve
+
+    internal fun shouldAcceptPendingResolveCallback(
+      callbackToken: Long,
+      currentToken: Long,
+      callbackTargetMatches: Boolean,
+    ): Boolean = callbackToken == currentToken && callbackTargetMatches
+
+    internal fun shouldClearDeferredOnTerminalPlayerError(
+      recoveryInFlight: Boolean,
+      remoteMode: Boolean,
+      playWhenReady: Boolean,
+    ): Boolean = !recoveryInFlight && (remoteMode || !playWhenReady)
+
+    internal fun isNotificationPlaybackActive(
+      remoteMode: Boolean,
+      remoteIsPlaying: Boolean,
+      isPlaying: Boolean,
+      playWhenReady: Boolean,
+      pendingPreloadOnly: Boolean?,
+      recoveryInFlight: Boolean,
+      deferredPlayPending: Boolean,
+      fmRefillInFlight: Boolean,
+    ): Boolean {
+      if (remoteMode) return remoteIsPlaying
+      if (pendingPreloadOnly != null) return !pendingPreloadOnly
+      return isPlaying || (recoveryInFlight && playWhenReady) || deferredPlayPending || fmRefillInFlight
+    }
+
     internal fun shouldPauseForBecomingNoisy(
       enabled: Boolean,
       receiverMatches: Boolean,
@@ -795,17 +1109,18 @@ class PlaybackManager private constructor(
       pendingPreloadOnly: Boolean?,
       recovering: Boolean = false,
       fmRefillPending: Boolean = false,
+      deferredPlayPending: Boolean = false,
     ): Boolean {
       if (!enabled || !receiverMatches) return false
-      // 音源仍在解析时，播放器可能尚未进入缓冲态，仍需阻止解析完成后自动播放。
-      if (pendingPreloadOnly == false) return true
+      // 音源仍在解析、FM 正在续池（含暂停态手动下一首）或正等待前台服务挂接起播时，
+      // 播放器可能尚未进入 playWhenReady，仍需阻止完成后自动外放。
+      if (pendingPreloadOnly == false || fmRefillPending || deferredPlayPending) return true
       return hasPlayer &&
         playWhenReady &&
         (
           playbackState == Player.STATE_READY ||
             playbackState == Player.STATE_BUFFERING ||
-            recovering ||
-            fmRefillPending
+            recovering
         )
     }
 
@@ -1027,10 +1342,27 @@ class PlaybackManager private constructor(
 
   @Synchronized
   private fun attachServiceInternal(playbackService: PlaybackService) {
+    cancelPendingForegroundDetach()
     service = playbackService
     serviceStarted = true
+    foregroundActive = true
+    serviceStartRequestedAtMs = 0L
     eventLog.record("service attach")
     ensureInitialized()
+    val deferred =
+      deferredPlayback.consumeOnServiceAttach(
+        currentGeneration = currentPlaybackGeneration,
+        currentTrackKey = currentMetadata.trackKey(),
+        currentSource = currentSource,
+        currentResolveToken = resolveTokenCounter.get(),
+        remoteMode = remoteMode,
+        togetherRoomMode = togetherRoomMode,
+      )
+    if (deferred != null) {
+      eventLog.record("play resumed after fgs attach reason=${deferred.reason}")
+      resumePlaybackInternal()
+      emitPlaybackState(true)
+    }
     updateNotification()
   }
 
@@ -1041,8 +1373,12 @@ class PlaybackManager private constructor(
   @Synchronized
   private fun detachServiceInternal(playbackService: PlaybackService) {
     if (service === playbackService) {
+      cancelPendingForegroundDetach()
+      deferredPlayback.cancel()
       service = null
       serviceStarted = false
+      foregroundActive = false
+      serviceStartRequestedAtMs = 0L
       eventLog.record("service detach")
     }
   }
@@ -1099,7 +1435,7 @@ class PlaybackManager private constructor(
   ): JSObject {
     Log.d(TAG, "load: url=${sanitizeUrlForLog(url)} positionMs=$positionMs autoPlay=$autoPlay")
     ensureInitialized()
-    ensureServiceRunning()
+    if (!autoPlay) ensureServiceRunning()
 
     remoteMode = false
     currentSource = url ?: ""
@@ -1132,12 +1468,19 @@ class PlaybackManager private constructor(
     updateLastKnownPosition(0L)
     pendingResolveTarget = null
     resolveTokenCounter.incrementAndGet()
+    fmRefillState.reset()
     resetRecoveryState()
     pendingHistorySongId = 0L
     cancelSongCacheDownload()
 
     val p = player ?: return buildState()
+    clearDeferredPlaybackStart()
     currentPlaybackGeneration = playbackGenerationCounter.incrementAndGet()
+    val startAction = if (autoPlay) prepareForegroundForPlaybackStart() else null
+    if (!autoPlay || startAction != PlaybackStartAction.PLAY_NOW) {
+      // 换源可能继承旧的 playWhenReady=true，先置 false 避免 prepare() 在 FGS 就绪前提前申请音频焦点
+      p.playWhenReady = false
+    }
     p.setMediaItem(buildMediaItem(currentSource, currentMetadata, currentPlaybackGeneration))
     p.prepare()
     durationCalibratedForSource = ""
@@ -1145,7 +1488,11 @@ class PlaybackManager private constructor(
       p.seekTo(positionMs)
       beginPendingSeek(positionMs)
     }
-    p.playWhenReady = autoPlay
+    when (startAction) {
+      PlaybackStartAction.PLAY_NOW -> p.playWhenReady = true
+      PlaybackStartAction.DEFER_UNTIL_SERVICE_ATTACH -> deferPlaybackStartUntilServiceAttach("load")
+      PlaybackStartAction.ABORT_BLOCKED, null -> p.playWhenReady = false
+    }
     updateNotification()
     emitPlaybackState(true)
     return buildState()
@@ -1156,7 +1503,6 @@ class PlaybackManager private constructor(
   @Synchronized
   private fun playInternal(): JSObject {
     ensureInitialized()
-    ensureServiceRunning()
     resumePlaybackInternal()
     updateNotification()
     emitPlaybackState(true)
@@ -1169,6 +1515,8 @@ class PlaybackManager private constructor(
   private fun pauseInternal(): JSObject {
     ensureInitialized()
     eventLog.record("pauseInternal")
+    clearDeferredPlaybackStart()
+    fmRefillState.cancelOnPause()
     // 异步解析期间用户点暂停：实时改写待落盘解析任务的播放意图，避免解析完成后自动开播
     pendingResolveTarget?.preloadOnly = true
     player?.pause()
@@ -1182,8 +1530,10 @@ class PlaybackManager private constructor(
   @Synchronized
   private fun stopInternal(): JSObject {
     ensureInitialized()
+    clearDeferredPlaybackStart()
     pendingResolveTarget = null
     resolveTokenCounter.incrementAndGet()
+    fmRefillState.reset()
     cancelPendingRecovery()
     cancelSongCacheDownload()
     player?.pause()
@@ -1191,6 +1541,7 @@ class PlaybackManager private constructor(
     clearPendingSeek()
     updateLastKnownPosition(0L)
     stopProgressUpdates()
+    updateNotification()
     emitPlaybackState(true)
     return buildState()
   }
@@ -1259,6 +1610,7 @@ class PlaybackManager private constructor(
       val playback = Intent(appContext, PlaybackService::class.java)
       appContext.stopService(playback)
       serviceStarted = false
+      serviceStartRequestedAtMs = 0L
     } catch (e: Exception) {
       Log.w(TAG, "shutdownAll stop playback service failed", e)
     }
@@ -1281,8 +1633,8 @@ class PlaybackManager private constructor(
     liked = false
     carLyricState.clear()
     personalFmMode = false
-    fmRefillGuard = false
-    fmRefillGeneration++
+    fmRefillState.reset()
+    clearDeferredPlaybackStart()
     remoteMode = false
     remoteIsPlaying = false
     updateRemoteWakeLock()
@@ -1328,10 +1680,29 @@ class PlaybackManager private constructor(
     val p = player
     if (p != null) {
       if (p.currentMediaItem == null || currentSource.isEmpty() || p.playbackState == Player.STATE_IDLE) {
-        val wasPlaying = p.playWhenReady
+        val wantsPlay =
+          shouldPreservePlayIntentOnIdleSeek(
+            playWhenReady = p.playWhenReady,
+            pending = deferredPlayback.pending,
+            currentGeneration = currentPlaybackGeneration,
+            currentTrackKey = currentMetadata.trackKey(),
+            currentSource = currentSource,
+            currentResolveToken = resolveTokenCounter.get(),
+            remoteMode = remoteMode,
+            togetherRoomMode = togetherRoomMode,
+          )
+        clearDeferredPlaybackStart()
+        val startAction = if (wantsPlay) prepareForegroundForPlaybackStart() else null
+        if (!wantsPlay || startAction != PlaybackStartAction.PLAY_NOW) {
+          p.pause()
+        }
         p.setMediaItem(buildMediaItem(currentSource, currentMetadata, ensureActivePlaybackGeneration()), safePositionMs)
         p.prepare()
-        p.playWhenReady = wasPlaying
+        when (startAction) {
+          PlaybackStartAction.PLAY_NOW -> p.playWhenReady = true
+          PlaybackStartAction.DEFER_UNTIL_SERVICE_ATTACH -> deferPlaybackStartUntilServiceAttach("seek")
+          PlaybackStartAction.ABORT_BLOCKED, null -> p.playWhenReady = false
+        }
       } else {
         p.seekTo(safePositionMs)
       }
@@ -1370,6 +1741,12 @@ class PlaybackManager private constructor(
   @Synchronized
   private fun updateMetadataInternal(metadata: TrackMetadata?) {
     val next = metadata ?: TrackMetadata()
+    if (isStaleMetadataGeneration(next.playbackGeneration, currentPlaybackGeneration)) {
+      eventLog.record(
+        "updateMetadata stale gen=${next.playbackGeneration} cur=$currentPlaybackGeneration songId=${next.songId}",
+      )
+      return
+    }
     val nextLiked = next.canLike && next.liked
     next.liked = nextLiked
     // 仅曲目真正切换时作废歌词时间轴：标题/歌手被前端后补（详情、封面兜底）也会改 identity，
@@ -1435,13 +1812,15 @@ class PlaybackManager private constructor(
     canSkipPrevious = canSkipPreviousState
     personalFmMode = personalFmModeState
     if (!personalFmModeState) {
-      fmRefillGuard = false
-      fmRefillGeneration++
+      fmRefillState.reset()
     }
     controllerEnabled = controllerEnabledState
     desktopLyricButtonEnabled = desktopLyricButtonEnabledState
     desktopLyricEnabled = desktopLyricEnabledState
-    if (togetherRoomMode != togetherRoomModeState) cancelPendingRecovery()
+    if (togetherRoomMode != togetherRoomModeState) {
+      clearDeferredPlaybackStart()
+      cancelPendingRecovery()
+    }
     togetherRoomMode = togetherRoomModeState
 
     playbackQueue.replace(
@@ -1570,6 +1949,7 @@ class PlaybackManager private constructor(
         .build(),
       !allowMixWithOthers,
     )
+    eventLog.record("audioFocus allowMix=$allow")
   }
 
   fun setPauseOnDeviceSwitch(enabled: Boolean) = onPlaybackThread { setPauseOnDeviceSwitchInternal(enabled) }
@@ -1661,6 +2041,7 @@ class PlaybackManager private constructor(
       } else if (recoveryInFlight) {
         cancelPendingRecovery()
         emitPlaybackState(true)
+        updateNotification()
       }
     }
     prefetchUpcomingUrls()
@@ -1685,6 +2066,7 @@ class PlaybackManager private constructor(
         if (policy.recoveryGen != null && !canContinueAdvance(policy.recoveryGen)) {
           recoveryInFlight = false
           emitPlaybackState(true)
+          updateNotification()
           return
         }
         val track = if (matchedIndex >= 0) playbackQueue.trackAt(matchedIndex) else null
@@ -1717,6 +2099,7 @@ class PlaybackManager private constructor(
   ) {
     ensureInitialized()
     ensureServiceRunning()
+    clearDeferredPlaybackStart()
     cancelPendingRecovery()
     remoteMode = true
     remoteIsPlaying = playing
@@ -1733,6 +2116,20 @@ class PlaybackManager private constructor(
     if (remoteMode) return remoteIsPlaying
     if (!onPlaybackLooper()) return cachedIsPlaying
     return player?.isPlaying == true
+  }
+
+  private fun isNotificationPlaybackActiveNow(): Boolean {
+    val p = player
+    return isNotificationPlaybackActive(
+      remoteMode = remoteMode,
+      remoteIsPlaying = remoteIsPlaying,
+      isPlaying = isEffectivelyPlaying(),
+      playWhenReady = p?.playWhenReady == true,
+      pendingPreloadOnly = pendingResolveTarget?.preloadOnly,
+      recoveryInFlight = recoveryInFlight,
+      deferredPlayPending = deferredPlayback.isPending(),
+      fmRefillInFlight = fmRefillState.inFlight,
+    )
   }
 
   /**
@@ -1866,6 +2263,7 @@ class PlaybackManager private constructor(
     state.put("positionMs", getPositionMs())
     state.put("volume", p?.volume ?: 1f)
     state.put("playbackRate", p?.playbackParameters?.speed ?: 1f)
+    state.put("playbackGeneration", currentPlaybackGeneration)
     state.put("errorCode", 0)
     return state
   }
@@ -1986,15 +2384,8 @@ class PlaybackManager private constructor(
           val playing = if (remoteMode) remoteIsPlaying else player?.isPlaying == true
           emitCustomAction(if (playing) "pause" else "play", null, null, null, null, true, null)
         } else {
-          val p = player ?: return
-          val pending = pendingResolveTarget
-          val effectivelyActive =
-            if (pending != null) {
-              !pending.preloadOnly
-            } else {
-              p.isPlaying || (recoveryInFlight && p.playWhenReady)
-            }
-          if (effectivelyActive) pauseInternal() else playInternal()
+          if (player == null) return
+          if (isNotificationPlaybackActiveNow()) pauseInternal() else playInternal()
         }
       }
       PlaybackConstants.ACTION_NEXT -> {
@@ -2322,8 +2713,20 @@ class PlaybackManager private constructor(
               "state=${playerStateName(player?.playbackState ?: Player.STATE_IDLE)} " +
               "suppress=${PlaybackEventLog.playbackSuppressionReasonName(suppressionReason)}",
           )
-          // 界面暂停、通知栏/耳机暂停、音频焦点丢失均会经过此回调，立即作废在途恢复并保留可接续的过期刷新上下文
-          if (!playWhenReady) cancelPendingRecovery(fromPause = true)
+          // 界面暂停、通知栏/耳机暂停、音频焦点丢失均会经过此回调，立即作废在途恢复与普通 FM 续池并保留可接续的过期刷新上下文；
+          // 永久失焦/拔耳机/远端暂停等非内部等待 FGS 原因还需撤销在途普通解析任务的自动起播意图
+          if (!playWhenReady) {
+            fmRefillState.cancelOnPause()
+            cancelPendingRecovery(fromPause = true)
+            if (shouldCancelPendingResolveOnPlayWhenReadyFalse(reason)) {
+              clearDeferredPlaybackStart()
+              pendingResolveTarget?.preloadOnly = true
+            }
+          } else if (player?.playbackState == Player.STATE_IDLE) {
+            resumeInterruptedExpireRecoveryIfNeeded(requestPlayWhenReady = false)
+          }
+          // 临时失焦转永久失焦时 isPlaying 可能原本已是 false，此处主动刷新通知与 FGS 宽限期调度
+          updateNotification()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -2331,6 +2734,9 @@ class PlaybackManager private constructor(
             trackStartedPlaying = true
             recoveryInFlight = false
             pausedExpireRecovery = null
+            if (urlExpireRetried && urlExpireRecoveredAtMs == 0L) {
+              urlExpireRecoveredAtMs = SystemClock.elapsedRealtime()
+            }
             startProgressUpdates()
             // 预载曲目首次出声：通知前端补记播放历史（所有起播入口都汇合于此）
             val pendingSongId = pendingHistorySongId
@@ -2384,7 +2790,10 @@ class PlaybackManager private constructor(
               "pwr=${newPlayer.playWhenReady} rec=$recoveryInFlight",
           )
           if (recoveryInFlight) return
-          if (remoteMode || !newPlayer.playWhenReady) {
+          if (shouldClearDeferredOnTerminalPlayerError(recoveryInFlight, remoteMode, newPlayer.playWhenReady)) {
+            // 等待 FGS 挂接期间以 playWhenReady=false prepare() 发生终局错误时，同步取消延迟起播，
+            // 防止随后 Service 挂接后仍消费旧起播意图重试失效流
+            clearDeferredPlaybackStart()
             emitError(error.errorCode, error.message)
             updateNotification()
             return
@@ -2439,7 +2848,7 @@ class PlaybackManager private constructor(
             emitCustomAction("play", null, null, null, null, true, null)
             return
           }
-          runOnPlaybackThread { resumePlaybackInternal() }
+          runOnPlaybackThread { playInternal() }
         }
 
         override fun pause() {
@@ -2448,15 +2857,34 @@ class PlaybackManager private constructor(
             emitCustomAction("pause", null, null, null, null, true, null)
             return
           }
-          pendingResolveTarget?.preloadOnly = true
-          super.pause()
+          runOnPlaybackThread {
+            clearDeferredPlaybackStart()
+            fmRefillState.cancelOnPause()
+            pendingResolveTarget?.preloadOnly = true
+            player?.pause()
+            updateNotification()
+          }
+        }
+
+        override fun setPlayWhenReady(playWhenReady: Boolean) {
+          if (playWhenReady) {
+            play()
+          } else {
+            pause()
+          }
         }
 
         override fun stop() {
-          pendingResolveTarget = null
-          resolveTokenCounter.incrementAndGet()
-          cancelPendingRecovery()
-          super.stop()
+          runOnPlaybackThread {
+            clearDeferredPlaybackStart()
+            pendingResolveTarget = null
+            resolveTokenCounter.incrementAndGet()
+            fmRefillState.reset()
+            cancelPendingRecovery()
+            player?.pause()
+            player?.stop()
+            updateNotification()
+          }
         }
 
         override fun seekTo(positionMs: Long) {
@@ -2510,7 +2938,8 @@ class PlaybackManager private constructor(
                 playbackState = p?.playbackState ?: Player.STATE_IDLE,
                 pendingPreloadOnly = pendingResolveTarget?.preloadOnly,
                 recovering = recoveryInFlight,
-                fmRefillPending = fmRefillGuard,
+                fmRefillPending = fmRefillState.inFlight,
+                deferredPlayPending = deferredPlayback.isPending(),
               )
             eventLog.record("becomingNoisy enabled=$pauseOnDeviceSwitch pause=$shouldPause")
             if (shouldPause) pauseInternal()
@@ -2572,10 +3001,85 @@ class PlaybackManager private constructor(
     return null
   }
 
-  private fun ensureServiceRunning() {
-    if (serviceStarted && service != null) return
+  private fun ensureServiceRunning(): Boolean {
+    if (serviceStarted && service != null) return true
+    val now = SystemClock.elapsedRealtime()
+    if (serviceStartRequestedAtMs > 0L && now - serviceStartRequestedAtMs < FGS_START_DEDUPE_MS) {
+      return true
+    }
     val intent = Intent(appContext, PlaybackService::class.java)
-    ContextCompat.startForegroundService(appContext, intent)
+    return try {
+      ContextCompat.startForegroundService(appContext, intent)
+      serviceStartRequestedAtMs = now
+      true
+    } catch (error: IllegalStateException) {
+      if (!isForegroundServiceStartNotAllowed(error)) throw error
+      serviceStartRequestedAtMs = 0L
+      Log.w(TAG, "Failed to start foreground playback service from background", error)
+      eventLog.record("fgs startService blocked")
+      false
+    } catch (error: SecurityException) {
+      serviceStartRequestedAtMs = 0L
+      Log.w(TAG, "Failed to start foreground playback service", error)
+      false
+    }
+  }
+
+  /**
+   * 播放/恢复前先确保前台服务就位（Android 15+ 后台无活动 FGS 时申请音频焦点可能直接失败）。
+   * 区分三种状态：已就绪（READY）、正在异步启动 Service（STARTING）、系统拒绝启动（BLOCKED）。
+   */
+  private fun ensureForegroundForPlayback(): ForegroundStartStatus {
+    val activeService = service
+    if (activeService != null) {
+      cancelPendingForegroundDetach()
+      if (foregroundActive) return ForegroundStartStatus.READY
+      return try {
+        activeService.startForeground(PlaybackConstants.NOTIFICATION_ID, buildNotification())
+        foregroundActive = true
+        eventLog.record("fgs restored before play")
+        ForegroundStartStatus.READY
+      } catch (error: SecurityException) {
+        Log.w(TAG, "Failed to restore foreground service before playback", error)
+        ForegroundStartStatus.BLOCKED
+      } catch (error: IllegalStateException) {
+        if (!isForegroundServiceStartNotAllowed(error)) throw error
+        Log.w(TAG, "Failed to restore foreground service before playback from background", error)
+        foregroundActive = false
+        eventLog.record("fgs startForeground blocked before play")
+        ForegroundStartStatus.BLOCKED
+      }
+    }
+    return if (ensureServiceRunning()) ForegroundStartStatus.STARTING else ForegroundStartStatus.BLOCKED
+  }
+
+  private fun prepareForegroundForPlaybackStart(): PlaybackStartAction =
+    resolvePlaybackStartAction(
+      foregroundStatus = ensureForegroundForPlayback(),
+      appInForeground = appInForeground,
+      allowMixWithOthers = allowMixWithOthers,
+    )
+
+  /**
+   * 后台且 Service 尚未挂接时暂存起播意图并立即返回（绝不阻塞等待 Service 创建，避免主线程广播接收器死锁）；
+   * 待 PlaybackService.onCreate 完成 startForeground 并回attachServiceInternal 后再按代际校验续播。
+   */
+  private fun deferPlaybackStartUntilServiceAttach(reason: String) {
+    deferredPlayback.defer(
+      PendingDeferredPlayback(
+        reason = reason,
+        playbackGeneration = currentPlaybackGeneration,
+        trackKey = currentMetadata.trackKey(),
+        source = currentSource,
+        resolveToken = resolveTokenCounter.get(),
+        togetherRoomMode = togetherRoomMode,
+      ),
+    )
+    eventLog.record("play deferred waiting fgs reason=$reason")
+  }
+
+  private fun clearDeferredPlaybackStart() {
+    deferredPlayback.cancel()
   }
 
   private fun ensureActivePlaybackGeneration(): Long {
@@ -2717,6 +3221,13 @@ class PlaybackManager private constructor(
     recoveryGen: Long? = null,
   ) = resolveAndPlayAsync(next, AdvancePolicy(source, forward, remainAttempts, recoveryGen), preloadOnly = false)
 
+  private fun invalidatePendingResolveTarget() {
+    if (pendingResolveTarget != null) {
+      pendingResolveTarget = null
+      resolveTokenCounter.incrementAndGet()
+    }
+  }
+
   private fun resolveAndPlayAsync(
     next: PlaybackQueue.Track?,
     policy: AdvancePolicy,
@@ -2727,7 +3238,7 @@ class PlaybackManager private constructor(
     val remainAttempts = policy.remainAttempts
     val recoveryGen = policy.recoveryGen
     if (next == null) {
-      pendingResolveTarget = null
+      invalidatePendingResolveTarget()
       if (forward && personalFmMode) {
         requestFmRefill(source, recoveryGen)
       } else if (recoveryGen != null) {
@@ -2742,7 +3253,7 @@ class PlaybackManager private constructor(
     }
     // 失败兜底绕回原曲时直接终止，避免单曲队列反复装载同一失效地址
     if (recoveryGen != null && isFailedTrack(next)) {
-      pendingResolveTarget = null
+      invalidatePendingResolveTarget()
       stopAndEmitResolveFailure()
       return
     }
@@ -2756,7 +3267,7 @@ class PlaybackManager private constructor(
       return
     }
     if (remainAttempts <= 0) {
-      pendingResolveTarget = null
+      invalidatePendingResolveTarget()
       stopAndEmitResolveFailure()
       return
     }
@@ -2773,13 +3284,23 @@ class PlaybackManager private constructor(
         preloadOnly = preloadOnly,
       )
     pendingResolveTarget = pending
+    updateNotification()
     urlResolver.submitResolve(target) { url ->
       playbackHandler.post {
-        if (myToken != resolveTokenCounter.get()) return@post
+        if (
+          !shouldAcceptPendingResolveCallback(
+            callbackToken = myToken,
+            currentToken = resolveTokenCounter.get(),
+            callbackTargetMatches = pendingResolveTarget === pending,
+          )
+        ) {
+          return@post
+        }
         val livePreloadOnly = pending.preloadOnly
-        if (pendingResolveTarget === pending) pendingResolveTarget = null
+        pendingResolveTarget = null
         if (recoveryGen != null && !canContinueAdvance(recoveryGen)) {
           recoveryInFlight = false
+          updateNotification()
           return@post
         }
         if (url != null) {
@@ -2811,6 +3332,8 @@ class PlaybackManager private constructor(
 
   /** 解析重试耗尽的终局：暂停播放并经 error 事件上抛，JS 仅做 UI 提示。 */
   private fun stopAndEmitResolveFailure() {
+    clearDeferredPlaybackStart()
+    fmRefillState.onFailure()
     cancelPendingRecovery()
     eventLog.record("resolveExhausted pause")
     Log.w(TAG, "resolve exhausted, stop playback")
@@ -2889,8 +3412,7 @@ class PlaybackManager private constructor(
     if (track == null || !track.playable()) return
     pendingResolveTarget = null
     resolveTokenCounter.incrementAndGet()
-    fmRefillGuard = false
-    fmRefillGeneration++
+    fmRefillState.reset()
     bufferingRecoveries = 0
     bufferingRecoveryAnchorMs = -1L
     stallErrorEmitted = false
@@ -2933,8 +3455,7 @@ class PlaybackManager private constructor(
     if (track == null || !track.playable()) return
     pendingResolveTarget = null
     resolveTokenCounter.incrementAndGet()
-    fmRefillGuard = false
-    fmRefillGeneration++
+    fmRefillState.reset()
     // 新曲开播：旧缓冲计数与僵死自救标记作废，看门狗由后续 READY/BUFFERING 状态重建
     bufferingRecoveries = 0
     bufferingRecoveryAnchorMs = -1L
@@ -2994,6 +3515,7 @@ class PlaybackManager private constructor(
   ) {
     ensureInitialized()
     ensureServiceRunning()
+    clearDeferredPlaybackStart()
     cancelPendingRecovery()
     val targetIndex = resolvePlayIndexTarget(playbackQueue, personalFmMode, index)
     Log.d(TAG, "playIndexAt index=$index target=$targetIndex positionMs=$positionMs fm=$personalFmMode preload=$preloadOnly")
@@ -3004,6 +3526,7 @@ class PlaybackManager private constructor(
       // 越界必须上抛 error：插件调用仍会正常 resolve，JS 只能靠该事件复位 trackLoading
       Log.w(TAG, "playIndexAt out of bounds: index=$targetIndex size=${playbackQueue.size()}")
       emitError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "playIndex out of bounds: $targetIndex")
+      updateNotification()
       return
     }
     // 锚定游标到目标曲目（FM 重载时 targetIndex 已是对齐后的当前游标，新 FM 队列则锚定 0）
@@ -3028,23 +3551,34 @@ class PlaybackManager private constructor(
         preloadOnly = preloadOnly,
       )
     pendingResolveTarget = pending
+    updateNotification()
     urlResolver.submitResolve(track) { url ->
       playbackHandler.post {
-        if (myToken != resolveTokenCounter.get()) return@post
+        if (
+          !shouldAcceptPendingResolveCallback(
+            callbackToken = myToken,
+            currentToken = resolveTokenCounter.get(),
+            callbackTargetMatches = pendingResolveTarget === pending,
+          )
+        ) {
+          return@post
+        }
         val livePreloadOnly = pending.preloadOnly
-        if (pendingResolveTarget === pending) pendingResolveTarget = null
+        pendingResolveTarget = null
         if (url == null) {
           // 预载解析失败不跳曲：跳曲链路会直接开播，违背用户关闭自动播放的意图；
           // 保持空播放器并上抛 error 让前端回 idle，用户主动点播放时再走正常点播兜底
           if (livePreloadOnly) {
             Log.w(TAG, "preload resolve failed, keep player empty: index=$targetIndex")
             emitError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "preload resolve failed: index=$targetIndex")
+            updateNotification()
             return@post
           }
           // 房间歌曲不可播放时暂停并提示，不自动向对方切歌
           if (togetherRoomMode) {
             Log.w(TAG, "room track resolve failed: index=$targetIndex")
             emitError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, "room track resolve failed: index=$targetIndex")
+            updateNotification()
             return@post
           }
           // 点击曲目解析失败：跳下一首（复用既有跳曲链路，重试 4 次）
@@ -3073,39 +3607,53 @@ class PlaybackManager private constructor(
     source: String,
     recoveryGen: Long? = null,
   ) {
-    if (fmRefillGuard) {
-      Log.w(TAG, "fm refill guarded, give up")
-      stopAndEmitResolveFailure()
-      return
-    }
-    fmRefillGuard = true
+    val refillGen =
+      when (val result = fmRefillState.tryStart()) {
+        is FmRefillStartResult.Started -> result.generation
+        FmRefillStartResult.AlreadyInFlight -> {
+          Log.d(TAG, "fm refill already in flight, skip duplicate request source=$source")
+          updateNotification()
+          return
+        }
+        FmRefillStartResult.Guarded -> {
+          Log.w(TAG, "fm refill guarded, give up")
+          stopAndEmitResolveFailure()
+          return
+        }
+      }
     Log.d(TAG, "fm refill start, source=$source")
+    updateNotification()
     val tokenSnapshot = resolveTokenCounter.get()
-    val refillGen = ++fmRefillGeneration
     val exclude = playbackQueue.songIdSnapshot() + fmPlayedSongIds
     val baseUrlSnapshot = apiBaseUrl
     val cookieSnapshot = cookie
     networkExecutor.execute {
-      val fetched = fmFetcher.fetch(baseUrlSnapshot, cookieSnapshot, exclude)
+      val fetched =
+        try {
+          fmFetcher.fetch(baseUrlSnapshot, cookieSnapshot, exclude)
+        } catch (e: Exception) {
+          Log.w(TAG, "fm refill fetch exception", e)
+          emptyList()
+        }
       playbackHandler.post {
         val stale =
           shouldAbortFmRefill(
             refillGen = refillGen,
-            currentRefillGen = fmRefillGeneration,
+            currentRefillGen = fmRefillState.generation,
             personalFmMode = personalFmMode,
             recoveryGen = recoveryGen,
             tokenMatches = tokenSnapshot == resolveTokenCounter.get(),
             canContinueRecoveryAdvance = recoveryGen == null || canContinueAdvance(recoveryGen),
           )
         if (stale) {
-          if (refillGen == fmRefillGeneration) {
-            fmRefillGuard = false
-          }
+          fmRefillState.completeStale(refillGen)
           if (recoveryGen != null && recoveryGen == recoveryGeneration) {
             recoveryInFlight = false
           }
+          updateNotification()
           return@post
         }
+        fmRefillState.completeResult(refillGen)
         if (fetched.isEmpty()) {
           Log.w(TAG, "fm refill empty or failed")
           stopAndEmitResolveFailure()
@@ -3188,6 +3736,7 @@ class PlaybackManager private constructor(
     nativeRecoveryAttempts = 0
     urlExpireRetried = false
     urlExpireRetriedTrackKey = ""
+    urlExpireRecoveredAtMs = 0L
     inFlightExpireRecovery = null
     pausedExpireRecovery = null
   }
@@ -3208,42 +3757,54 @@ class PlaybackManager private constructor(
     recoveryInFlight = false
   }
 
-  /** 恢复播放入口：优先接续被暂停打断的过期刷新，避免在 STATE_IDLE 上裸调 play() 空转。 */
+  /** 恢复播放入口：先确保 FGS 就位，再优先接续被暂停打断的过期刷新，避免在 STATE_IDLE 上裸调 play() 空转。 */
   private fun resumePlaybackInternal() {
-    // 异步解析期间用户点播放：实时取消 preloadOnly，避免解析完成后被旧闭包反杀成暂停
-    pendingResolveTarget?.preloadOnly = false
     val p = player ?: return
-    val interrupted = pausedExpireRecovery
-    if (interrupted != null &&
-      interrupted.trackKey == currentMetadata.trackKey() &&
-      interrupted.expiredUrl == currentSource &&
-      !remoteMode &&
-      !togetherRoomMode
-    ) {
-      pausedExpireRecovery = null
-      // STATE_IDLE 下 play() 不会出声，仅先把 playWhenReady 置 true 以满足恢复回调的播放意图判定
+    when (prepareForegroundForPlaybackStart()) {
+      PlaybackStartAction.DEFER_UNTIL_SERVICE_ATTACH -> {
+        pendingResolveTarget?.preloadOnly = false
+        deferPlaybackStartUntilServiceAttach("resume")
+        return
+      }
+      PlaybackStartAction.ABORT_BLOCKED -> {
+        clearDeferredPlaybackStart()
+        return
+      }
+      PlaybackStartAction.PLAY_NOW -> clearDeferredPlaybackStart()
+    }
+    // 异步解析期间用户点播放：实时取消 preloadOnly 并等待该解析回调落盘起播，避免重复推进跳过正在解析的曲目
+    val activePending = pendingResolveTarget
+    if (activePending != null) {
+      activePending.preloadOnly = false
+      return
+    }
+    if (resumeInterruptedExpireRecoveryIfNeeded(requestPlayWhenReady = true)) return
+    if (recoveryInFlight) {
+      // 恢复刷新已在途（如连续收到两次 play）：仅维持播放意图，避免重新装载已失效的 currentSource
       p.play()
-      val heldUrl = interrupted.freshUrl
-      if (!heldUrl.isNullOrEmpty()) {
-        Log.i(TAG, "resume interrupted expire recovery with held url track=${interrupted.trackKey}")
-        if (!applyRecoveredUrl(heldUrl, interrupted.positionMs)) {
-          handlePlaybackFailure(interrupted.errorCode, interrupted.errorMessage)
-        }
+      return
+    }
+    if (
+      shouldTriggerFmRefillOnResume(
+        personalFmMode = personalFmMode,
+        remoteMode = remoteMode,
+        togetherRoomMode = togetherRoomMode,
+        playbackState = p.playbackState,
+        fmRefillInFlight = fmRefillState.inFlight,
+        hasPendingResolve = pendingResolveTarget != null,
+      )
+    ) {
+      val next = playbackQueue.advanceRaw(false)
+      if (next != null) {
+        resolveAndPlayAsync(next, "resume", true, 5)
       } else {
-        Log.i(TAG, "restart interrupted expire recovery track=${interrupted.trackKey}")
-        startUrlExpireRefresh(
-          interrupted.trackKey,
-          interrupted.track,
-          interrupted.expiredUrl,
-          interrupted.expireCode,
-          interrupted.positionMs,
-          interrupted.errorCode,
-          interrupted.errorMessage,
-        )
+        // 用户显式点击播放：允许解锁上次空/失败续池留下的自动护栏重试一次
+        if (!fmRefillState.inFlight) fmRefillState.reset()
+        requestFmRefill("resume")
       }
       return
     }
-    if (p.playbackState == Player.STATE_IDLE && currentSource.isNotEmpty()) {
+    if (shouldRebuildIdlePlayerOnResume(p.playbackState, currentSource, recoveryInFlight)) {
       // 其它原因取消恢复后停留在 STATE_IDLE：ExoPlayer 必须重新 prepare 才能起播
       try {
         p.setMediaItem(buildMediaItem(currentSource, currentMetadata, ensureActivePlaybackGeneration()), max(0L, p.currentPosition))
@@ -3253,6 +3814,43 @@ class PlaybackManager private constructor(
       }
     }
     p.play()
+  }
+
+  private fun resumeInterruptedExpireRecoveryIfNeeded(requestPlayWhenReady: Boolean): Boolean {
+    val p = player ?: return false
+    val interrupted = pausedExpireRecovery ?: return false
+    if (interrupted.trackKey != currentMetadata.trackKey() ||
+      interrupted.expiredUrl != currentSource ||
+      remoteMode ||
+      togetherRoomMode
+    ) {
+      return false
+    }
+    // 先清上下文再驱动播放，防止 p.play() 触发 onPlayWhenReadyChanged 重入
+    pausedExpireRecovery = null
+    if (requestPlayWhenReady) {
+      // STATE_IDLE 下 play() 不会出声，仅先把 playWhenReady 置 true 以满足恢复回调的播放意图判定
+      p.play()
+    }
+    val heldUrl = interrupted.freshUrl
+    if (!heldUrl.isNullOrEmpty()) {
+      Log.i(TAG, "resume interrupted expire recovery with held url track=${interrupted.trackKey}")
+      if (!applyRecoveredUrl(heldUrl, interrupted.positionMs)) {
+        handlePlaybackFailure(interrupted.errorCode, interrupted.errorMessage)
+      }
+    } else {
+      Log.i(TAG, "restart interrupted expire recovery track=${interrupted.trackKey}")
+      startUrlExpireRefresh(
+        interrupted.trackKey,
+        interrupted.track,
+        interrupted.expiredUrl,
+        interrupted.expireCode,
+        interrupted.positionMs,
+        interrupted.errorCode,
+        interrupted.errorMessage,
+      )
+    }
+    return true
   }
 
   private fun canContinueRecovery(
@@ -3309,7 +3907,14 @@ class PlaybackManager private constructor(
     message: String?,
   ) {
     if (!trackStartedPlaying || remoteMode || togetherRoomMode || player?.playWhenReady != true) {
+      clearDeferredPlaybackStart()
       recoveryInFlight = false
+      if (!remoteMode) {
+        try {
+          player?.pause()
+        } catch (_: Exception) {
+        }
+      }
       emitPlaybackState(true)
       emitError(errorCode, message)
       updateNotification()
@@ -3353,7 +3958,7 @@ class PlaybackManager private constructor(
 
   /**
    * URL 过期自愈：当 cause 链含 InvalidResponseCodeException 且 code 为 403/401/410 时，
-   * 经 urlResolver 刷新对应平台直链（每次装载最多一次，拒用原失效直链）。
+   * 经 urlResolver 刷新对应平台直链（成功恢复出声并间隔满 60s 后才允许再次刷新，防 403 死循环）。
    */
   @Synchronized
   private fun tryHandleUrlExpireRetry(error: PlaybackException): Boolean {
@@ -3362,7 +3967,14 @@ class PlaybackManager private constructor(
     val trackKey = track.trackKey()
     if (trackKey.isEmpty() || currentSource.isEmpty()) return false
     if (track.source != "netease" && track.source != "qqmusic" && track.source != "kugou") return false
-    if (urlExpireRetried && urlExpireRetriedTrackKey == trackKey) {
+    val allowRetry =
+      shouldAllowUrlExpireRetry(
+        urlExpireRetried = urlExpireRetried,
+        sameTrack = urlExpireRetriedTrackKey == trackKey,
+        recoveredAtMs = urlExpireRecoveredAtMs,
+        nowElapsedMs = SystemClock.elapsedRealtime(),
+      )
+    if (!allowRetry) {
       // 刷新得到的新链接再次被拒绝时不再落入普通网络重试，直接走失败兜底
       failedOfficialUrl = currentSource
       handlePlaybackFailure(error.errorCode, error.message)
@@ -3370,6 +3982,7 @@ class PlaybackManager private constructor(
     }
     urlExpireRetriedTrackKey = trackKey
     urlExpireRetried = true
+    urlExpireRecoveredAtMs = 0L
     startUrlExpireRefresh(
       trackKey,
       track,
@@ -3391,6 +4004,7 @@ class PlaybackManager private constructor(
     errorCode: Int,
     errorMessage: String?,
   ) {
+    urlExpireRecoveredAtMs = 0L
     recoveryInFlight = true
     val generation = ++recoveryGeneration
     val tokenSnapshot = resolveTokenCounter.get()
@@ -3477,6 +4091,11 @@ class PlaybackManager private constructor(
   ): Boolean {
     val p = player ?: return false
     val metadata = currentMetadata.copy().apply { this.url = url }
+    val wantedPlay = p.playWhenReady
+    val startAction = if (wantedPlay) prepareForegroundForPlaybackStart() else null
+    if (wantedPlay && startAction != PlaybackStartAction.PLAY_NOW) {
+      p.pause()
+    }
     try {
       clearPendingSeek()
       durationCalibratedForSource = ""
@@ -3489,6 +4108,9 @@ class PlaybackManager private constructor(
     }
     currentSource = url
     currentMetadata = metadata
+    if (startAction == PlaybackStartAction.DEFER_UNTIL_SERVICE_ATTACH) {
+      deferPlaybackStartUntilServiceAttach("urlRecovered")
+    }
     eventLog.record("urlRecovered track=${metadata.trackKey()} pos=$positionMs")
     clearDecodedAudioFormat()
     val levelSnapshot = urlResolver.currentSongLevelRaw()
@@ -3556,14 +4178,28 @@ class PlaybackManager private constructor(
     AudioCacheProvider.cancelFullDownload()
     cancelSongCacheDownload()
     releaseNextTrackPreload()
+    val startAction = prepareForegroundForPlaybackStart()
+    if (startAction == PlaybackStartAction.ABORT_BLOCKED) {
+      p.pause()
+      updateNotification()
+      emitPlaybackState(true)
+      return false
+    }
     try {
+      if (startAction == PlaybackStartAction.DEFER_UNTIL_SERVICE_ATTACH) {
+        p.pause()
+      }
       p.setMediaItem(buildMediaItem(currentSource, currentMetadata, ensureActivePlaybackGeneration()))
       p.prepare()
       if (positionMs > 0) {
         p.seekTo(positionMs)
         beginPendingSeek(positionMs)
       }
-      p.play()
+      if (startAction == PlaybackStartAction.PLAY_NOW) {
+        p.play()
+      } else {
+        deferPlaybackStartUntilServiceAttach("stuckRebuild")
+      }
     } catch (e: Exception) {
       Log.e(TAG, "stuck buffering rebuild failed", e)
       return false
@@ -3613,6 +4249,7 @@ class PlaybackManager private constructor(
     startPositionMs: Long = 0L,
   ) {
     if (player == null) return
+    clearDeferredPlaybackStart()
     val safeStartPositionMs = max(0L, startPositionMs)
     currentSource = source ?: ""
     currentMetadata = metadata?.copy() ?: TrackMetadata()
@@ -3621,9 +4258,10 @@ class PlaybackManager private constructor(
     clearPendingSeek()
     updateLastKnownPosition(safeStartPositionMs)
     durationCalibratedForSource = ""
+    val startAction = if (autoPlay) prepareForegroundForPlaybackStart() else null
     player?.let {
-      // 换源会继承旧的 playWhenReady，预载必须在 setMediaSource / prepare 前暂停。
-      if (!autoPlay) it.pause()
+      // 换源会继承旧的 playWhenReady，预载或等待/被拒 FGS 时必须在 setMediaSource / prepare 前暂停。
+      if (!autoPlay || startAction != PlaybackStartAction.PLAY_NOW) it.pause()
       // 下一曲已在 DefaultPreloadManager 预加载：仅从头起播且代际严格递增时按 URL 复用 PreloadMediaSource。
       // 不按 MediaItem.equals 匹配——封面字节在预载与起播之间可能已被 loadCoverBitmapAsync 更新
       val preloadedItem = preloadedNextItem
@@ -3659,8 +4297,12 @@ class PlaybackManager private constructor(
       if (safeStartPositionMs > 0L) {
         beginPendingSeek(safeStartPositionMs)
       }
-      // 预载场景（冷启动恢复且未开自动播放）只装载不发声
-      if (autoPlay) it.play()
+      // 预载场景（冷启动恢复且未开自动播放）只装载不发声；后台等待 FGS 挂接时暂存起播意图
+      when (startAction) {
+        PlaybackStartAction.PLAY_NOW -> it.play()
+        PlaybackStartAction.DEFER_UNTIL_SERVICE_ATTACH -> deferPlaybackStartUntilServiceAttach("startTrack")
+        PlaybackStartAction.ABORT_BLOCKED, null -> Unit
+      }
     }
     loadCoverBitmapAsync(currentMetadata.coverUrl)
     requestCarLyricTimeline(currentMetadata)
@@ -3840,45 +4482,104 @@ class PlaybackManager private constructor(
     }
   }
 
+  private fun hasActiveBackgroundWork(): Boolean =
+    hasActiveBackgroundPlaybackWork(
+      recoveryInFlight = recoveryInFlight,
+      pendingPreloadOnly = pendingResolveTarget?.preloadOnly,
+      fmRefillInFlight = fmRefillState.inFlight,
+      deferredPlayPending = deferredPlayback.isPending(),
+    )
+
   private fun updateNotification() {
     if (service == null || player == null) return
 
-    if (!remoteMode && player?.currentMediaItem == null && currentSource.isEmpty()) {
-      clearNotification()
-      return
-    }
-    if (remoteMode && currentMetadata.title.isEmpty() && currentSource.isEmpty()) {
+    val activeBackgroundWork = hasActiveBackgroundWork()
+    if (
+      shouldClearEmptyNotification(
+        remoteMode = remoteMode,
+        hasMediaItem = player?.currentMediaItem != null,
+        currentSource = currentSource,
+        remoteTitle = currentMetadata.title,
+        hasActiveBackgroundWork = activeBackgroundWork,
+      )
+    ) {
       clearNotification()
       return
     }
 
     val notification = buildNotification()
     val p = player
-    val userPaused = !remoteMode && p != null && p.playbackState == Player.STATE_READY && !p.playWhenReady
-    val remotePaused = remoteMode && !remoteIsPlaying
-    val shouldStayForeground = !userPaused && !remotePaused
+    val stayForeground =
+      shouldStayForeground(
+        remoteMode = remoteMode,
+        playbackState = p?.playbackState ?: Player.STATE_IDLE,
+        playWhenReady = p?.playWhenReady == true,
+        remoteIsPlaying = remoteIsPlaying,
+        hasActiveBackgroundWork = activeBackgroundWork,
+      )
     try {
-      if (shouldStayForeground) {
+      if (stayForeground) {
+        cancelPendingForegroundDetach()
         service?.startForeground(PlaybackConstants.NOTIFICATION_ID, notification)
+        foregroundActive = true
       } else {
-        service?.let { ServiceCompat.stopForeground(it, ServiceCompat.STOP_FOREGROUND_DETACH) }
-        if (appContext.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
-          android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-          NotificationManagerCompat.from(appContext).notify(PlaybackConstants.NOTIFICATION_ID, notification)
-        }
+        notifyIfPermitted(notification)
+        scheduleForegroundDetachIfNeeded()
       }
     } catch (error: SecurityException) {
       Log.w(TAG, "Failed to show playback notification", error)
     } catch (error: IllegalStateException) {
       if (!isForegroundServiceStartNotAllowed(error)) throw error
       Log.w(TAG, "Failed to enter foreground service from background", error)
-      if (appContext.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
-        android.content.pm.PackageManager.PERMISSION_GRANTED
-      ) {
-        NotificationManagerCompat.from(appContext).notify(PlaybackConstants.NOTIFICATION_ID, notification)
-      }
+      foregroundActive = false
+      eventLog.record("fgs startForeground blocked")
+      notifyIfPermitted(notification)
     }
+  }
+
+  private fun notifyIfPermitted(notification: Notification) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+      appContext.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+      android.content.pm.PackageManager.PERMISSION_GRANTED
+    ) {
+      return
+    }
+    NotificationManagerCompat.from(appContext).notify(PlaybackConstants.NOTIFICATION_ID, notification)
+  }
+
+  private fun cancelPendingForegroundDetach() {
+    pendingForegroundDetachRunnable?.let { runnable ->
+      playbackHandler.removeCallbacks(runnable)
+      pendingForegroundDetachRunnable = null
+    }
+  }
+
+  private fun scheduleForegroundDetachIfNeeded() {
+    if (!foregroundActive || pendingForegroundDetachRunnable != null) return
+    val runnable =
+      Runnable {
+        pendingForegroundDetachRunnable = null
+        val activeService = service ?: return@Runnable
+        val p = player ?: return@Runnable
+        val stayForeground =
+          shouldStayForeground(
+            remoteMode = remoteMode,
+            playbackState = p.playbackState,
+            playWhenReady = p.playWhenReady,
+            remoteIsPlaying = remoteIsPlaying,
+            hasActiveBackgroundWork = hasActiveBackgroundWork(),
+          )
+        if (stayForeground) return@Runnable
+        try {
+          ServiceCompat.stopForeground(activeService, ServiceCompat.STOP_FOREGROUND_DETACH)
+          foregroundActive = false
+          eventLog.record("fgs detached after pause grace")
+        } catch (error: Exception) {
+          Log.w(TAG, "Failed to detach foreground playback service after pause grace", error)
+        }
+      }
+    pendingForegroundDetachRunnable = runnable
+    playbackHandler.postDelayed(runnable, FGS_DETACH_DELAY_MS)
   }
 
   private fun isForegroundServiceStartNotAllowed(error: IllegalStateException): Boolean {
@@ -3933,11 +4634,11 @@ class PlaybackManager private constructor(
     actionCount++
 
     val playPauseActionIndex = actionCount
-    val effectivelyPlaying = isEffectivelyPlaying()
+    val notificationActive = isNotificationPlaybackActiveNow()
     builder.addAction(
       buildNotificationAction(
-        if (effectivelyPlaying) ICON_GLYPH_PAUSE else ICON_GLYPH_PLAY,
-        if (effectivelyPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+        if (notificationActive) ICON_GLYPH_PAUSE else ICON_GLYPH_PLAY,
+        if (notificationActive) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
         appContext.getString(R.string.playback_notification_play_pause),
         PlaybackConstants.ACTION_TOGGLE_PLAYBACK,
       ),
@@ -4066,6 +4767,8 @@ class PlaybackManager private constructor(
   @Synchronized
   private fun clearNotification() {
     stopProgressUpdates()
+    cancelPendingForegroundDetach()
+    foregroundActive = false
     try {
       service?.let { ServiceCompat.stopForeground(it, ServiceCompat.STOP_FOREGROUND_REMOVE) }
     } catch (error: Exception) {
@@ -4699,6 +5402,9 @@ class PlaybackManager private constructor(
     var coverUrl: String = ""
     var url: String = ""
 
+    /** 前端推送元数据时携带的播放代次，用于丢弃解冻后滞后的旧曲更新 */
+    var playbackGeneration: Long = 0L
+
     /** 音源平台标识（netease / qqmusic / kugou 等），原生补词与直链解析按平台取源 */
     var source: String = ""
 
@@ -4726,6 +5432,7 @@ class PlaybackManager private constructor(
       copy.coverUrl = coverUrl
       copy.url = url
       copy.source = source
+      copy.playbackGeneration = playbackGeneration
       return copy
     }
   }

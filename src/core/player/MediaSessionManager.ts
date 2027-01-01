@@ -451,18 +451,24 @@ class MediaSessionManager {
     const media = useMediaStore();
     const track = media.track;
     if (!track) return;
+    const generation = media.playbackGeneration;
 
     try {
       await this.syncAndroidApiContext();
 
       if (media.track !== track) return;
+      if (!Object.is(media.playbackGeneration, generation)) return;
       const userStore = useUserStore();
       // 切歌事件仅携带原生队列快照，仅已登录且账号列表恢复前用它维持通知栏显示。
       const liked =
         track.source === "netease" &&
         (userStore.likedSongIds.has(track.id) ||
           (Boolean(userStore.profile) && !userStore.likedSongIdsReady && nativeLiked));
-      await bridge.android.updateMetadata({ track, liked });
+      const payload: Record<string, unknown> =
+        typeof generation === "number" && Number.isFinite(generation) && generation > 0
+          ? { track, liked, playbackGeneration: generation }
+          : { track, liked };
+      await bridge.android.updateMetadata(payload);
     } catch (error) {
       console.warn("[MediaSession] update metadata failed:", error);
     }

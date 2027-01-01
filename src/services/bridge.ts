@@ -1989,7 +1989,21 @@ const bridge = {
       if (result && typeof result === "object" && "success" in result) {
         return result as IpcResponse<LoadResult>;
       }
-      return { success: true, data: androidLoadResultFromMeta(options?.meta) };
+      const rawGeneration =
+        result && typeof result === "object" && "playbackGeneration" in result
+          ? (result as { playbackGeneration?: unknown }).playbackGeneration
+          : undefined;
+      const playbackGeneration =
+        typeof rawGeneration === "number" && Number.isFinite(rawGeneration) && rawGeneration > 0
+          ? rawGeneration
+          : undefined;
+      return {
+        success: true,
+        data: {
+          ...androidLoadResultFromMeta(options?.meta),
+          ...(playbackGeneration !== undefined ? { playbackGeneration } : {}),
+        },
+      };
     },
     play: (): Promise<IpcResponse> =>
       isAndroidPreview
