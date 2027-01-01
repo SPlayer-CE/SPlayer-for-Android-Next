@@ -99,6 +99,7 @@ class AndroidMainLyricPlugin : Plugin() {
     val width = call.getDouble("width", 0.0)?.roundToInt() ?: 0
     val height = call.getDouble("height", 0.0)?.roundToInt() ?: 0
     val bottomExclusionHeight = call.getDouble("bottomExclusionHeight", 0.0)?.roundToInt() ?: 0
+    val layoutHeight = call.getDouble("layoutHeight", 0.0)?.roundToInt() ?: 0
     val cssWidth = call.getFloat("cssWidth")
     runOnMainThread(call) {
       val view = ensureOverlayView()
@@ -112,7 +113,7 @@ class AndroidMainLyricPlugin : Plugin() {
       view.layoutParams = params
       (view.parent as? ViewGroup)?.bringChildToFront(view)
       view.bringToFront()
-      view.setViewport(left, top, width, height, bottomExclusionHeight, cssWidth)
+      view.setViewport(left, top, width, height, bottomExclusionHeight, cssWidth, layoutHeight)
       call.resolve()
     }
   }

@@ -21,6 +21,7 @@ import IconLucideCloud from "~icons/lucide/cloud";
 import IconLucideVolume2 from "~icons/lucide/volume-2";
 import IconLucideShuffle from "~icons/lucide/shuffle";
 import IconLucideRepeat from "~icons/lucide/repeat";
+import IconSpHeartMode from "~icons/sp/heart-mode";
 import IconLucideALargeSmall from "~icons/lucide/a-large-small";
 import IconLucideScaling from "~icons/lucide/scaling";
 import IconLucideWaves from "~icons/lucide/waves";
@@ -36,6 +37,7 @@ import {
   useTogetherEnabled,
 } from "@/composables/useTogetherDialog";
 import { useTogetherStore } from "@/stores/together";
+import { useHeartMode } from "@/composables/useHeartMode";
 
 const props = withDefaults(
   defineProps<{
@@ -360,6 +362,16 @@ const shuffleOn = computed({
   },
 });
 
+/** 心动模式开关（进入走推荐接口拉取队列，退出保留当前队列继续播放） */
+const { enterHeartMode } = useHeartMode();
+const heartModeOn = computed({
+  get: () => status.heartMode,
+  set: (enabled: boolean) => {
+    if (enabled) void enterHeartMode();
+    else player.exitHeartMode();
+  },
+});
+
 /** 音量按步进微调（AM 竖屏播放器快捷面板） */
 const adjustVolume = (delta: number): void => {
   const next = Math.round((status.volume + delta) * 100) / 100;
@@ -422,6 +434,13 @@ const adjustVolume = (delta: number): void => {
               <span>{{ t("player.shuffleMode.on") }}</span>
             </div>
             <SSwitch v-model="shuffleOn" class="qa-switch" :round="false" />
+          </div>
+          <div v-if="!status.fmMode" class="qa-row">
+            <div class="qa-row-label">
+              <IconSpHeartMode :size="18" class="qa-row-icon" />
+              <span>{{ t("home.quickActions.heartMode.title") }}</span>
+            </div>
+            <SSwitch v-model="heartModeOn" class="qa-switch" :round="false" />
           </div>
           <div v-if="!status.fmMode" class="qa-row">
             <div class="qa-row-label">

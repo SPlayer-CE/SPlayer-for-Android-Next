@@ -1,9 +1,18 @@
 <script setup lang="ts">
 import { AM_NAV_ITEMS, isAmNavActive } from "./amNav";
+import { useSettingsStore } from "@/stores/settings";
+import GlassLens from "@/components/layout/GlassLens.vue";
 
 const route = useRoute();
 const router = useRouter();
+const settings = useSettingsStore();
 const { t } = useI18n();
+
+/** 高级视觉效果开启时底栏使用液态玻璃透镜切换 */
+const liquidGlassEnabled = computed(() => settings.appearance.advancedEffects);
+const activePath = computed(
+  () => AM_NAV_ITEMS.find((item) => isAmNavActive(route.path, item.path))?.path ?? "/",
+);
 
 const go = (path: string): void => {
   if (route.path !== path) router.push(path);
@@ -13,19 +22,33 @@ const go = (path: string): void => {
 <template>
   <!-- 挂载到 #app 跟随整体界面缩放 -->
   <Teleport to="#app">
-    <nav class="am-bottom-nav" role="tablist" :aria-label="t('am.nav.home')" @contextmenu.prevent>
+    <nav
+      class="am-bottom-nav"
+      :class="{ 'is-liquid-glass': liquidGlassEnabled }"
+      role="tablist"
+      :aria-label="t('am.nav.home')"
+      :data-glass-host="liquidGlassEnabled ? '' : undefined"
+      @contextmenu.prevent
+    >
+      <GlassLens v-if="liquidGlassEnabled" :value="activePath" />
       <button
         v-for="item in AM_NAV_ITEMS"
         :key="item.path"
         type="button"
         role="tab"
-        :aria-selected="isAmNavActive(route.path, item.path)"
+        :aria-selected="activePath === item.path"
         class="am-bottom-nav__item"
-        :class="{ 'is-active': isAmNavActive(route.path, item.path) }"
+        :class="{ 'is-active': activePath === item.path }"
         @click="go(item.path)"
       >
+        <span
+          v-if="liquidGlassEnabled && activePath === item.path"
+          aria-hidden="true"
+          data-glass-highlight=""
+          class="am-bottom-nav__highlight"
+        />
         <component :is="item.icon" class="am-bottom-nav__icon" />
-        <span class="truncate">{{ t(item.labelKey) }}</span>
+        <span class="am-bottom-nav__label truncate">{{ t(item.labelKey) }}</span>
       </button>
     </nav>
   </Teleport>
@@ -55,6 +78,7 @@ const go = (path: string): void => {
 }
 
 .am-bottom-nav__item {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -70,19 +94,48 @@ const go = (path: string): void => {
   color: rgb(var(--s-on-surface) / 0.78);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: color 0.18s ease;
 }
 
 .am-bottom-nav__item.is-active {
   color: rgb(var(--s-primary));
 }
 
-.am-bottom-nav__item.is-active > span {
+.am-bottom-nav__item.is-active .am-bottom-nav__label {
   font-weight: 600;
 }
 
 .am-bottom-nav__icon {
+  position: relative;
+  z-index: 20;
   width: 25px;
   height: 25px;
   flex-shrink: 0;
+}
+
+.am-bottom-nav__label {
+  position: relative;
+  z-index: 20;
+}
+
+.am-bottom-nav__highlight {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background-color: rgb(var(--s-primary) / 0.12);
+  pointer-events: none;
+}
+
+/* 透镜滑行时由画布按透镜轮廓裁切着色，底部原文字退回未选中色 */
+.am-bottom-nav[data-glass-traveling] .am-bottom-nav__item.is-active {
+  color: rgb(var(--s-on-surface) / 0.78);
+}
+
+.am-bottom-nav[data-glass-moving] .am-bottom-nav__item {
+  transition: none;
+}
+
+.am-bottom-nav[data-glass-moving] .am-bottom-nav__highlight {
+  opacity: 0;
 }
 </style>

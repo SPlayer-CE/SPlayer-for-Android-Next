@@ -35,22 +35,26 @@ export const isAmMainTabPath = (path: string, query?: Record<string, unknown>): 
  * @param target - 导航项 path
  * @returns 是否激活
  */
+const isLibraryNavPath = (path: string): boolean =>
+  path.startsWith("/music-library") ||
+  path.startsWith("/playlists") ||
+  path.startsWith("/liked") ||
+  path.startsWith("/favorites") ||
+  path.startsWith("/library") ||
+  path.startsWith("/artists") ||
+  path.startsWith("/albums");
+
 export const isAmNavActive = (path: string, target: string): boolean => {
-  const inOtherTab = AM_NAV_ITEMS.some(
-    (item) => item.path !== "/" && (path === item.path || path.startsWith(`${item.path}/`)),
-  );
+  if (target === "/music-library") return isLibraryNavPath(path);
+  const inOtherTab =
+    isLibraryNavPath(path) ||
+    AM_NAV_ITEMS.some(
+      (item) =>
+        item.path !== "/" &&
+        item.path !== "/music-library" &&
+        (path === item.path || path.startsWith(`${item.path}/`)),
+    );
   if (target === "/") return path === "/" || !inOtherTab;
   if (target === "/search") return path === "/search" || path.startsWith("/search/");
-  if (target === "/music-library") {
-    return (
-      path.startsWith("/music-library") ||
-      path.startsWith("/playlists") ||
-      path.startsWith("/liked") ||
-      path.startsWith("/favorites") ||
-      path.startsWith("/library") ||
-      path.startsWith("/artists") ||
-      path.startsWith("/albums")
-    );
-  }
   return path === target || path.startsWith(`${target}/`);
 };

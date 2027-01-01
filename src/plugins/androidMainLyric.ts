@@ -22,6 +22,8 @@ export interface AndroidMainLyricPlugin {
     height: number;
     bottomExclusionHeight?: number;
     cssWidth?: number;
+    /** 激活行锚点基准高度（屏幕物理像素），0 或不传表示跟随视口 height */
+    layoutHeight?: number;
   }): Promise<void>;
   setLyrics(options: { linesJson: string }): Promise<void>;
   setConfig(options: {

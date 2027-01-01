@@ -46,6 +46,8 @@ const props = withDefaults(
     renderMode?: AndroidLyricRenderMode;
     unlockFpsLimit?: boolean;
     bottomExclusionHeightPx?: number;
+    /** kotlin 模式下底栏收起等视口高度变化时锁定激活行锚点基准高度，只延伸底部绘制范围 */
+    lockAnchorHeight?: boolean;
     visible?: boolean;
     interactive?: boolean;
     touchExclusionSelector?: string;
@@ -75,6 +77,7 @@ const props = withDefaults(
     renderMode: "legacy",
     unlockFpsLimit: undefined,
     bottomExclusionHeightPx: 0,
+    lockAnchorHeight: false,
     visible: true,
     interactive: true,
     adaptiveColor: false,
@@ -176,6 +179,27 @@ const hasBlockingOverlay = (): boolean => {
   return document.querySelector(".mobile-queue-panel, .mobile-queue-sheet") !== null;
 };
 
+let stableLayoutHeightCss = 0;
+let lockedLayoutHeightCss = 0;
+let anchorUnlockTimer = 0;
+
+watch(
+  () => props.lockAnchorHeight,
+  (lock) => {
+    window.clearTimeout(anchorUnlockTimer);
+    if (lock) {
+      lockedLayoutHeightCss = stableLayoutHeightCss;
+    } else {
+      // 展开过渡结束后交还视口高度基准，避免底栏高度动画途中锚点跳动
+      anchorUnlockTimer = window.setTimeout(() => {
+        lockedLayoutHeightCss = 0;
+        scheduleViewportSync();
+      }, 340);
+    }
+    scheduleViewportSync();
+  },
+);
+
 const syncKotlinViewport = async (): Promise<void> => {
   if (activeRenderer.value !== "kotlin") return;
   if (!props.visible || hasBlockingOverlay()) {
@@ -196,6 +220,11 @@ const syncKotlinViewport = async (): Promise<void> => {
     return;
   }
 
+  if (!lockedLayoutHeightCss && !props.lockAnchorHeight) {
+    stableLayoutHeightCss = rect.height;
+  }
+  const layoutHeightCss = lockedLayoutHeightCss || 0;
+
   await AndroidMainLyric.setViewport({
     left: Math.round(rect.left * dpr),
     top: Math.round(rect.top * dpr),
@@ -203,6 +232,7 @@ const syncKotlinViewport = async (): Promise<void> => {
     height,
     bottomExclusionHeight: Math.round(reservedHeight * dpr),
     cssWidth: rect.width,
+    layoutHeight: Math.round(layoutHeightCss * dpr),
   });
   await AndroidMainLyric.show();
 };
@@ -778,6 +808,7 @@ onBeforeUnmount(async () => {
   postMountSyncTimers = [];
   window.clearTimeout(overlayRecoverTimer);
   overlayRecoverTimer = 0;
+  window.clearTimeout(anchorUnlockTimer);
   resizeObserver?.disconnect();
   resizeObserver = null;
   interactionObserver?.disconnect();

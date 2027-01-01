@@ -786,6 +786,7 @@ class MainPlayerLyricOverlayView
     private var viewportTop = 0
     private var viewportWidth = 0
     private var viewportHeight = 0
+    private var layoutHeightPx = 0f
     private var viewportCssWidth = 0f
 
     fun setViewport(
@@ -795,11 +796,13 @@ class MainPlayerLyricOverlayView
       height: Int,
       bottomExclusionHeight: Int,
       cssWidth: Float?,
+      layoutHeight: Int = 0,
     ) {
       viewportLeft = left
       viewportTop = top
       viewportWidth = width.coerceAtLeast(0)
       viewportHeight = height.coerceAtLeast(0)
+      layoutHeightPx = layoutHeight.coerceAtLeast(0).toFloat()
       viewportCssWidth = cssWidth?.coerceAtLeast(0f) ?: 0f
       this.bottomExclusionHeightPx = bottomExclusionHeight.coerceAtLeast(0).toFloat()
       invalidateLayoutCache()
@@ -5198,8 +5201,8 @@ class MainPlayerLyricOverlayView
         return emptyList<LineLayout>() to 0f
       }
       ensureLayoutCache()
-      // 对齐 Web 引擎 containerHeight：激活行居中基于全高视口，底部排除区仅用于触摸判定
-      val effectiveHeight = viewportHeight
+      // 激活行锚点基于 layoutHeight（未指定时取全高视口），绘制裁剪仍用完整视口，底栏收起延伸底部时锚点不随之下移
+      val effectiveHeight = if (layoutHeightPx > 0f) layoutHeightPx else viewportHeight.toFloat()
       val hotSet = activeState.activeLineIndices
       val heights = lineHeightsCache
       val targetIndex = activeState.anchorIndex.coerceIn(0, lyricLines.lastIndex)

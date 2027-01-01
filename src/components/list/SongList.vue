@@ -16,6 +16,7 @@ import { formatFileSize } from "@/utils/format";
 import { isLosslessQuality, getQualityLabel, getQualityLevel } from "@/utils/quality";
 import { navigateToAlbum, navigateToArtist } from "@/utils/navigate";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
+import { useAmUi } from "@/composables/useAmUi";
 import { useTogetherStore } from "@/stores/together";
 import type { SVirtualListExposed } from "@/components/ui/SVirtualList.vue";
 import * as player from "@/core/player";
@@ -94,12 +95,18 @@ const settings = useSettingsStore();
 const fav = useFavorite();
 const together = useTogetherStore();
 const { useMobileLayout } = useResponsiveLayout();
+const amUiEnabled = useAmUi();
+/** AM 移动端歌曲行统一使用专属样式与固定 72px 步进（含紧凑设置下的 AM 列表） */
+const isAmMobileList = computed(() => amUiEnabled.value && useMobileLayout.value);
 
 const { isFloatingBar: isFloatingPlayerBar, PLAYER_BAR_GAP } = useFloatingPlayerBar();
 
-/** 列表底部留白，避开移动端底栏 / 播放栏 */
+/** 列表底部留白，避开移动端底栏 / 播放栏（AM 使用壳层下发的 --am-bottom-space） */
 const listPaddingBottom = computed<number | string>(() => {
   if (useMobileLayout.value) {
+    if (isAmMobileList.value) {
+      return "calc(var(--safe-area-bottom, 0px) + var(--am-bottom-space, 32px) + 8px)";
+    }
     if (!media.track) return "calc(var(--phone-nav-total-height) + 8px)";
     return "calc(var(--phone-nav-total-height) + var(--phone-player-height) + var(--phone-player-gap) + var(--phone-content-gap))";
   }
@@ -109,6 +116,9 @@ const listPaddingBottom = computed<number | string>(() => {
 /** 右下角浮动按钮底部位置，避开移动端底栏 / 播放栏 */
 const floatingActionsBottomStyle = computed(() => {
   if (!useMobileLayout.value) return undefined;
+  if (isAmMobileList.value) {
+    return { bottom: "calc(var(--safe-area-bottom, 0px) + var(--am-bottom-space, 32px) + 12px)" };
+  }
   if (!media.track) return { bottom: "calc(var(--phone-nav-total-height) + 12px)" };
   return {
     bottom:
@@ -320,6 +330,12 @@ const activateTrack = (item: Track, index: number): void => {
 
 /** 计算歌曲行容器样式（默认样式保持原有视觉与间距不变） */
 const trackRowClass = (item: Track): string[] => {
+  if (isAmMobileList.value) {
+    return [
+      "song-list-track-row am-song-row group flex items-center gap-3 px-1 h-18 cursor-pointer border-none bg-transparent",
+      playingId.value === item.id ? "is-playing" : "",
+    ];
+  }
   if (isCompactList.value) {
     const state = batch.active.value
       ? batch.selectedIds.value.has(item.id)
@@ -448,7 +464,7 @@ defineExpose({
       <SVirtualList
         ref="virtualListRef"
         :items="sortedItems"
-        :item-height="isCompactList ? 56 : useMobileLayout ? 76 : 88"
+        :item-height="isAmMobileList ? 72 : isCompactList ? 56 : useMobileLayout ? 76 : 88"
         :padding-bottom="listPaddingBottom"
         :get-item-key="(item: Track) => item.id"
         :scroll-key="scrollKey"
@@ -664,17 +680,25 @@ defineExpose({
         <template #default="{ item, index }: { item: Track; index: number }">
           <div
             :class="
-              isCompactList
-                ? 'px-3'
-                : useMobileLayout
-                  ? 'song-list-mobile-item-wrap pb-2'
-                  : 'px-3 pb-3'
+              isAmMobileList
+                ? 'am-song-list-item'
+                : isCompactList
+                  ? 'px-3'
+                  : useMobileLayout
+                    ? 'song-list-mobile-item-wrap pb-2'
+                    : 'px-3 pb-3'
             "
           >
             <div
               data-song-item
               :class="trackRowClass(item)"
-              @click="batch.active.value ? batch.toggle(item.id) : undefined"
+              @click="
+                isAmMobileList
+                  ? activateTrack(item, index)
+                  : batch.active.value
+                    ? batch.toggle(item.id)
+                    : undefined
+              "
               @dblclick="onTrackDblClick(item, index)"
               @contextmenu="contextTrack = item"
             >
@@ -729,9 +753,11 @@ defineExpose({
               >
                 <div
                   class="relative shrink-0"
-                  :class="useMobileLayout && showIndex ? 'cursor-pointer' : ''"
+                  :class="(useMobileLayout && showIndex) || isAmMobileList ? 'cursor-pointer' : ''"
                   @click.stop="
-                    useMobileLayout && showIndex ? activateTrack(item, index) : undefined
+                    (useMobileLayout && showIndex) || isAmMobileList
+                      ? activateTrack(item, index)
+                      : undefined
                   "
                 >
                   <SImg
@@ -739,11 +765,17 @@ defineExpose({
                     cache-type="list-covers"
                     class="rounded-lg shrink-0"
                     :class="
-                      isCompactList ? 'size-9 rounded-md' : useMobileLayout ? 'size-10' : 'size-12'
+                      isAmMobileList
+                        ? 'size-11 rounded-[6px]'
+                        : isCompactList
+                          ? 'size-9 rounded-md'
+                          : useMobileLayout
+                            ? 'size-10'
+                            : 'size-12'
                     "
                   />
                   <div
-                    v-if="useMobileLayout && showIndex"
+                    v-if="useMobileLayout && showIndex && (!isAmMobileList || batch.active.value)"
                     class="absolute left-0 top-0 z-2 flex items-center justify-center rounded-br-md rounded-tl-lg border border-solid border-white/10 bg-surface-panel/90 text-[10px] font-bold leading-none text-on-surface shadow-sm"
                     :class="batch.active.value ? 'h-6 w-6' : 'h-4 min-w-4 px-0.5'"
                   >
@@ -761,7 +793,7 @@ defineExpose({
                     </template>
                   </div>
                   <div
-                    v-if="useMobileLayout && showIndex && !batch.active.value"
+                    v-if="useMobileLayout && showIndex && !isAmMobileList && !batch.active.value"
                     class="absolute inset-0 flex items-center justify-center rounded-lg bg-surface-panel/55 text-on-surface opacity-0 transition-[opacity,transform] duration-200 group-hover:opacity-100 group-hover:scale-100 scale-95"
                   >
                     <IconLucidePause
@@ -776,12 +808,20 @@ defineExpose({
                     <span
                       class="font-medium truncate"
                       :class="[
-                        useMobileLayout ? 'text-sm' : 'text-base',
+                        isAmMobileList
+                          ? 'text-[15px] leading-5'
+                          : useMobileLayout
+                            ? 'text-sm'
+                            : 'text-base',
                         playingId === item.id ? 'text-primary' : '',
                       ]"
                     >
                       {{ item.title }}
                     </span>
+                    <IconLucideMusic
+                      v-if="isAmMobileList && playingId === item.id"
+                      class="size-3.5 text-primary shrink-0 self-center"
+                    />
                     <IconLucideCloud
                       v-if="item.cloud"
                       class="size-3.5 shrink-0 self-center"
@@ -803,11 +843,13 @@ defineExpose({
                   <div
                     class="truncate flex items-center gap-1"
                     :class="[
-                      isCompactList
-                        ? 'mt-0.5 text-xs'
-                        : useMobileLayout
-                          ? 'mt-1 text-xs'
-                          : 'mt-1 text-sm',
+                      isAmMobileList
+                        ? 'mt-0.5 text-[13px] leading-[18px]'
+                        : isCompactList
+                          ? 'mt-0.5 text-xs'
+                          : useMobileLayout
+                            ? 'mt-1 text-xs'
+                            : 'mt-1 text-sm',
                       playingId === item.id ? 'text-primary/70' : 'text-on-surface-variant',
                     ]"
                   >
@@ -879,7 +921,11 @@ defineExpose({
               </div>
               <div
                 v-if="useMobileLayout"
-                class="w-9 shrink-0 flex flex-col items-center justify-center gap-0.5"
+                :class="
+                  isAmMobileList
+                    ? 'flex flex-row-reverse items-center gap-2 shrink-0'
+                    : 'w-9 shrink-0 flex flex-col items-center justify-center gap-0.5'
+                "
                 @click.stop
               >
                 <SButton
@@ -887,8 +933,8 @@ defineExpose({
                   type="primary"
                   variant="text"
                   circle
-                  :size="24"
-                  :icon-size="18"
+                  :size="isAmMobileList ? 28 : 24"
+                  :icon-size="isAmMobileList ? 19 : 18"
                   @click="fav.toggle(item)"
                 >
                   <template #icon>
@@ -900,8 +946,13 @@ defineExpose({
                 </SButton>
                 <div
                   v-if="showDuration"
-                  class="text-[11px] tabular-nums leading-none text-center"
-                  :class="playingId === item.id ? 'text-primary/60' : 'text-on-surface-variant'"
+                  :class="[
+                    isAmMobileList
+                      ? 'text-xs leading-none'
+                      : 'text-[11px] leading-none text-center',
+                    playingId === item.id ? 'text-primary/60' : 'text-on-surface-variant',
+                  ]"
+                  class="tabular-nums"
                 >
                   {{ formatTime(item.duration) }}
                 </div>

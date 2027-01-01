@@ -2,10 +2,12 @@
 import { useStatusStore } from "@/stores/status";
 import { useBackClosable } from "@/composables/useAndroidBack";
 import { useSettingsStore } from "@/stores/settings";
+import { useAmUi } from "@/composables/useAmUi";
 import QueuePopover from "@/components/list/QueuePopover.vue";
 
 const status = useStatusStore();
 const settings = useSettingsStore();
+const amUiEnabled = useAmUi();
 const liquidGlassEnabled = computed(() => settings.appearance.advancedEffects);
 const { mobileQueueOpen } = storeToRefs(status);
 
@@ -103,7 +105,10 @@ const onPointerEnd = (event: PointerEvent): void => {
         v-if="mobileQueueOpen"
         ref="sheetRef"
         class="mobile-queue-sheet"
-        :class="liquidGlassEnabled ? 'liquid-glass-popup' : ''"
+        :class="[
+          liquidGlassEnabled ? 'liquid-glass-popup' : '',
+          amUiEnabled ? 'mobile-queue-sheet--am' : '',
+        ]"
         :style="sheetStyle"
         @pointerdown.stop="onPointerDown"
         @pointermove.stop="onPointerMove"
@@ -164,6 +169,10 @@ const onPointerEnd = (event: PointerEvent): void => {
   overscroll-behavior: contain;
   touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
+}
+
+.mobile-queue-sheet--am {
+  border-radius: 26px 26px 0 0;
 }
 
 .mobile-queue-drag-zone {

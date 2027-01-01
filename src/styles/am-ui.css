@@ -61,6 +61,31 @@ html[data-mobile-ui="am"] .am-collection-list .song-list-track-row[class*="bg-pr
   border-radius: 12px !important;
 }
 
+/* AM 移动端专属歌曲行：无角标贴纸、细分割线贴合行底，单击整行播放 */
+html[data-mobile-ui="am"] .am-song-list-item {
+  padding: 0 16px !important;
+  margin: 0 !important;
+  border: none !important;
+  background: transparent !important;
+}
+
+html[data-mobile-ui="am"] .am-song-row {
+  border: none !important;
+  border-bottom: 0.5px solid rgb(var(--s-on-surface) / 0.1) !important;
+  border-radius: 0 !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+}
+
+html[data-mobile-ui="am"] .am-song-row:active {
+  background-color: rgb(var(--s-on-surface) / 0.05) !important;
+}
+
+html[data-mobile-ui="am"] .am-song-row.is-playing,
+html[data-mobile-ui="am"] .am-collection-list .am-song-row.is-playing {
+  background-color: transparent !important;
+}
+
 /* AM 搜索与表单输入框：胶囊浅填充底，去硬边框 */
 html[data-mobile-ui="am"] .am-topbar-search.s-input,
 html[data-mobile-ui="am"] .am-big-search.s-input {

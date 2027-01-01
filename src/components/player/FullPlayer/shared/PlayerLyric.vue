@@ -19,8 +19,10 @@ const props = withDefaults(
     visible: boolean;
     /** 歌词区域是否可交互（false 时原生歌词层放行触摸，交由下层 WebView 处理） */
     interactive?: boolean;
+    /** 原生歌词层底栏隐藏延伸视口时锁定当前行锚点位置 */
+    lockAnchorHeight?: boolean;
   }>(),
-  { interactive: true },
+  { interactive: true, lockAnchorHeight: false },
 );
 
 const status = useStatusStore();
@@ -254,6 +256,7 @@ const tabletPadding = computed(() =>
         :unlock-fps-limit="settings.system.androidLyric.unlockFpsLimit"
         :render-mode="androidLyricRenderMode"
         :bottom-exclusion-height-px="0"
+        :lock-anchor-height="lockAnchorHeight"
         @seek="handleLyricSeek($event)"
       />
       <Lyrics

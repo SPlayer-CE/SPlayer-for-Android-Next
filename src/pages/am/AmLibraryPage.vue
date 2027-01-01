@@ -2,20 +2,27 @@
 defineOptions({ name: "AmLibrary" });
 
 import { useContinueListening } from "@/composables/home/useContinueListening";
+import { useUserStore } from "@/stores/user";
+import { useStatusStore } from "@/stores/status";
+import { useHeartMode } from "@/composables/useHeartMode";
 import PlaylistCreateDialog from "@/components/modals/PlaylistCreateDialog.vue";
 import type { ContentScope } from "@/types/collection";
-import { useUserStore } from "@/stores/user";
 import * as player from "@/core/player";
+import { useThrottleFn } from "@vueuse/core";
 import IconLucideListMusic from "~icons/lucide/list-music";
 import IconLucideMicVocal from "~icons/lucide/mic-vocal";
 import IconLucideLayers from "~icons/lucide/layers";
 import IconLucideMusic from "~icons/lucide/music";
 import IconLucideHardDrive from "~icons/lucide/hard-drive";
 import IconLucideListPlus from "~icons/lucide/list-plus";
+import IconLucideChevronRight from "~icons/lucide/chevron-right";
+import IconSpHeartMode from "~icons/sp/heart-mode";
 
 const { t } = useI18n();
 const router = useRouter();
 const userStore = useUserStore();
+const status = useStatusStore();
+const { enterHeartMode } = useHeartMode();
 const { items: continueItems, load: loadContinue } = useContinueListening();
 
 onMounted(() => {
@@ -24,6 +31,12 @@ onMounted(() => {
 
 const createDialogOpen = ref(false);
 const createMode = computed<ContentScope>(() => (userStore.isLoggedIn ? "online" : "local"));
+
+/** 心动模式：一键开启或退出 */
+const toggleHeartMode = useThrottleFn((): void => {
+  if (status.heartMode) player.exitHeartMode();
+  else void enterHeartMode();
+}, 800);
 
 const entries = computed(() => [
   {
@@ -74,9 +87,23 @@ const artistNames = (artists?: { name: string }[]): string =>
     <!-- 资料库纵向入口列表 -->
     <div class="px-5 mb-8">
       <div
+        class="flex items-center border-b border-b-solid border-on-surface/10 cursor-pointer active:opacity-60 transition-opacity"
+        style="height: 58px"
+        @click="toggleHeartMode"
+      >
+        <IconSpHeartMode
+          class="size-6 shrink-0 mr-5"
+          :class="status.heartMode ? 'text-primary' : 'text-on-surface'"
+        />
+        <span class="flex-1 text-lg" :class="status.heartMode ? 'text-primary' : 'text-on-surface'">
+          {{ t("home.quickActions.heartMode.title") }}
+        </span>
+        <IconLucideChevronRight class="size-4 text-on-surface-variant/50" />
+      </div>
+      <div
         v-for="item in entries"
         :key="item.key"
-        class="flex items-center border-b border-on-surface/10 cursor-pointer active:opacity-60 transition-opacity"
+        class="flex items-center border-b border-b-solid border-on-surface/10 cursor-pointer active:opacity-60 transition-opacity"
         style="height: 58px"
         @click="go(item.to)"
       >

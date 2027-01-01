@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { Artist } from "@shared/types/player";
+import type { LyricFormat } from "@shared/types/lyrics";
+import type { LyricSourcePreference } from "@/types/settings";
 import { useStatusStore } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
 import { useSettingsStore } from "@/stores/settings";
@@ -32,6 +34,7 @@ import IconSpAmForward from "~icons/sp/am-forward";
 import IconSpAmStar from "~icons/sp/am-star";
 import IconSpAmStarFilled from "~icons/sp/am-star-filled";
 import IconSpAmLyrics from "~icons/sp/am-lyrics";
+import IconLucideChevronDown from "~icons/lucide/chevron-down";
 import IconSpAmPlaylist from "~icons/sp/am-playlist";
 
 const { t } = useI18n();
@@ -56,6 +59,7 @@ const page = ref<"info" | "lyric">(
 watch(page, (value) => {
   status.mobileFullPlayerPage = value;
   status.showLyric = value === "lyric";
+  lyricOptionsOpen.value = false;
   // 进入歌词页先展示底部控制栏并计时自动隐藏；封面页常驻不隐藏
   lyricBarsHidden.value = false;
   if (value === "lyric") armLyricBarIdle();
@@ -70,6 +74,7 @@ let barIdleTimer: ReturnType<typeof setTimeout> | undefined;
 /** 弹窗/菜单/队列或快捷面板打开期间不收起，避免正在操作的控件消失 */
 const hasOpenOverlay = (): boolean =>
   status.mobileQueueOpen ||
+  lyricOptionsOpen.value ||
   !!document.querySelector(
     '[role="menu"][data-state="open"], [role="dialog"][data-state="open"], [role="listbox"][data-state="open"]',
   );
@@ -187,6 +192,35 @@ const goToArtist = (artist: Artist): void => {
 
 const toggleTranslation = (): void => {
   settings.lyric.showTranslation = !settings.lyric.showTranslation;
+};
+
+/** 歌词来源与格式偏好切换：写回 lyric 设置后由 loader 的偏好监听自动重新匹配当前歌词 */
+const lyricOptionsOpen = ref(false);
+const lyricSourceChoices = computed<{ value: LyricSourcePreference; label: string }[]>(() => [
+  { value: "auto", label: t("settings.lyricSourcePreference.auto") },
+  { value: "qqmusic", label: t("settings.lyricSourcePreference.qqmusic") },
+  { value: "kugou", label: t("settings.lyricSourcePreference.kugou") },
+  { value: "netease", label: t("settings.lyricSourcePreference.netease") },
+  { value: "self", label: t("settings.lyricSourcePreference.self") },
+]);
+const lyricFormatChoices: { value: LyricFormat; label: string }[] = [
+  { value: "ttml", label: "TTML" },
+  { value: "qrc", label: "QRC" },
+  { value: "krc", label: "KRC" },
+  { value: "yrc", label: "YRC" },
+  { value: "lrc", label: "LRC" },
+];
+const preferredFormat = computed(() => settings.lyric.lyricFormatOrder[0]);
+const currentLyricFormatLabel = computed(
+  () => media.activeLyric?.format.toUpperCase() ?? t("am.player.lyrics"),
+);
+
+const selectLyricFormat = (format: LyricFormat): void => {
+  settings.lyric.lyricFormatOrder = [
+    format,
+    ...settings.lyric.lyricFormatOrder.filter((item) => item !== format),
+  ];
+  if (format === "ttml") settings.system.lyric.enableOnlineTTMLLyric = true;
 };
 
 /** 共享悬浮封面：封面页居中、歌词页缩小停靠左上角，仅用 transform 做 FLIP 过渡避免重排 */
@@ -413,7 +447,11 @@ const coverFloatStyle = computed(() => {
             : undefined
         "
       >
-        <PlayerLyric :visible="page === 'lyric'" :interactive="!lyricBarsHidden" />
+        <PlayerLyric
+          :visible="page === 'lyric' && !lyricOptionsOpen"
+          :interactive="!lyricBarsHidden"
+          :lock-anchor-height="bottomBarCollapsed"
+        />
       </div>
     </div>
 
@@ -498,6 +536,15 @@ const coverFloatStyle = computed(() => {
               @click="toggleTranslation"
             >
               <IconLucideLanguages class="size-5" />
+            </button>
+            <button
+              type="button"
+              class="ml-auto h-10 px-3.5 rounded-full inline-flex items-center gap-1.5 bg-cover/14 text-cover border-none cursor-pointer text-xs font-semibold tracking-wide active:bg-cover/25 transition-colors"
+              :aria-label="t('settings.lyricSourcePreference.label')"
+              @click="lyricOptionsOpen = true"
+            >
+              <span>{{ currentLyricFormatLabel }}</span>
+              <IconLucideChevronDown class="size-3.5 opacity-70" />
             </button>
           </template>
         </div>
@@ -608,6 +655,61 @@ const coverFloatStyle = computed(() => {
     </div>
 
     <PlaylistPickerDialog v-model:open="pickerOpen" :mode="pickerMode" :tracks="pickerTracks" />
+
+    <!-- 歌词来源与格式偏好弹窗 -->
+    <SDialog
+      v-model:open="lyricOptionsOpen"
+      :title="t('am.player.lyrics')"
+      width="min(90vw, 380px)"
+      max-width="92vw"
+      cover
+      prevent-open-auto-focus
+    >
+      <div class="space-y-4 pt-1">
+        <div>
+          <div class="text-xs font-medium text-cover/60 mb-2">
+            {{ t("settings.lyricSourcePreference.label") }}
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button
+              v-for="opt in lyricSourceChoices"
+              :key="opt.value"
+              type="button"
+              class="px-3 h-9 rounded-full border-none text-xs font-medium cursor-pointer transition-colors"
+              :class="
+                settings.lyric.lyricSourcePreference === opt.value
+                  ? 'bg-cover/30 text-cover font-semibold'
+                  : 'bg-cover/10 text-cover/75 active:bg-cover/20'
+              "
+              @click="settings.lyric.lyricSourcePreference = opt.value"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+        </div>
+        <div>
+          <div class="text-xs font-medium text-cover/60 mb-2">
+            {{ t("settings.lyricFormatOrder.label") }}
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button
+              v-for="opt in lyricFormatChoices"
+              :key="opt.value"
+              type="button"
+              class="px-3.5 h-9 rounded-full border-none text-xs font-semibold cursor-pointer transition-colors"
+              :class="
+                preferredFormat === opt.value
+                  ? 'bg-cover/30 text-cover'
+                  : 'bg-cover/10 text-cover/75 active:bg-cover/20'
+              "
+              @click="selectLyricFormat(opt.value)"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </SDialog>
   </div>
 </template>
 
