@@ -1,10 +1,19 @@
 <script setup lang="ts">
 import { isAndroid } from "@/services/bridge";
+import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
 import { useUserStore } from "@/stores/user";
 import * as player from "@/core/player";
-import type { Component } from "vue";
+import { onUnmounted, shallowRef, type Component } from "vue";
+import AbLoopDialog from "@/components/modals/AbLoopDialog.vue";
+import EqualizerDialog from "@/components/modals/EqualizerDialog.vue";
+import AutoCloseDialog from "@/components/modals/AutoCloseDialog.vue";
+import SpeedDialog from "@/components/modals/SpeedDialog.vue";
+import IconLucideRepeat2 from "~icons/lucide/repeat-2";
+import IconLucideSliders from "~icons/lucide/sliders-horizontal";
+import IconLucideClock from "~icons/lucide/clock";
+import IconLucideGauge from "~icons/lucide/gauge";
 import IconLucideMoreHorizontal from "~icons/lucide/more-horizontal";
 import IconLucideAudioWaveform from "~icons/lucide/audio-waveform";
 import IconLucideHighlighter from "~icons/lucide/highlighter";
@@ -42,6 +51,8 @@ const props = withDefaults(
     icon?: Component;
     /** 在快捷面板中显示随机/循环模式与音量加减（AM 竖屏播放器专用） */
     showPlaybackModes?: boolean;
+    /** 在快捷面板顶部显示 AB 循环/均衡器/定时关闭/播放速度入口（经典竖屏播放器专用） */
+    showPlaybackTools?: boolean;
     /** 自定义弹出层水平对齐（默认跟随 variant 推断） */
     sideAlign?: "start" | "center" | "end";
   }>(),
@@ -52,15 +63,18 @@ const props = withDefaults(
     tablet: false,
     icon: undefined,
     showPlaybackModes: false,
+    showPlaybackTools: false,
     sideAlign: undefined,
   },
 );
 
 const emit = defineEmits<{
   (e: "update:open", value: boolean): void;
+  (e: "update:toolOpen", value: boolean): void;
 }>();
 
 const { t } = useI18n();
+const media = useMediaStore();
 const status = useStatusStore();
 const settings = useSettingsStore();
 const togetherDialog = useTogetherDialog();
@@ -298,6 +312,41 @@ const onPopoverOpenChange = (val: boolean): void => {
   emit("update:open", val);
 };
 
+// 仅经典竖屏经 showPlaybackTools 显式开启，横屏与桌面仍由 Toolbar 提供入口。
+type PlaybackToolKey = "abLoop" | "equalizer" | "autoClose" | "speed";
+const playbackTools = [
+  { key: "abLoop", label: "abLoop.title", icon: IconLucideRepeat2, dialog: AbLoopDialog },
+  { key: "equalizer", label: "equalizer.title", icon: IconLucideSliders, dialog: EqualizerDialog },
+  { key: "autoClose", label: "autoClose.title", icon: IconLucideClock, dialog: AutoCloseDialog },
+  { key: "speed", label: "speed.title", icon: IconLucideGauge, dialog: SpeedDialog },
+] as const;
+const hasTrack = computed(() => Boolean(media.track));
+const isToolDisabled = (key: PlaybackToolKey): boolean => {
+  if (key === "abLoop") return !hasTrack.value || togetherActive.value;
+  if (key === "speed") return togetherActive.value;
+  return false;
+};
+const toolDialog = shallowRef<Component>();
+const toolOpen = ref(false);
+const setToolOpen = (val: boolean): void => {
+  if (toolOpen.value === val) return;
+  toolOpen.value = val;
+  emit("update:toolOpen", val);
+};
+const openTool = (tool: (typeof playbackTools)[number]): void => {
+  if (isToolDisabled(tool.key)) return;
+  // 先上报工具弹窗已开启再收起快捷面板，保持父层 overlay 态连续，防止竖屏歌词页 3s 自动隐藏卸载弹窗
+  toolDialog.value = tool.dialog;
+  setToolOpen(true);
+  onPopoverOpenChange(false);
+};
+onUnmounted(() => {
+  if (toolOpen.value) {
+    toolOpen.value = false;
+    emit("update:toolOpen", false);
+  }
+});
+
 /** 音量滑块变化 */
 const onVolumeChange = (val: number): void => {
   player.setVolume(val);
@@ -345,6 +394,23 @@ const adjustVolume = (delta: number): void => {
     </template>
 
     <div class="qa-panel" :class="popoverCover ? 'qa-panel--cover' : 'qa-panel--plain'">
+      <template v-if="props.showPlaybackTools">
+        <div class="grid grid-cols-2 gap-1 px-2 pt-1 shrink-0">
+          <button
+            v-for="tool in playbackTools"
+            :key="tool.key"
+            type="button"
+            class="qa-tool"
+            aria-haspopup="dialog"
+            :disabled="isToolDisabled(tool.key)"
+            @click.stop="openTool(tool)"
+          >
+            <component :is="tool.icon" :size="16" class="shrink-0" aria-hidden="true" />
+            <span class="truncate">{{ t(tool.label) }}</span>
+          </button>
+        </div>
+        <div class="qa-divider" />
+      </template>
       <!-- AM 竖屏播放器专属播放控制组：随机、循环与独立音量统一收进快捷控制面板 -->
       <template v-if="showPlaybackModes">
         <div class="qa-group">
@@ -710,9 +776,36 @@ const adjustVolume = (delta: number): void => {
       </div>
     </div>
   </SPopover>
+  <component :is="toolDialog" v-if="toolDialog" :open="toolOpen" @update:open="setToolOpen" />
 </template>
 
 <style scoped>
+.qa-tool {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.qa-tool:not(:disabled):active {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+}
+
+.qa-tool:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .qa-panel {
   width: 236px;
   padding: 4px 0;
