@@ -16,8 +16,8 @@ const config: AndroidCapacitorConfig = {
   appName: "SPlayer Next",
   webDir: "dist/capacitor",
   backgroundColor: "#00000000",
-  // 关闭 Capacitor 的事件冗余日志（playbackStateChanged / progressChanged 等 10Hz 推送会刷屏）
-  loggingBehavior: "production",
+  // 仅调试包输出 Capacitor 原生桥接日志，避免正式包把 AndroidCache base64 载荷写入 logcat 冲爆系统缓冲
+  loggingBehavior: "debug",
   initialFocus: true,
   android: {
     backgroundColor: "#00000000",
