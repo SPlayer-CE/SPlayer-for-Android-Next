@@ -321,6 +321,9 @@ class PlaybackManager private constructor(
   /** FM 续池护栏：每次成功播曲只允许触发一次续池，防止解析全失败的无限续池循环。 */
   private var fmRefillGuard = false
 
+  /** FM 续池代际：清队列、退出 FM 或切歌时自增，隔离旧续池回调，不受仅刷新 URL 的 API 上下文变更影响。 */
+  private var fmRefillGeneration = 0L
+
   /** 僵死自救标记：每首歌只允许重建播放链一次，避免僵死循环。 */
   private var stuckRebuildDone = false
 
@@ -790,6 +793,18 @@ class PlaybackManager private constructor(
         )
     }
 
+    internal fun shouldAbortFmRefill(
+      refillGen: Long,
+      currentRefillGen: Long,
+      personalFmMode: Boolean,
+      recoveryGen: Long?,
+      tokenMatches: Boolean,
+      canContinueRecoveryAdvance: Boolean,
+    ): Boolean =
+      refillGen != currentRefillGen ||
+        !personalFmMode ||
+        (recoveryGen != null && (!tokenMatches || !canContinueRecoveryAdvance))
+
     /**
      * 循环解包异常 cause 链，查找 HttpDataSource.InvalidResponseCodeException。
      * 仅 401/403/410 视为 URL 过期（签名失效），需换新鲜 URL 重试；其余 4xx/5xx 不按过期处理。
@@ -1187,6 +1202,8 @@ class PlaybackManager private constructor(
   private fun shutdownAllInternal() {
     try {
       cleanupInternal()
+      preloadManager?.release()
+      preloadManager = null
     } catch (e: Exception) {
       Log.w(TAG, "shutdownAll cleanup failed", e)
     }
@@ -1220,8 +1237,18 @@ class PlaybackManager private constructor(
       p.clearMediaItems()
     }
     currentSource = ""
+    currentMetadata = TrackMetadata()
+    liked = false
+    carLyricState.clear()
+    personalFmMode = false
+    fmRefillGuard = false
+    fmRefillGeneration++
+    remoteMode = false
+    remoteIsPlaying = false
+    updateRemoteWakeLock()
     clearDecodedAudioFormat()
     cancelPromotion()
+    AudioCacheProvider.cancelAllPrefetch()
     clearPendingSeek()
     updateLastKnownPosition(0L)
     playbackQueue.replace(null, -1, PlaybackQueue.RepeatMode.OFF, false)
@@ -1233,12 +1260,9 @@ class PlaybackManager private constructor(
     pendingHistorySongId = 0L
     cancelSongCacheDownload()
     stopProgressUpdates()
-    preloadedNextItem?.let { preloadManager?.remove(it) }
-    preloadedNextItem = null
-    preloadedNextUrl = null
-    preloadedNextGeneration = 0L
-    preloadManager?.release()
-    preloadManager = null
+    // 清空后还会复用播放器和预载器，仅在退出时释放预载器。
+    releaseNextTrackPreload()
+    updateMediaSessionButtons()
     clearNotification()
     emitPlaybackState(true)
     return buildState()
@@ -1370,6 +1394,10 @@ class PlaybackManager private constructor(
     currentMetadata.liked = likedState
     canSkipPrevious = canSkipPreviousState
     personalFmMode = personalFmModeState
+    if (!personalFmModeState) {
+      fmRefillGuard = false
+      fmRefillGeneration++
+    }
     controllerEnabled = controllerEnabledState
     desktopLyricButtonEnabled = desktopLyricButtonEnabledState
     desktopLyricEnabled = desktopLyricEnabledState
@@ -2787,6 +2815,7 @@ class PlaybackManager private constructor(
     pendingResolveTarget = null
     resolveTokenCounter.incrementAndGet()
     fmRefillGuard = false
+    fmRefillGeneration++
     bufferingRecoveries = 0
     bufferingRecoveryAnchorMs = -1L
     stallErrorEmitted = false
@@ -2830,6 +2859,7 @@ class PlaybackManager private constructor(
     pendingResolveTarget = null
     resolveTokenCounter.incrementAndGet()
     fmRefillGuard = false
+    fmRefillGeneration++
     // 新曲开播：旧缓冲计数与僵死自救标记作废，看门狗由后续 READY/BUFFERING 状态重建
     bufferingRecoveries = 0
     bufferingRecoveryAnchorMs = -1L
@@ -2976,15 +3006,29 @@ class PlaybackManager private constructor(
     fmRefillGuard = true
     Log.d(TAG, "fm refill start, source=$source")
     val tokenSnapshot = resolveTokenCounter.get()
+    val refillGen = ++fmRefillGeneration
     val exclude = playbackQueue.songIdSnapshot() + fmPlayedSongIds
     val baseUrlSnapshot = apiBaseUrl
     val cookieSnapshot = cookie
     networkExecutor.execute {
       val fetched = fmFetcher.fetch(baseUrlSnapshot, cookieSnapshot, exclude)
       playbackHandler.post {
-        if (recoveryGen != null && (tokenSnapshot != resolveTokenCounter.get() || !canContinueAdvance(recoveryGen))) {
-          fmRefillGuard = false
-          recoveryInFlight = false
+        val stale =
+          shouldAbortFmRefill(
+            refillGen = refillGen,
+            currentRefillGen = fmRefillGeneration,
+            personalFmMode = personalFmMode,
+            recoveryGen = recoveryGen,
+            tokenMatches = tokenSnapshot == resolveTokenCounter.get(),
+            canContinueRecoveryAdvance = recoveryGen == null || canContinueAdvance(recoveryGen),
+          )
+        if (stale) {
+          if (refillGen == fmRefillGeneration) {
+            fmRefillGuard = false
+          }
+          if (recoveryGen != null && recoveryGen == recoveryGeneration) {
+            recoveryInFlight = false
+          }
           return@post
         }
         if (fetched.isEmpty()) {

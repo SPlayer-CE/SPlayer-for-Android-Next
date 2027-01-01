@@ -630,6 +630,30 @@ export const pause = async (): Promise<void> => {
   }
 };
 
+/** 清空本地队列时废弃在途加载，避免异步停止回执重置随后点播的新曲。 */
+export const clearQueuePlayback = (): void => {
+  trackToken++;
+  loadToken++;
+  clearLocalSeek();
+  abLoop.reset();
+  cacheScheduler.cancel();
+  lyricLoader.beginLoad();
+  mediaSessionManager.clearPendingReloadTrack();
+  mediaSessionManager.cancelPendingQueuePush();
+  const status = useStatusStore();
+  status.fmMode = false;
+  status.heartMode = false;
+  status.heartModeGeneration = 0;
+  status.trackLoading = false;
+  status.state = "stopped";
+  status.currentSource = null;
+  status.position = 0;
+  status.duration = 0;
+  playback.reset();
+  const cleanup = isAndroidNative ? bridge.android.cleanup() : bridge.player.stop();
+  void cleanup.catch((error) => console.warn("[player] clear queue failed", error));
+};
+
 /** 停止播放并重置进度 */
 export const stop = async (): Promise<void> => {
   if (ownsTogetherPlayback()) {

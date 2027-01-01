@@ -2382,6 +2382,13 @@ const bridge = {
     /** 同步 API 上下文（基址/Cookie/音质/缓存/插件源）到原生端 */
     syncApiContext: (payload: Record<string, unknown>): Promise<void> =>
       isAndroidNative ? getPlaybackPlugin().syncApiContext(payload) : Promise.resolve(),
+    /** 清空原生队列、媒体项及通知。 */
+    cleanup: (): Promise<IpcResponse> =>
+      isAndroidNative
+        ? getPlaybackPlugin()
+            .cleanup()
+            .then(() => ({ success: true }))
+        : Promise.resolve({ success: true }),
     /** 原生队列权威切下一首 */
     next: (): Promise<IpcResponse> =>
       isAndroidNative
