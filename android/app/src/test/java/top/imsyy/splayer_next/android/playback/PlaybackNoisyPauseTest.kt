@@ -64,11 +64,12 @@ class PlaybackNoisyPauseTest {
   }
 
   @Test
-  fun `recovery during idle and fm refill during ended pause when play intent is active`() {
+  fun `recovery during idle and in-flight fm refill pause on becoming noisy`() {
     assertTrue(shouldPause(playbackState = Player.STATE_IDLE, recovering = true))
     assertFalse(shouldPause(playbackState = Player.STATE_IDLE, playWhenReady = false, recovering = true))
+    // 在途 FM 续池（含暂停态手动下一首发起的续池）具备自动起播意图，拔耳机必须取消以防扬声器外放。
     assertTrue(shouldPause(playbackState = Player.STATE_ENDED, fmRefillPending = true))
-    assertFalse(shouldPause(playbackState = Player.STATE_ENDED, playWhenReady = false, fmRefillPending = true))
+    assertTrue(shouldPause(playbackState = Player.STATE_ENDED, playWhenReady = false, fmRefillPending = true))
   }
 
   @Test
