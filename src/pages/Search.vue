@@ -295,7 +295,10 @@ const playbackContext = computed<PlaybackContext>(() => ({
       </div>
       <STabs :model-value="activeTab" :tabs="tabs" @update:model-value="onTabSwitch" />
     </div>
-    <div v-else-if="!amUiEnabled" class="shrink-0 px-5 pb-2 modern-page-head">
+    <div
+      v-else-if="!amUiEnabled && !(landscapeTools && route.name === 'search')"
+      class="shrink-0 px-5 pb-2 modern-page-head"
+    >
       <div class="mt-2 mb-4 flex items-end justify-between gap-4 modern-page-toolbar">
         <h1 class="min-w-0 flex items-baseline pr-3">
           <span
