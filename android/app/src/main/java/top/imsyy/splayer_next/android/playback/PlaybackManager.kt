@@ -110,6 +110,7 @@ class PlaybackManager private constructor(
   private val networkExecutor: ExecutorService = Executors.newSingleThreadExecutor()
   private val resolveTokenCounter = AtomicLong()
   private val artworkTokenCounter = AtomicLong()
+  private val eventLog = PlaybackEventLog()
 
   /** 单调递增播放代际：每次装载新媒体项递增，绑定 MediaItem.tag 与 JS 事件以防跨曲/预载串台。 */
   private val playbackGenerationCounter = AtomicLong(0L)
@@ -498,6 +499,7 @@ class PlaybackManager private constructor(
             true
           }
           KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+            eventLog.record("mediaButtonPause")
             if (togetherRoomMode) {
               emitCustomAction("pause", null, null, null, null, true, null)
             } else {
@@ -846,6 +848,27 @@ class PlaybackManager private constructor(
         }
       }
 
+    internal fun extractSafeHostForLog(url: String?): String {
+      if (url.isNullOrBlank()) return "unknown"
+      return try {
+        val uriHost = URI(url).host
+        if (!uriHost.isNullOrBlank()) return uriHost
+        Uri.parse(url).host?.takeIf { it.isNotBlank() } ?: "unknown"
+      } catch (_: Exception) {
+        try {
+          Uri.parse(url).host?.takeIf { it.isNotBlank() } ?: "unknown"
+        } catch (_: Exception) {
+          "unknown"
+        }
+      }
+    }
+
+    internal fun formatEmitErrorLog(
+      errorCode: Int,
+      songId: Long,
+      sourceUrl: String?,
+    ): String = "emitError code=$errorCode songId=$songId host=${extractSafeHostForLog(sourceUrl)}"
+
     /** 预加载下一曲开头的时长（微秒；PreloadStatus 参数单位为 us）。 */
     private const val PRELOAD_RANGE_US = 10_000_000L
 
@@ -992,6 +1015,7 @@ class PlaybackManager private constructor(
   private fun attachServiceInternal(playbackService: PlaybackService) {
     service = playbackService
     serviceStarted = true
+    eventLog.record("service attach")
     ensureInitialized()
     updateNotification()
   }
@@ -1005,6 +1029,7 @@ class PlaybackManager private constructor(
     if (service === playbackService) {
       service = null
       serviceStarted = false
+      eventLog.record("service detach")
     }
   }
 
@@ -1129,6 +1154,7 @@ class PlaybackManager private constructor(
   @Synchronized
   private fun pauseInternal(): JSObject {
     ensureInitialized()
+    eventLog.record("pauseInternal")
     // 异步解析期间用户点暂停：实时改写待落盘解析任务的播放意图，避免解析完成后自动开播
     pendingResolveTarget?.preloadOnly = true
     player?.pause()
@@ -1781,6 +1807,13 @@ class PlaybackManager private constructor(
       )
       val pendingSeek = if (pendingSeekPositionMs == C.TIME_UNSET) "-" else "$pendingSeekPositionMs ms"
       lines.appendLine("待处理 seek: $pendingSeek; api host=${sanitizeHostForLog(apiBaseUrl)}")
+      val recentEvents = eventLog.snapshot()
+      if (recentEvents.isNotEmpty()) {
+        lines.appendLine("原生播放事件 (最近 ${recentEvents.size} 条):")
+        for (entry in recentEvents) {
+          lines.appendLine("  $entry")
+        }
+      }
       lines.toString()
     }
 
@@ -2250,10 +2283,22 @@ class PlaybackManager private constructor(
           emitPlaybackState(true)
         }
 
+        override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+          eventLog.record(
+            "suppression=${PlaybackEventLog.playbackSuppressionReasonName(playbackSuppressionReason)}",
+          )
+        }
+
         override fun onPlayWhenReadyChanged(
           playWhenReady: Boolean,
           reason: Int,
         ) {
+          val suppressionReason = player?.playbackSuppressionReason ?: Player.PLAYBACK_SUPPRESSION_REASON_NONE
+          eventLog.record(
+            "playWhenReady=$playWhenReady reason=${PlaybackEventLog.playWhenReadyChangeReasonName(reason)} " +
+              "state=${playerStateName(player?.playbackState ?: Player.STATE_IDLE)} " +
+              "suppress=${PlaybackEventLog.playbackSuppressionReasonName(suppressionReason)}",
+          )
           // 界面暂停、通知栏/耳机暂停、音频焦点丢失均会经过此回调，立即作废在途恢复并保留可接续的过期刷新上下文
           if (!playWhenReady) cancelPendingRecovery(fromPause = true)
         }
@@ -2311,6 +2356,10 @@ class PlaybackManager private constructor(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+          eventLog.record(
+            "playerError code=${error.errorCode} cause=${error.cause?.javaClass?.simpleName ?: "none"} " +
+              "pwr=${newPlayer.playWhenReady} rec=$recoveryInFlight",
+          )
           if (recoveryInFlight) return
           if (remoteMode || !newPlayer.playWhenReady) {
             emitError(error.errorCode, error.message)
@@ -2371,6 +2420,7 @@ class PlaybackManager private constructor(
         }
 
         override fun pause() {
+          eventLog.record("sessionPause")
           if (togetherRoomMode) {
             emitCustomAction("pause", null, null, null, null, true, null)
             return
@@ -2439,6 +2489,7 @@ class PlaybackManager private constructor(
                 recovering = recoveryInFlight,
                 fmRefillPending = fmRefillGuard,
               )
+            eventLog.record("becomingNoisy enabled=$pauseOnDeviceSwitch pause=$shouldPause")
             if (shouldPause) pauseInternal()
           }
         }
@@ -2738,6 +2789,7 @@ class PlaybackManager private constructor(
   /** 解析重试耗尽的终局：暂停播放并经 error 事件上抛，JS 仅做 UI 提示。 */
   private fun stopAndEmitResolveFailure() {
     cancelPendingRecovery()
+    eventLog.record("resolveExhausted pause")
     Log.w(TAG, "resolve exhausted, stop playback")
     try {
       player?.pause()
@@ -3101,12 +3153,7 @@ class PlaybackManager private constructor(
   /**
    * 从 URL 提取 host 用于 diagnosticLog，避免泄露签名 query。
    */
-  private fun sanitizeHostForLog(url: String): String =
-    try {
-      Uri.parse(url).host ?: "unknown"
-    } catch (_: Exception) {
-      "unknown"
-    }
+  private fun sanitizeHostForLog(url: String): String = extractSafeHostForLog(url)
 
   private fun resetRecoveryState() {
     recoveryGeneration++
@@ -3327,6 +3374,7 @@ class PlaybackManager private constructor(
     val ctx = InterruptedExpireRecovery(trackKey, track, expiredUrl, positionMs, expireCode, errorCode, errorMessage)
     inFlightExpireRecovery = ctx
     val expiredHost = sanitizeHostForLog(expiredUrl)
+    eventLog.record("urlExpireRetry code=$expireCode track=$trackKey gen=$generation")
     emitDiagnosticLog("DIAG-UrlExpireRetry", "track=$trackKey host=$expiredHost code=$expireCode gen=$generation retry=1")
     Log.w(TAG, "url expired $expireCode track=$trackKey host=$expiredHost gen=$generation, fetch fresh url")
     emitPlaybackState(true)
@@ -3418,6 +3466,7 @@ class PlaybackManager private constructor(
     }
     currentSource = url
     currentMetadata = metadata
+    eventLog.record("urlRecovered track=${metadata.trackKey()} pos=$positionMs")
     clearDecodedAudioFormat()
     val levelSnapshot = urlResolver.currentSongLevelRaw()
     val trackKey = metadata.trackKey()
@@ -4069,8 +4118,10 @@ class PlaybackManager private constructor(
     errorCode: Int,
     message: String?,
   ) {
-    // 终局错误必须留痕：导出日志时才能定位「播放中途停住」的真实原因
-    Log.w(TAG, "emit error code=$errorCode msg=$message songId=${currentMetadata.songId} host=${sanitizeHostForLog(currentSource)}")
+    val safeLog = formatEmitErrorLog(errorCode, currentMetadata.songId, currentSource)
+    eventLog.record(safeLog)
+    // 终局错误必须留痕，但 logcat 与原生事件仅记录错误码、曲目 ID 与脱敏 host，避免原始异常文本泄露签名 URL 或敏感参数
+    Log.w(TAG, safeLog)
     plugin?.let {
       val payload = JSObject()
       payload.put("errorCode", errorCode)
